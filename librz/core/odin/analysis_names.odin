@@ -144,14 +144,14 @@ rz_core_analysis_function_autoname :: proc "c" (
 	return util.rz_str_newf("sub.%s_%llx", used.target, fcn.addr)
 }
 
-// Renames the flag of a function, or creates it.
+// Renames the flag which has the old name of a function, or creates one.
 @(private = "file")
 rename_function_flag :: proc "contextless" (
 	flags: ^flag.Flag,
+	item: ^flag.Flag_Item,
 	fcn: ^arch.Analysis_Function,
 	name: cstring,
 ) {
-	item := flag.rz_flag_get(flags, fcn.name)
 	// The flag of a symbol keeps its name
 	if item == nil || !flag_is_in_space(item, FLAG_SPACE_FUNCTIONS) {
 		set_function_flag(flags, name, fcn.addr, arch.rz_analysis_function_size_from_entry(fcn))
@@ -174,8 +174,21 @@ rz_core_analysis_function_rename :: proc "c" (core: ^Core, addr: u64, _name: cst
 	}
 	name := usable_function_name(core, addr, util.rz_str_trim_head_ro(_name))
 	defer util.free(rawptr(name))
-	rename_function_flag(core.flags, fcn, name)
-	arch.rz_analysis_function_rename(fcn, name)
+	item := flag.rz_flag_get(core.flags, fcn.name)
+	if !arch.rz_analysis_function_rename(fcn, name) {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Error,
+			nil,
+			"core: cannot rename the function at 0x%08llx, another one has the name '%s'\n",
+			addr,
+			name,
+		)
+		return false
+	}
+	rename_function_flag(core.flags, item, fcn, name)
 	callbacks := arch.rz_analysis_get_callbacks(core.analysis)
 	if callbacks.on_fcn_rename != nil {
 		callbacks.on_fcn_rename(core.analysis, core, fcn, name)

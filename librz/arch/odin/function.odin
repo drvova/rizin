@@ -204,6 +204,26 @@ rz_analysis_create_function :: proc "c" (
 	return function
 }
 
+// Creates a function, with its address as a suffix of the name if another one has the name:
+// different functions can have the same name in debug information. Returns nil if there is one
+// at the address already or both names are used.
+create_function_with_free_name :: proc "contextless" (
+	analysis: ^Analysis,
+	name: cstring,
+	addr: u64,
+	type: c.int,
+) -> ^Analysis_Function {
+	if util.str_is_empty(name) || !rz_analysis_function_exists_with_name(analysis, name) {
+		return rz_analysis_create_function(analysis, name, addr, type)
+	}
+	unique := util.rz_str_newf("%s_%llx", name, addr)
+	if unique == nil {
+		return nil
+	}
+	defer util.free(rawptr(unique))
+	return rz_analysis_create_function(analysis, unique, addr, type)
+}
+
 @(export)
 rz_analysis_function_delete :: proc "c" (function: ^Analysis_Function) -> c.bool {
 	return util.rz_list_delete_val(function.analysis.fcns, function)

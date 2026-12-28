@@ -55,7 +55,7 @@ luac_find_function :: proc "contextless" (analysis: ^Analysis, proto: ^binary.Lu
 	}
 	name := util.rz_str_newf("proto%d", proto.index)
 	defer util.free(rawptr(name))
-	function := rz_analysis_create_function(analysis, name, addr, FCN_TYPE_FCN)
+	function := create_function_with_free_name(analysis, name, addr, FCN_TYPE_FCN)
 	if function == nil {
 		util.rz_log(
 			#procedure,

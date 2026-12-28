@@ -3515,6 +3515,14 @@ RZ_API bool rz_platform_index_add_flags_comments(RzCore *core) {
 	return true;
 }
 
+/**
+ * \brief Rename the function which starts at \p addr and its flag
+ *
+ * The function gets the name `fcn.<addr>` if \p _name is the name of a register.
+ *
+ * \return false if there is no function at \p addr, or if another function has the name.
+ *         The function and the flags are unchanged then.
+ */
 /* TODO: move into rz_analysis_function_rename (); */
 RZ_API bool rz_core_analysis_function_rename(RzCore *core, ut64 addr, const char *_name) {
 	rz_return_val_if_fail(core && _name, false);
@@ -3525,6 +3533,11 @@ RZ_API bool rz_core_analysis_function_rename(RzCore *core, ut64 addr, const char
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, addr);
 	if (fcn) {
 		RzFlagItem *flag = rz_flag_get(core->flags, fcn->name);
+		if (!rz_analysis_function_rename(fcn, name)) {
+			RZ_LOG_ERROR("core: cannot rename the function at 0x%08" PFMT64x ", another one has the name '%s'\n", addr, name);
+			free(name);
+			return false;
+		}
 		if (flag && flag->space && strcmp(flag->space->name, RZ_FLAGS_FS_FUNCTIONS) == 0) {
 			// Only flags in the functions fs should be renamed, e.g. we don't want to rename symbol flags.
 			if (!rz_flag_rename(core->flags, flag, name)) {
@@ -3540,7 +3553,6 @@ RZ_API bool rz_core_analysis_function_rename(RzCore *core, ut64 addr, const char
 			rz_flag_set(core->flags, name, fcn->addr, rz_analysis_function_size_from_entry(fcn));
 			rz_flag_space_pop(core->flags);
 		}
-		rz_analysis_function_rename(fcn, name);
 		if (acb->on_fcn_rename) {
 			acb->on_fcn_rename(core->analysis, core, fcn, name);
 		}
@@ -3630,13 +3642,17 @@ RZ_API bool rz_core_analysis_function_add(RzCore *core, const char *name, ut64 a
 			}
 		}
 	}
-	if (RZ_STR_ISNOTEMPTY(name) && !rz_core_analysis_function_rename(core, addr, name)) {
-		RZ_LOG_ERROR("core: cannot find function at 0x%08" PFMT64x "\n", addr);
-		return false;
+	bool named = true;
+	if (RZ_STR_ISNOTEMPTY(name)) {
+		if (!rz_analysis_get_function_at(core->analysis, addr)) {
+			RZ_LOG_ERROR("core: cannot find function at 0x%08" PFMT64x "\n", addr);
+			return false;
+		}
+		named = rz_core_analysis_function_rename(core, addr, name);
 	}
 	rz_core_analysis_propagate_noreturn(core, addr);
 	rz_core_analysis_flag_every_function(core);
-	return true;
+	return named;
 }
 
 RZ_IPI char *rz_core_analysis_function_signature(RzCore *core, RzOutputMode mode, char *fcn_name) {
@@ -5445,7 +5461,10 @@ RZ_IPI bool rz_core_analysis_function_set_signature(RzCore *core, RzAnalysisFunc
 	}
 	// TODO: move this into rz_analysis_function_set_type_str()
 	if (strcmp(fcn->name, fcnname)) {
-		(void)rz_core_analysis_function_rename(core, fcn->addr, fcnname);
+		if (!rz_core_analysis_function_rename(core, fcn->addr, fcnname)) {
+			// the type with this name belongs to another function
+			goto err;
+		}
 		fcn = rz_analysis_get_fcn_in(core->analysis, fcn->addr, -1);
 	}
 	if (fcn) {

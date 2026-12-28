@@ -5,6 +5,7 @@
 #include <rz_analysis.h>
 // #include <luac/lua_arch.h>
 #include <bin/format/luac/luac_common.h>
+#include "analysis_private.h"
 
 static bool luac_integrate_function(void *user, const ut64 k, const void *value) {
 	RZ_LOG_DEBUG("---->luac_integrate_function\n");
@@ -47,7 +48,7 @@ static int line_sample_cmp(const void *a, const void *b, void *user) {
 }
 
 static RzAnalysisFunction *create_function(RzAnalysis *analysis, const LuaProto *proto, const char *name, ut64 addr) {
-	RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, name, addr, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *fcn = rz_analysis_create_function_with_free_name(analysis, name, addr, RZ_ANALYSIS_FCN_TYPE_FCN);
 	if (!fcn) {
 		return NULL;
 	}

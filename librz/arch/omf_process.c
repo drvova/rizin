@@ -240,7 +240,7 @@ static void create_functions(RzAnalysis *analysis, const RzPVector /*<OMF_blocks
 		if (rz_analysis_get_function_at(analysis, addr)) {
 			continue;
 		}
-		RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, block->name, addr, RZ_ANALYSIS_FCN_TYPE_FCN);
+		RzAnalysisFunction *fcn = rz_analysis_create_function_with_free_name(analysis, block->name, addr, RZ_ANALYSIS_FCN_TYPE_FCN);
 		if (!fcn) {
 			RZ_LOG_WARN("Can`t create function %s on 0x%08" PFMT64x "\n", block->name, addr);
 			continue;
