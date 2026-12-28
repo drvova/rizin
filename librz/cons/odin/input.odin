@@ -141,8 +141,10 @@ read_mouse_event :: proc "contextless" (cons: ^Cons) -> c.int {
 	case 2:
 		return RIGHT_CLICK if is_press else -RIGHT_CLICK
 	case 64:
+		cons.mouse_event = .Default
 		return 'k'
 	case 65:
+		cons.mouse_event = .Default
 		return 'j'
 	}
 	last := raw_data(fields[2][:]) if field == 2 else raw_data(fields[1][:])

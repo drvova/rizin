@@ -128,6 +128,31 @@ static bool test_click(void) {
 	mu_end;
 }
 
+static bool test_wheel(void) {
+	static const struct {
+		const char *input;
+		int key;
+		MouseEvent event;
+	} cases[] = {
+		{ "\x1b[<64;1;1M", 'k', MOUSE_DEFAULT },
+		{ "\x1b[<65;1;1M", 'j', MOUSE_DEFAULT },
+		{ "\x1b[96;1;1M", 'k', MOUSE_DEFAULT },
+		{ "\x1b[97;1;1M", 'j', MOUSE_DEFAULT },
+		{ "\x1b[A", 'k', MOUSE_NONE },
+		{ "j", 'j', MOUSE_NONE },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(cases); i++) {
+		Fixture f;
+		fixture_init(&f, cases[i].input, strlen(cases[i].input));
+		int key = rz_cons_arrow_to_hjkl(f.cons, rz_cons_readchar(f.cons));
+		MouseEvent event = f.cons->mouse_event;
+		free(fixture_fini(&f));
+		mu_assert_eq(key, cases[i].key, "key");
+		mu_assert_eq(event, cases[i].event, "only the wheel sets an event");
+	}
+	mu_end;
+}
+
 static bool test_readbuffer(void) {
 	Fixture f;
 	fixture_init(&f, "z", 1);
@@ -339,6 +364,7 @@ bool all_tests() {
 #if __UNIX__
 	mu_run_test(test_keys);
 	mu_run_test(test_click);
+	mu_run_test(test_wheel);
 	mu_run_test(test_readbuffer);
 	mu_run_test(test_long_timeout);
 	mu_run_test(test_no_stdin);
