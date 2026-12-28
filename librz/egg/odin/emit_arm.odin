@@ -194,8 +194,9 @@ load_ptr :: proc "c" (egg: ^Egg, text: cstring) {
 		emit_load_operand(egg, "r0", text)
 		return
 	}
-	// All variables are relative to fp.
-	emit_add(egg, "r0", "fp", libc.atoi(cstring(comma[1:])))
+	base := util.rz_str_ndup(([^]u8)(text), int(uintptr(comma) - uintptr(rawptr(text))))
+	emit_add(egg, "r0", base if base != nil else "", libc.atoi(cstring(comma[1:])))
+	util.free(rawptr(base))
 }
 
 // The result is in r0, which the parser uses.
