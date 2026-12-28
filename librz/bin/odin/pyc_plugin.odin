@@ -9,10 +9,6 @@ import util "rz:util/odin"
 
 @(private = "file")
 MAGIC_SIZE :: 4
-// The code object is after the magic number, a time stamp, since Python 3.3 the size
-// of the source and since Python 3.7 a set of flags.
-@(private = "file")
-CODE_OFFSETS :: [?]u64{8, 12, 16}
 
 @(private = "file")
 context_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Pyc_Context {
@@ -20,12 +16,12 @@ context_of :: #force_inline proc "contextless" (file: ^Bin_File) -> ^Pyc_Context
 }
 
 @(private = "file")
-find_version :: proc "contextless" (buffer: ^util.Buffer) -> (version: Pyc_Version, ok: bool) {
+find_release :: proc "contextless" (buffer: ^util.Buffer) -> (release: int, ok: bool) {
 	magic: u32
 	if !buffer_read(buffer, 0, &magic) {
 		magic = 0
 	}
-	return pyc_version_of(pyc_find_release(magic) or_return), true
+	return pyc_find_release(magic)
 }
 
 @(private = "file")
@@ -33,7 +29,7 @@ check_buffer :: proc "c" (buffer: ^util.Buffer) -> c.bool {
 	if util.rz_buf_size(buffer) <= MAGIC_SIZE {
 		return false
 	}
-	_, ok := find_version(buffer)
+	_, ok := find_release(buffer)
 	return c.bool(ok)
 }
 
@@ -82,14 +78,37 @@ new_objects :: proc "contextless" (pyc: ^Pyc_Context) -> ^util.List {
 	return codes
 }
 
+// Return the size of the header, which the first code object follows. It is the magic
+// number and the time stamp of the source, since Python 3.3a1 also the size of the
+// source (PEP 3147) and since Python 3.7a4 a set of flags (PEP 552). The fields can have
+// any value, so the code object cannot be searched for.
+@(private = "file")
+header_size :: proc "contextless" (release: int) -> u64 {
+	V0_9 :: 0x9494
+	V3_3A0 :: 0x0c80
+	V3_3A1 :: 0x0c8a
+	V3_7A3 :: 0x0d3f
+	switch {
+	case pyc_is_within(release, V0_9, V3_3A0):
+		return 8
+	case pyc_is_within(release, V3_3A1, V3_7A3):
+		return 12
+	}
+	return 16
+}
+
 @(private = "file")
 load_buffer :: proc "c" (file: ^Bin_File, object: ^Bin_Object, buffer: ^util.Buffer, sdb: ^util.Sdb) -> c.bool {
 	pyc := new_zeroed(Pyc_Context)
 	if pyc == nil {
 		return false
 	}
-	version, ok := find_version(buffer)
-	pyc.version = version if ok else {magic = max(u32)}
+	if release, ok := find_release(buffer); ok {
+		pyc.version = pyc_version_of(release)
+		pyc.code_start_offset = header_size(release)
+	} else {
+		pyc.version.magic = max(u32)
+	}
 	object.bin_obj = pyc
 	return true
 }
@@ -107,21 +126,17 @@ is_code_type :: proc "contextless" (type: u8, magic: u32) -> bool {
 	return false
 }
 
-// Find the first code object and return the offset of its instructions, or of
-// itself if they are cut off.
+// Return the offset of the instructions of the first code object, or of itself if they
+// are cut off.
 @(private = "file")
 find_entry :: proc "contextless" (pyc: ^Pyc_Context, buffer: ^util.Buffer) -> u64 {
-	offsets := CODE_OFFSETS
-	for offset in offsets {
-		type: u8
-		if !buffer_read(buffer, offset, &type) || !is_code_type(type, pyc.version.magic) {
-			continue
-		}
-		pyc.code_start_offset = offset
-		util.rz_buf_seek(buffer, i64(offset + size_of(type)), util.BUFFER_SEEK_SET)
-		return pyc_find_instructions(pyc, buffer) or_else offset
+	offset := pyc.code_start_offset
+	type: u8
+	if !buffer_read(buffer, offset, &type) || !is_code_type(type, pyc.version.magic) {
+		return 0
 	}
-	return 0
+	util.rz_buf_seek(buffer, i64(offset + size_of(type)), util.BUFFER_SEEK_SET)
+	return pyc_find_instructions(pyc, buffer) or_else offset
 }
 
 @(private = "file")

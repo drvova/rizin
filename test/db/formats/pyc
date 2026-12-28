@@ -14,7 +14,7 @@ pyc:
   magic: 0xa0d0e2b
   python_version: "v3.14.0"
   revision: "ac991beb29b1783316c4016c99468c008568d08a"
-  code_start_offset: 0x0
+  code_start_offset: 0x10
 
 0x00002eb6   0x3a 0x00002eb6   0x3a   0x0 ---- module_.Bat                     
 0x00002f1c   0x12 0x00002f1c   0x12   0x0 ---- module_.Bat.__init              
