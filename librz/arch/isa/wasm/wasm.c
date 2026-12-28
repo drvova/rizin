@@ -255,183 +255,278 @@ static WasmOpDef opcodes_threads[256] = {
 	[WASM_OP_I64ATOMICRMW32UCMPXCHG] = { "i64.atomic.rmw32_u.cmpxchg", 3, 3 }
 };
 
-static WasmOpDef opcodes_simd[256] = {
-	[WASM_OP_V128LOAD] = { "v128.load", 6, 6 },
-	[WASM_OP_V128STORE] = { "v128.store", 2, 6 },
-	[WASM_OP_V128CONST] = { "v128.const", 2, 6 },
-	[WASM_OP_I8X16SPLAT] = { "i8x16.splat", 2, 6 },
-	[WASM_OP_I8X16EXTRACTLANES] = { "i8x16.extract_lane_s", 2, 6 },
-	[WASM_OP_I8X16EXTRACTLANEU] = { "i8x16.extract_lane_u", 2, 6 },
-	[WASM_OP_I8X16REPLACELANE] = { "i8x16.replace_lane", 2, 6 },
-	[WASM_OP_I16X8SPLAT] = { "i16x8.splat", 2, 6 },
-	[WASM_OP_I16X8EXTRACTLANES] = { "i16x8.extract_lane_s", 2, 6 },
-	[WASM_OP_I16X8EXTRACTLANEU] = { "i16x8.extract_lane_u", 2, 6 },
-	[WASM_OP_I16X8REPLACELANE] = { "i16x8.replace_lane", 2, 6 },
-	[WASM_OP_I32X4SPLAT] = { "i32x4.splat", 2, 6 },
-	[WASM_OP_I32X4EXTRACTLANE] = { "i32x4.extract_lane", 2, 6 },
-	[WASM_OP_I32X4REPLACELANE] = { "i32x4.replace_lane", 2, 6 },
-	[WASM_OP_I64X2SPLAT] = { "i64x2.splat", 2, 6 },
-	[WASM_OP_I64X2EXTRACTLANE] = { "i64x2.extract_lane", 2, 6 },
-	[WASM_OP_I64X2REPLACELANE] = { "i64x2.replace_lane", 2, 6 },
-	[WASM_OP_F32X4SPLAT] = { "f32x4.splat", 2, 6 },
-	[WASM_OP_F32X4EXTRACTLANE] = { "f32x4.extract_lane", 2, 6 },
-	[WASM_OP_F32X4REPLACELANE] = { "f32x4.replace_lane", 2, 6 },
-	[WASM_OP_F64X2SPLAT] = { "f64x2.splat", 2, 6 },
-	[WASM_OP_F64X2EXTRACTLANE] = { "f64x2.extract_lane", 2, 6 },
-	[WASM_OP_F64X2REPLACELANE] = { "f64x2.replace_lane", 2, 6 },
-	[WASM_OP_I8X16EQ] = { "i8x16.eq", 2, 6 },
-	[WASM_OP_I8X16NE] = { "i8x16.ne", 2, 6 },
-	[WASM_OP_I8X16LTS] = { "i8x16.lt_s", 2, 6 },
-	[WASM_OP_I8X16LTU] = { "i8x16.lt_u", 2, 6 },
-	[WASM_OP_I8X16GTS] = { "i8x16.gt_s", 2, 6 },
-	[WASM_OP_I8X16GTU] = { "i8x16.gt_u", 2, 6 },
-	[WASM_OP_I8X16LES] = { "i8x16.le_s", 2, 6 },
-	[WASM_OP_I8X16LEU] = { "i8x16.le_u", 2, 6 },
-	[WASM_OP_I8X16GES] = { "i8x16.ge_s", 2, 6 },
-	[WASM_OP_I8X16GEU] = { "i8x16.ge_u", 2, 6 },
-	[WASM_OP_I16X8EQ] = { "i16x8.eq", 2, 6 },
-	[WASM_OP_I16X8NE] = { "i16x8.ne", 2, 6 },
-	[WASM_OP_I16X8LTS] = { "i16x8.lt_s", 2, 6 },
-	[WASM_OP_I16X8LTU] = { "i16x8.lt_u", 2, 6 },
-	[WASM_OP_I16X8GTS] = { "i16x8.gt_s", 2, 6 },
-	[WASM_OP_I16X8GTU] = { "i16x8.gt_u", 2, 6 },
-	[WASM_OP_I16X8LES] = { "i16x8.le_s", 2, 6 },
-	[WASM_OP_I16X8LEU] = { "i16x8.le_u", 2, 6 },
-	[WASM_OP_I16X8GES] = { "i16x8.ge_s", 2, 6 },
-	[WASM_OP_I16X8GEU] = { "i16x8.ge_u", 2, 6 },
-	[WASM_OP_I32X4EQ] = { "i32x4.eq", 2, 6 },
-	[WASM_OP_I32X4NE] = { "i32x4.ne", 2, 6 },
-	[WASM_OP_I32X4LTS] = { "i32x4.lt_s", 2, 6 },
-	[WASM_OP_I32X4LTU] = { "i32x4.lt_u", 2, 6 },
-	[WASM_OP_I32X4GTS] = { "i32x4.gt_s", 2, 6 },
-	[WASM_OP_I32X4GTU] = { "i32x4.gt_u", 2, 6 },
-	[WASM_OP_I32X4LES] = { "i32x4.le_s", 2, 6 },
-	[WASM_OP_I32X4LEU] = { "i32x4.le_u", 2, 6 },
-	[WASM_OP_I32X4GES] = { "i32x4.ge_s", 2, 6 },
-	[WASM_OP_I32X4GEU] = { "i32x4.ge_u", 2, 6 },
-	[WASM_OP_F32X4EQ] = { "f32x4.eq", 2, 6 },
-	[WASM_OP_F32X4NE] = { "f32x4.ne", 2, 6 },
-	[WASM_OP_F32X4LT] = { "f32x4.lt", 2, 6 },
-	[WASM_OP_F32X4GT] = { "f32x4.gt", 2, 6 },
-	[WASM_OP_F32X4LE] = { "f32x4.le", 2, 6 },
-	[WASM_OP_F32X4GE] = { "f32x4.ge", 2, 6 },
-	[WASM_OP_F64X2EQ] = { "f64x2.eq", 2, 6 },
-	[WASM_OP_F64X2NE] = { "f64x2.ne", 2, 6 },
-	[WASM_OP_F64X2LT] = { "f64x2.lt", 2, 6 },
-	[WASM_OP_F64X2GT] = { "f64x2.gt", 2, 6 },
-	[WASM_OP_F64X2LE] = { "f64x2.le", 2, 6 },
-	[WASM_OP_F64X2GE] = { "f64x2.ge", 2, 6 },
-	[WASM_OP_V128NOT] = { "v128.not", 2, 6 },
-	[WASM_OP_V128AND] = { "v128.and", 2, 6 },
-	[WASM_OP_V128OR] = { "v128.or", 2, 6 },
-	[WASM_OP_V128XOR] = { "v128.xor", 2, 6 },
-	[WASM_OP_V128BITSELECT] = { "v128.bitselect", 2, 6 },
-	[WASM_OP_I8X16NEG] = { "i8x16.neg", 2, 6 },
-	[WASM_OP_I8X16ANYTRUE] = { "i8x16.any_true", 2, 6 },
-	[WASM_OP_I8X16ALLTRUE] = { "i8x16.all_true", 2, 6 },
-	[WASM_OP_I8X16BITMASK] = { "i8x16.bitmask", 2, 6 },
-	[WASM_OP_I8X16SHL] = { "i8x16.shl", 2, 6 },
-	[WASM_OP_I8X16SHRS] = { "i8x16.shr_s", 2, 6 },
-	[WASM_OP_I8X16SHRU] = { "i8x16.shr_u", 2, 6 },
-	[WASM_OP_I8X16ADD] = { "i8x16.add", 2, 6 },
-	[WASM_OP_I8X16ADDSATURATES] = { "i8x16.add_saturate_s", 2, 6 },
-	[WASM_OP_I8X16ADDSATURATEU] = { "i8x16.add_saturate_u", 2, 6 },
-	[WASM_OP_I8X16SUB] = { "i8x16.sub", 2, 6 },
-	[WASM_OP_I8X16SUBSATURATES] = { "i8x16.sub_saturate_s", 2, 6 },
-	[WASM_OP_I8X16SUBSATURATEU] = { "i8x16.sub_saturate_u", 2, 6 },
-	[WASM_OP_I8X16MINS] = { "i8x16.min_s", 2, 6 },
-	[WASM_OP_I8X16MINU] = { "i8x16.min_u", 2, 6 },
-	[WASM_OP_I8X16MAXS] = { "i8x16.max_s", 2, 6 },
-	[WASM_OP_I8X16MAXU] = { "i8x16.max_u", 2, 6 },
-	[WASM_OP_I16X8NEG] = { "i16x8.neg", 2, 6 },
-	[WASM_OP_I16X8ANYTRUE] = { "i16x8.any_true", 2, 6 },
-	[WASM_OP_I16X8ALLTRUE] = { "i16x8.all_true", 2, 6 },
-	[WASM_OP_I16X8SHL] = { "i16x8.shl", 2, 6 },
-	[WASM_OP_I16X8SHRS] = { "i16x8.shr_s", 2, 6 },
-	[WASM_OP_I16X8SHRU] = { "i16x8.shr_u", 2, 6 },
-	[WASM_OP_I16X8ADD] = { "i16x8.add", 2, 6 },
-	[WASM_OP_I16X8ADDSATURATES] = { "i16x8.add_saturate_s", 2, 6 },
-	[WASM_OP_I16X8ADDSATURATEU] = { "i16x8.add_saturate_u", 2, 6 },
-	[WASM_OP_I16X8SUB] = { "i16x8.sub", 2, 6 },
-	[WASM_OP_I16X8SUBSATURATES] = { "i16x8.sub_saturate_s", 2, 6 },
-	[WASM_OP_I16X8SUBSATURATEU] = { "i16x8.sub_saturate_u", 2, 6 },
-	[WASM_OP_I16X8MUL] = { "i16x8.mul", 2, 6 },
-	[WASM_OP_I16X8MINS] = { "i16x8.min_s", 2, 6 },
-	[WASM_OP_I16X8MINU] = { "i16x8.min_u", 2, 6 },
-	[WASM_OP_I16X8MAXS] = { "i16x8.max_s", 2, 6 },
-	[WASM_OP_I16X8MAXU] = { "i16x8.max_u", 2, 6 },
-	[WASM_OP_I32X4NEG] = { "i32x4.neg", 2, 6 },
-	[WASM_OP_I32X4ANYTRUE] = { "i32x4.any_true", 2, 6 },
-	[WASM_OP_I32X4ALLTRUE] = { "i32x4.all_true", 2, 6 },
-	[WASM_OP_I32X4SHL] = { "i32x4.shl", 2, 6 },
-	[WASM_OP_I32X4SHRS] = { "i32x4.shr_s", 2, 6 },
-	[WASM_OP_I32X4SHRU] = { "i32x4.shr_u", 2, 6 },
-	[WASM_OP_I32X4ADD] = { "i32x4.add", 2, 6 },
-	[WASM_OP_I32X4SUB] = { "i32x4.sub", 2, 6 },
-	[WASM_OP_I32X4MUL] = { "i32x4.mul", 2, 6 },
-	[WASM_OP_I32X4MINS] = { "i32x4.min_s", 2, 6 },
-	[WASM_OP_I32X4MINU] = { "i32x4.min_u", 2, 6 },
-	[WASM_OP_I32X4MAXS] = { "i32x4.max_s", 2, 6 },
-	[WASM_OP_I32X4MAXU] = { "i32x4.max_u", 2, 6 },
-	[WASM_OP_I64X2NEG] = { "i64x2.neg", 2, 6 },
-	[WASM_OP_I64X2SHL] = { "i64x2.shl", 2, 6 },
-	[WASM_OP_I64X2SHRS] = { "i64x2.shr_s", 2, 6 },
-	[WASM_OP_I64X2SHRU] = { "i64x2.shr_u", 2, 6 },
-	[WASM_OP_I64X2ADD] = { "i64x2.add", 2, 6 },
-	[WASM_OP_I64X2SUB] = { "i64x2.sub", 2, 6 },
-	[WASM_OP_I64X2MUL] = { "i64x2.mul", 2, 6 },
-	[WASM_OP_F32X4ABS] = { "f32x4.abs", 2, 6 },
-	[WASM_OP_F32X4NEG] = { "f32x4.neg", 2, 6 },
-	[WASM_OP_F32X4SQRT] = { "f32x4.sqrt", 2, 6 },
-	[WASM_OP_F32X4ADD] = { "f32x4.add", 2, 6 },
-	[WASM_OP_F32X4SUB] = { "f32x4.sub", 2, 6 },
-	[WASM_OP_F32X4MUL] = { "f32x4.mul", 2, 6 },
-	[WASM_OP_F32X4DIV] = { "f32x4.div", 2, 6 },
-	[WASM_OP_F32X4MIN] = { "f32x4.min", 2, 6 },
-	[WASM_OP_F32X4MAX] = { "f32x4.max", 2, 6 },
-	[WASM_OP_F64X2ABS] = { "f64x2.abs", 2, 6 },
-	[WASM_OP_F64X2NEG] = { "f64x2.neg", 2, 6 },
-	[WASM_OP_F64X2SQRT] = { "f64x2.sqrt", 2, 6 },
-	[WASM_OP_F64X2ADD] = { "f64x2.add", 2, 6 },
-	[WASM_OP_F64X2SUB] = { "f64x2.sub", 2, 6 },
-	[WASM_OP_F64X2MUL] = { "f64x2.mul", 2, 6 },
-	[WASM_OP_F64X2DIV] = { "f64x2.div", 2, 6 },
-	[WASM_OP_F64X2MIN] = { "f64x2.min", 2, 6 },
-	[WASM_OP_F64X2MAX] = { "f64x2.max", 2, 6 },
-	[WASM_OP_I32X4TRUNCSATF32X4S] = { "i32x4.trunc_sat_f32x4_s", 2, 6 },
-	[WASM_OP_I32X4TRUNCSATF32X4U] = { "i32x4.trunc_sat_f32x4_u", 2, 6 },
-	[WASM_OP_F32X4CONVERTI32X4S] = { "f32x4.convert_i32x4_s", 2, 6 },
-	[WASM_OP_F32X4CONVERTI32X4U] = { "f32x4.convert_i32x4_u", 2, 6 },
-	[WASM_OP_V8X16SWIZZLE] = { "v8x16.swizzle", 2, 6 },
-	[WASM_OP_V8X16SHUFFLE] = { "v8x16.shuffle", 2, 6 },
-	[WASM_OP_V8X16LOADSPLAT] = { "v8x16.load_splat", 2, 6 },
-	[WASM_OP_V16X8LOADSPLAT] = { "v16x8.load_splat", 2, 6 },
-	[WASM_OP_V32X4LOADSPLAT] = { "v32x4.load_splat", 2, 6 },
-	[WASM_OP_V64X2LOADSPLAT] = { "v64x2.load_splat", 2, 6 },
-	[WASM_OP_I8X16NARROWI16X8S] = { "i8x16.narrow_i16x8_s", 2, 6 },
-	[WASM_OP_I8X16NARROWI16X8U] = { "i8x16.narrow_i16x8_u", 2, 6 },
-	[WASM_OP_I16X8NARROWI32X4S] = { "i16x8.narrow_i32x4_s", 2, 6 },
-	[WASM_OP_I16X8NARROWI32X4U] = { "i16x8.narrow_i32x4_u", 2, 6 },
-	[WASM_OP_I16X8WIDENLOWI8X16S] = { "i16x8.widen_low_i8x16_s", 2, 6 },
-	[WASM_OP_I16X8WIDENHIGHI8X16S] = { "i16x8.widen_high_i8x16_s", 2, 6 },
-	[WASM_OP_I16X8WIDENLOWI8X16U] = { "i16x8.widen_low_i8x16_u", 2, 6 },
-	[WASM_OP_I16X8WIDENHIGHI8X16U] = { "i16x8.widen_high_i8x16_u", 2, 6 },
-	[WASM_OP_I32X4WIDENLOWI16X8S] = { "i32x4.widen_low_i16x8_s", 2, 6 },
-	[WASM_OP_I32X4WIDENHIGHI16X8S] = { "i32x4.widen_high_i16x8_s", 2, 6 },
-	[WASM_OP_I32X4WIDENLOWI16X8U] = { "i32x4.widen_low_i16x8_u", 2, 6 },
-	[WASM_OP_I32X4WIDENHIGHI16X8U] = { "i32x4.widen_high_i16x8_u", 2, 6 },
-	[WASM_OP_I16X8LOAD8X8S] = { "i16x8.load8x8_s", 2, 6 },
-	[WASM_OP_I16X8LOAD8X8U] = { "i16x8.load8x8_u", 2, 6 },
-	[WASM_OP_I32X4LOAD16X4S] = { "i32x4.load16x4_s", 2, 6 },
-	[WASM_OP_I32X4LOAD16X4U] = { "i32x4.load16x4_u", 2, 6 },
-	[WASM_OP_I64X2LOAD32X2S] = { "i64x2.load32x2_s", 2, 6 },
-	[WASM_OP_I64X2LOAD32X2U] = { "i64x2.load32x2_u", 2, 6 },
-	[WASM_OP_V128ANDNOT] = { "v128.andnot", 2, 6 },
-	[WASM_OP_I8X16AVGRU] = { "i8x16.avgr_u", 2, 6 },
-	[WASM_OP_I16X8AVGRU] = { "i16x8.avgr_u", 2, 6 },
-	[WASM_OP_I8X16ABS] = { "i8x16.abs", 2, 6 },
-	[WASM_OP_I16X8ABS] = { "i16x8.abs", 2, 6 },
-	[WASM_OP_I32X4ABS] = { "i32x4.abs", 2, 6 },
+/// The operands which follow the opcode of a vector instruction.
+typedef enum {
+	SIMD_NONE,
+	SIMD_MEMORY, ///< alignment and offset
+	SIMD_MEMORY_AND_LANE,
+	SIMD_BYTES,
+	SIMD_LANE,
+} SimdOperands;
+
+typedef struct {
+	const char *txt; ///< NULL if the opcode does not exist
+	SimdOperands operands;
+} SimdOpDef;
+
+// After the prefix 0xfd, as LEB128 number. The numbers from 0x100 on are the relaxed instructions.
+static const SimdOpDef opcodes_simd[] = {
+	[0x00] = { "v128.load", SIMD_MEMORY },
+	[0x01] = { "v128.load8x8_s", SIMD_MEMORY },
+	[0x02] = { "v128.load8x8_u", SIMD_MEMORY },
+	[0x03] = { "v128.load16x4_s", SIMD_MEMORY },
+	[0x04] = { "v128.load16x4_u", SIMD_MEMORY },
+	[0x05] = { "v128.load32x2_s", SIMD_MEMORY },
+	[0x06] = { "v128.load32x2_u", SIMD_MEMORY },
+	[0x07] = { "v128.load8_splat", SIMD_MEMORY },
+	[0x08] = { "v128.load16_splat", SIMD_MEMORY },
+	[0x09] = { "v128.load32_splat", SIMD_MEMORY },
+	[0x0a] = { "v128.load64_splat", SIMD_MEMORY },
+	[0x0b] = { "v128.store", SIMD_MEMORY },
+	[0x0c] = { "v128.const", SIMD_BYTES },
+	[0x0d] = { "i8x16.shuffle", SIMD_BYTES },
+	[0x0e] = { "i8x16.swizzle" },
+	[0x0f] = { "i8x16.splat" },
+	[0x10] = { "i16x8.splat" },
+	[0x11] = { "i32x4.splat" },
+	[0x12] = { "i64x2.splat" },
+	[0x13] = { "f32x4.splat" },
+	[0x14] = { "f64x2.splat" },
+	[0x15] = { "i8x16.extract_lane_s", SIMD_LANE },
+	[0x16] = { "i8x16.extract_lane_u", SIMD_LANE },
+	[0x17] = { "i8x16.replace_lane", SIMD_LANE },
+	[0x18] = { "i16x8.extract_lane_s", SIMD_LANE },
+	[0x19] = { "i16x8.extract_lane_u", SIMD_LANE },
+	[0x1a] = { "i16x8.replace_lane", SIMD_LANE },
+	[0x1b] = { "i32x4.extract_lane", SIMD_LANE },
+	[0x1c] = { "i32x4.replace_lane", SIMD_LANE },
+	[0x1d] = { "i64x2.extract_lane", SIMD_LANE },
+	[0x1e] = { "i64x2.replace_lane", SIMD_LANE },
+	[0x1f] = { "f32x4.extract_lane", SIMD_LANE },
+	[0x20] = { "f32x4.replace_lane", SIMD_LANE },
+	[0x21] = { "f64x2.extract_lane", SIMD_LANE },
+	[0x22] = { "f64x2.replace_lane", SIMD_LANE },
+	[0x23] = { "i8x16.eq" },
+	[0x24] = { "i8x16.ne" },
+	[0x25] = { "i8x16.lt_s" },
+	[0x26] = { "i8x16.lt_u" },
+	[0x27] = { "i8x16.gt_s" },
+	[0x28] = { "i8x16.gt_u" },
+	[0x29] = { "i8x16.le_s" },
+	[0x2a] = { "i8x16.le_u" },
+	[0x2b] = { "i8x16.ge_s" },
+	[0x2c] = { "i8x16.ge_u" },
+	[0x2d] = { "i16x8.eq" },
+	[0x2e] = { "i16x8.ne" },
+	[0x2f] = { "i16x8.lt_s" },
+	[0x30] = { "i16x8.lt_u" },
+	[0x31] = { "i16x8.gt_s" },
+	[0x32] = { "i16x8.gt_u" },
+	[0x33] = { "i16x8.le_s" },
+	[0x34] = { "i16x8.le_u" },
+	[0x35] = { "i16x8.ge_s" },
+	[0x36] = { "i16x8.ge_u" },
+	[0x37] = { "i32x4.eq" },
+	[0x38] = { "i32x4.ne" },
+	[0x39] = { "i32x4.lt_s" },
+	[0x3a] = { "i32x4.lt_u" },
+	[0x3b] = { "i32x4.gt_s" },
+	[0x3c] = { "i32x4.gt_u" },
+	[0x3d] = { "i32x4.le_s" },
+	[0x3e] = { "i32x4.le_u" },
+	[0x3f] = { "i32x4.ge_s" },
+	[0x40] = { "i32x4.ge_u" },
+	[0x41] = { "f32x4.eq" },
+	[0x42] = { "f32x4.ne" },
+	[0x43] = { "f32x4.lt" },
+	[0x44] = { "f32x4.gt" },
+	[0x45] = { "f32x4.le" },
+	[0x46] = { "f32x4.ge" },
+	[0x47] = { "f64x2.eq" },
+	[0x48] = { "f64x2.ne" },
+	[0x49] = { "f64x2.lt" },
+	[0x4a] = { "f64x2.gt" },
+	[0x4b] = { "f64x2.le" },
+	[0x4c] = { "f64x2.ge" },
+	[0x4d] = { "v128.not" },
+	[0x4e] = { "v128.and" },
+	[0x4f] = { "v128.andnot" },
+	[0x50] = { "v128.or" },
+	[0x51] = { "v128.xor" },
+	[0x52] = { "v128.bitselect" },
+	[0x53] = { "v128.any_true" },
+	[0x54] = { "v128.load8_lane", SIMD_MEMORY_AND_LANE },
+	[0x55] = { "v128.load16_lane", SIMD_MEMORY_AND_LANE },
+	[0x56] = { "v128.load32_lane", SIMD_MEMORY_AND_LANE },
+	[0x57] = { "v128.load64_lane", SIMD_MEMORY_AND_LANE },
+	[0x58] = { "v128.store8_lane", SIMD_MEMORY_AND_LANE },
+	[0x59] = { "v128.store16_lane", SIMD_MEMORY_AND_LANE },
+	[0x5a] = { "v128.store32_lane", SIMD_MEMORY_AND_LANE },
+	[0x5b] = { "v128.store64_lane", SIMD_MEMORY_AND_LANE },
+	[0x5c] = { "v128.load32_zero", SIMD_MEMORY },
+	[0x5d] = { "v128.load64_zero", SIMD_MEMORY },
+	[0x5e] = { "f32x4.demote_f64x2_zero" },
+	[0x5f] = { "f64x2.promote_low_f32x4" },
+	[0x60] = { "i8x16.abs" },
+	[0x61] = { "i8x16.neg" },
+	[0x62] = { "i8x16.popcnt" },
+	[0x63] = { "i8x16.all_true" },
+	[0x64] = { "i8x16.bitmask" },
+	[0x65] = { "i8x16.narrow_i16x8_s" },
+	[0x66] = { "i8x16.narrow_i16x8_u" },
+	[0x67] = { "f32x4.ceil" },
+	[0x68] = { "f32x4.floor" },
+	[0x69] = { "f32x4.trunc" },
+	[0x6a] = { "f32x4.nearest" },
+	[0x6b] = { "i8x16.shl" },
+	[0x6c] = { "i8x16.shr_s" },
+	[0x6d] = { "i8x16.shr_u" },
+	[0x6e] = { "i8x16.add" },
+	[0x6f] = { "i8x16.add_sat_s" },
+	[0x70] = { "i8x16.add_sat_u" },
+	[0x71] = { "i8x16.sub" },
+	[0x72] = { "i8x16.sub_sat_s" },
+	[0x73] = { "i8x16.sub_sat_u" },
+	[0x74] = { "f64x2.ceil" },
+	[0x75] = { "f64x2.floor" },
+	[0x76] = { "i8x16.min_s" },
+	[0x77] = { "i8x16.min_u" },
+	[0x78] = { "i8x16.max_s" },
+	[0x79] = { "i8x16.max_u" },
+	[0x7a] = { "f64x2.trunc" },
+	[0x7b] = { "i8x16.avgr_u" },
+	[0x7c] = { "i16x8.extadd_pairwise_i8x16_s" },
+	[0x7d] = { "i16x8.extadd_pairwise_i8x16_u" },
+	[0x7e] = { "i32x4.extadd_pairwise_i16x8_s" },
+	[0x7f] = { "i32x4.extadd_pairwise_i16x8_u" },
+	[0x80] = { "i16x8.abs" },
+	[0x81] = { "i16x8.neg" },
+	[0x82] = { "i16x8.q15mulr_sat_s" },
+	[0x83] = { "i16x8.all_true" },
+	[0x84] = { "i16x8.bitmask" },
+	[0x85] = { "i16x8.narrow_i32x4_s" },
+	[0x86] = { "i16x8.narrow_i32x4_u" },
+	[0x87] = { "i16x8.extend_low_i8x16_s" },
+	[0x88] = { "i16x8.extend_high_i8x16_s" },
+	[0x89] = { "i16x8.extend_low_i8x16_u" },
+	[0x8a] = { "i16x8.extend_high_i8x16_u" },
+	[0x8b] = { "i16x8.shl" },
+	[0x8c] = { "i16x8.shr_s" },
+	[0x8d] = { "i16x8.shr_u" },
+	[0x8e] = { "i16x8.add" },
+	[0x8f] = { "i16x8.add_sat_s" },
+	[0x90] = { "i16x8.add_sat_u" },
+	[0x91] = { "i16x8.sub" },
+	[0x92] = { "i16x8.sub_sat_s" },
+	[0x93] = { "i16x8.sub_sat_u" },
+	[0x94] = { "f64x2.nearest" },
+	[0x95] = { "i16x8.mul" },
+	[0x96] = { "i16x8.min_s" },
+	[0x97] = { "i16x8.min_u" },
+	[0x98] = { "i16x8.max_s" },
+	[0x99] = { "i16x8.max_u" },
+	[0x9b] = { "i16x8.avgr_u" },
+	[0x9c] = { "i16x8.extmul_low_i8x16_s" },
+	[0x9d] = { "i16x8.extmul_high_i8x16_s" },
+	[0x9e] = { "i16x8.extmul_low_i8x16_u" },
+	[0x9f] = { "i16x8.extmul_high_i8x16_u" },
+	[0xa0] = { "i32x4.abs" },
+	[0xa1] = { "i32x4.neg" },
+	[0xa3] = { "i32x4.all_true" },
+	[0xa4] = { "i32x4.bitmask" },
+	[0xa7] = { "i32x4.extend_low_i16x8_s" },
+	[0xa8] = { "i32x4.extend_high_i16x8_s" },
+	[0xa9] = { "i32x4.extend_low_i16x8_u" },
+	[0xaa] = { "i32x4.extend_high_i16x8_u" },
+	[0xab] = { "i32x4.shl" },
+	[0xac] = { "i32x4.shr_s" },
+	[0xad] = { "i32x4.shr_u" },
+	[0xae] = { "i32x4.add" },
+	[0xb1] = { "i32x4.sub" },
+	[0xb5] = { "i32x4.mul" },
+	[0xb6] = { "i32x4.min_s" },
+	[0xb7] = { "i32x4.min_u" },
+	[0xb8] = { "i32x4.max_s" },
+	[0xb9] = { "i32x4.max_u" },
+	[0xba] = { "i32x4.dot_i16x8_s" },
+	[0xbc] = { "i32x4.extmul_low_i16x8_s" },
+	[0xbd] = { "i32x4.extmul_high_i16x8_s" },
+	[0xbe] = { "i32x4.extmul_low_i16x8_u" },
+	[0xbf] = { "i32x4.extmul_high_i16x8_u" },
+	[0xc0] = { "i64x2.abs" },
+	[0xc1] = { "i64x2.neg" },
+	[0xc3] = { "i64x2.all_true" },
+	[0xc4] = { "i64x2.bitmask" },
+	[0xc7] = { "i64x2.extend_low_i32x4_s" },
+	[0xc8] = { "i64x2.extend_high_i32x4_s" },
+	[0xc9] = { "i64x2.extend_low_i32x4_u" },
+	[0xca] = { "i64x2.extend_high_i32x4_u" },
+	[0xcb] = { "i64x2.shl" },
+	[0xcc] = { "i64x2.shr_s" },
+	[0xcd] = { "i64x2.shr_u" },
+	[0xce] = { "i64x2.add" },
+	[0xd1] = { "i64x2.sub" },
+	[0xd5] = { "i64x2.mul" },
+	[0xd6] = { "i64x2.eq" },
+	[0xd7] = { "i64x2.ne" },
+	[0xd8] = { "i64x2.lt_s" },
+	[0xd9] = { "i64x2.gt_s" },
+	[0xda] = { "i64x2.le_s" },
+	[0xdb] = { "i64x2.ge_s" },
+	[0xdc] = { "i64x2.extmul_low_i32x4_s" },
+	[0xdd] = { "i64x2.extmul_high_i32x4_s" },
+	[0xde] = { "i64x2.extmul_low_i32x4_u" },
+	[0xdf] = { "i64x2.extmul_high_i32x4_u" },
+	[0xe0] = { "f32x4.abs" },
+	[0xe1] = { "f32x4.neg" },
+	[0xe3] = { "f32x4.sqrt" },
+	[0xe4] = { "f32x4.add" },
+	[0xe5] = { "f32x4.sub" },
+	[0xe6] = { "f32x4.mul" },
+	[0xe7] = { "f32x4.div" },
+	[0xe8] = { "f32x4.min" },
+	[0xe9] = { "f32x4.max" },
+	[0xea] = { "f32x4.pmin" },
+	[0xeb] = { "f32x4.pmax" },
+	[0xec] = { "f64x2.abs" },
+	[0xed] = { "f64x2.neg" },
+	[0xef] = { "f64x2.sqrt" },
+	[0xf0] = { "f64x2.add" },
+	[0xf1] = { "f64x2.sub" },
+	[0xf2] = { "f64x2.mul" },
+	[0xf3] = { "f64x2.div" },
+	[0xf4] = { "f64x2.min" },
+	[0xf5] = { "f64x2.max" },
+	[0xf6] = { "f64x2.pmin" },
+	[0xf7] = { "f64x2.pmax" },
+	[0xf8] = { "i32x4.trunc_sat_f32x4_s" },
+	[0xf9] = { "i32x4.trunc_sat_f32x4_u" },
+	[0xfa] = { "f32x4.convert_i32x4_s" },
+	[0xfb] = { "f32x4.convert_i32x4_u" },
+	[0xfc] = { "i32x4.trunc_sat_f64x2_s_zero" },
+	[0xfd] = { "i32x4.trunc_sat_f64x2_u_zero" },
+	[0xfe] = { "f64x2.convert_low_i32x4_s" },
+	[0xff] = { "f64x2.convert_low_i32x4_u" },
+	[0x100] = { "i8x16.relaxed_swizzle" },
+	[0x101] = { "i32x4.relaxed_trunc_f32x4_s" },
+	[0x102] = { "i32x4.relaxed_trunc_f32x4_u" },
+	[0x103] = { "i32x4.relaxed_trunc_f64x2_s_zero" },
+	[0x104] = { "i32x4.relaxed_trunc_f64x2_u_zero" },
+	[0x105] = { "f32x4.relaxed_madd" },
+	[0x106] = { "f32x4.relaxed_nmadd" },
+	[0x107] = { "f64x2.relaxed_madd" },
+	[0x108] = { "f64x2.relaxed_nmadd" },
+	[0x109] = { "i8x16.relaxed_laneselect" },
+	[0x10a] = { "i16x8.relaxed_laneselect" },
+	[0x10b] = { "i32x4.relaxed_laneselect" },
+	[0x10c] = { "i64x2.relaxed_laneselect" },
+	[0x10d] = { "f32x4.relaxed_min" },
+	[0x10e] = { "f32x4.relaxed_max" },
+	[0x10f] = { "f64x2.relaxed_min" },
+	[0x110] = { "f64x2.relaxed_max" },
+	[0x111] = { "i16x8.relaxed_q15mulr_s" },
+	[0x112] = { "i16x8.relaxed_dot_i8x16_i7x16_s" },
+	[0x113] = { "i32x4.relaxed_dot_i8x16_i7x16_add_s" },
 };
 
 #ifndef WASM_NO_ASM
@@ -922,233 +1017,41 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		}
 		ut32 simdop;
 		op->type = WASM_TYPE_OP_SIMD;
-		size_t simdop_size = read_u32_leb128(buf + 1, buf + buf_len, &simdop);
-		if (simdop_size < 1 ||
-			simdop_size >= (size_t)buf_len ||
-			simdop >= RZ_ARRAY_SIZE(opcodes_simd)) {
+		size_t n = read_u32_leb128(buf + 1, buf + buf_len, &simdop);
+		if (!n || simdop >= RZ_ARRAY_SIZE(opcodes_simd) || !opcodes_simd[simdop].txt) {
 			goto err;
 		}
-		op->len = 1 + simdop_size;
+		op->len = 1 + n;
 		op->op.simd = simdop;
-		id = simdop; // this isn't great because we're losing the sign
-		// but it should never cause problems
-		WasmOpDef *opdef = &opcodes_simd[id];
-		switch (id) {
-		case WASM_OP_I8X16SPLAT:
-		case WASM_OP_I16X8SPLAT:
-		case WASM_OP_I32X4SPLAT:
-		case WASM_OP_I64X2SPLAT:
-		case WASM_OP_F32X4SPLAT:
-		case WASM_OP_F64X2SPLAT:
-		case WASM_OP_I8X16EQ:
-		case WASM_OP_I8X16NE:
-		case WASM_OP_I8X16LTS:
-		case WASM_OP_I8X16LTU:
-		case WASM_OP_I8X16GTS:
-		case WASM_OP_I8X16GTU:
-		case WASM_OP_I8X16LES:
-		case WASM_OP_I8X16LEU:
-		case WASM_OP_I8X16GES:
-		case WASM_OP_I8X16GEU:
-		case WASM_OP_I16X8EQ:
-		case WASM_OP_I16X8NE:
-		case WASM_OP_I16X8LTS:
-		case WASM_OP_I16X8LTU:
-		case WASM_OP_I16X8GTS:
-		case WASM_OP_I16X8GTU:
-		case WASM_OP_I16X8LES:
-		case WASM_OP_I16X8LEU:
-		case WASM_OP_I16X8GES:
-		case WASM_OP_I16X8GEU:
-		case WASM_OP_I32X4EQ:
-		case WASM_OP_I32X4NE:
-		case WASM_OP_I32X4LTS:
-		case WASM_OP_I32X4LTU:
-		case WASM_OP_I32X4GTS:
-		case WASM_OP_I32X4GTU:
-		case WASM_OP_I32X4LES:
-		case WASM_OP_I32X4LEU:
-		case WASM_OP_I32X4GES:
-		case WASM_OP_I32X4GEU:
-		case WASM_OP_F32X4EQ:
-		case WASM_OP_F32X4NE:
-		case WASM_OP_F32X4LT:
-		case WASM_OP_F32X4GT:
-		case WASM_OP_F32X4LE:
-		case WASM_OP_F32X4GE:
-		case WASM_OP_F64X2EQ:
-		case WASM_OP_F64X2NE:
-		case WASM_OP_F64X2LT:
-		case WASM_OP_F64X2GT:
-		case WASM_OP_F64X2LE:
-		case WASM_OP_F64X2GE:
-		case WASM_OP_V128NOT:
-		case WASM_OP_V128AND:
-		case WASM_OP_V128OR:
-		case WASM_OP_V128XOR:
-		case WASM_OP_V128BITSELECT:
-		case WASM_OP_I8X16NEG:
-		case WASM_OP_I8X16ANYTRUE:
-		case WASM_OP_I8X16ALLTRUE:
-		case WASM_OP_I8X16BITMASK:
-		case WASM_OP_I8X16SHL:
-		case WASM_OP_I8X16SHRS:
-		case WASM_OP_I8X16SHRU:
-		case WASM_OP_I8X16ADD:
-		case WASM_OP_I8X16ADDSATURATES:
-		case WASM_OP_I8X16ADDSATURATEU:
-		case WASM_OP_I8X16SUB:
-		case WASM_OP_I8X16SUBSATURATES:
-		case WASM_OP_I8X16SUBSATURATEU:
-		case WASM_OP_I8X16MINS:
-		case WASM_OP_I8X16MINU:
-		case WASM_OP_I8X16MAXS:
-		case WASM_OP_I8X16MAXU:
-		case WASM_OP_I16X8NEG:
-		case WASM_OP_I16X8ANYTRUE:
-		case WASM_OP_I16X8ALLTRUE:
-		case WASM_OP_I16X8SHL:
-		case WASM_OP_I16X8SHRS:
-		case WASM_OP_I16X8SHRU:
-		case WASM_OP_I16X8ADD:
-		case WASM_OP_I16X8ADDSATURATES:
-		case WASM_OP_I16X8ADDSATURATEU:
-		case WASM_OP_I16X8SUB:
-		case WASM_OP_I16X8SUBSATURATES:
-		case WASM_OP_I16X8SUBSATURATEU:
-		case WASM_OP_I16X8MUL:
-		case WASM_OP_I16X8MINS:
-		case WASM_OP_I16X8MINU:
-		case WASM_OP_I16X8MAXS:
-		case WASM_OP_I16X8MAXU:
-		case WASM_OP_I32X4NEG:
-		case WASM_OP_I32X4ANYTRUE:
-		case WASM_OP_I32X4ALLTRUE:
-		case WASM_OP_I32X4SHL:
-		case WASM_OP_I32X4SHRS:
-		case WASM_OP_I32X4SHRU:
-		case WASM_OP_I32X4ADD:
-		case WASM_OP_I32X4SUB:
-		case WASM_OP_I32X4MUL:
-		case WASM_OP_I32X4MINS:
-		case WASM_OP_I32X4MINU:
-		case WASM_OP_I32X4MAXS:
-		case WASM_OP_I32X4MAXU:
-		case WASM_OP_I64X2NEG:
-		case WASM_OP_I64X2SHL:
-		case WASM_OP_I64X2SHRS:
-		case WASM_OP_I64X2SHRU:
-		case WASM_OP_I64X2ADD:
-		case WASM_OP_I64X2SUB:
-		case WASM_OP_I64X2MUL:
-		case WASM_OP_F32X4ABS:
-		case WASM_OP_F32X4NEG:
-		case WASM_OP_F32X4SQRT:
-		case WASM_OP_F32X4ADD:
-		case WASM_OP_F32X4SUB:
-		case WASM_OP_F32X4MUL:
-		case WASM_OP_F32X4DIV:
-		case WASM_OP_F32X4MIN:
-		case WASM_OP_F32X4MAX:
-		case WASM_OP_F64X2ABS:
-		case WASM_OP_F64X2NEG:
-		case WASM_OP_F64X2SQRT:
-		case WASM_OP_F64X2ADD:
-		case WASM_OP_F64X2SUB:
-		case WASM_OP_F64X2MUL:
-		case WASM_OP_F64X2DIV:
-		case WASM_OP_F64X2MIN:
-		case WASM_OP_F64X2MAX:
-		case WASM_OP_I32X4TRUNCSATF32X4S:
-		case WASM_OP_I32X4TRUNCSATF32X4U:
-		case WASM_OP_F32X4CONVERTI32X4S:
-		case WASM_OP_F32X4CONVERTI32X4U:
-		case WASM_OP_V8X16SWIZZLE:
-		case WASM_OP_I8X16NARROWI16X8S:
-		case WASM_OP_I8X16NARROWI16X8U:
-		case WASM_OP_I16X8NARROWI32X4S:
-		case WASM_OP_I16X8NARROWI32X4U:
-		case WASM_OP_I16X8WIDENLOWI8X16S:
-		case WASM_OP_I16X8WIDENHIGHI8X16S:
-		case WASM_OP_I16X8WIDENLOWI8X16U:
-		case WASM_OP_I16X8WIDENHIGHI8X16U:
-		case WASM_OP_I32X4WIDENLOWI16X8S:
-		case WASM_OP_I32X4WIDENHIGHI16X8S:
-		case WASM_OP_I32X4WIDENLOWI16X8U:
-		case WASM_OP_I32X4WIDENHIGHI16X8U:
-		case WASM_OP_V128ANDNOT:
-		case WASM_OP_I8X16AVGRU:
-		case WASM_OP_I16X8AVGRU:
-		case WASM_OP_I8X16ABS:
-		case WASM_OP_I16X8ABS:
-		case WASM_OP_I32X4ABS: {
-			rz_strbuf_set(sb, opdef->txt);
-		} break;
-		case WASM_OP_V128LOAD:
-		case WASM_OP_I16X8LOAD8X8S:
-		case WASM_OP_I16X8LOAD8X8U:
-		case WASM_OP_I32X4LOAD16X4S:
-		case WASM_OP_I32X4LOAD16X4U:
-		case WASM_OP_I64X2LOAD32X2S:
-		case WASM_OP_I64X2LOAD32X2U:
-		case WASM_OP_V8X16LOADSPLAT:
-		case WASM_OP_V16X8LOADSPLAT:
-		case WASM_OP_V32X4LOADSPLAT:
-		case WASM_OP_V64X2LOADSPLAT:
-		case WASM_OP_V128STORE: {
-			ut32 offset = 0, align = 0;
-			size_t n = read_u32_leb128(buf + 1 + simdop_size, buf + buf_len, &offset);
+		const SimdOpDef *opdef = &opcodes_simd[simdop];
+		rz_strbuf_set(sb, opdef->txt);
+		if (opdef->operands == SIMD_MEMORY || opdef->operands == SIMD_MEMORY_AND_LANE) {
+			ut32 align = 0, offset = 0;
+			n = read_u32_leb128(buf + op->len, buf + buf_len, &align);
+			if (!n) {
+				goto err;
+			}
 			op->len += n;
-			if (!(n > 0 && n < buf_len)) {
+			n = read_u32_leb128(buf + op->len, buf + buf_len, &offset);
+			if (!n) {
 				goto err;
 			}
-			n = read_u32_leb128(buf + 1 + simdop_size + n, buf + buf_len, &align);
 			op->len += n;
-			if (!(n > 0 && n < buf_len)) {
-				goto err;
-			}
-			rz_strbuf_setf(sb, "%s o:%u a:2^%u", opdef->txt, offset, align);
-		} break;
-		case WASM_OP_V128CONST:
-		case WASM_OP_V8X16SHUFFLE: {
-			op->len += 16;
-			if (buf_len < op->len) {
-				goto err;
-			}
-			unsigned char bytes[16] = { 0 };
-			int i;
-			for (i = 0; i < 16; ++i) {
-				bytes[i] = buf[i + 1 + simdop_size];
-			}
-			rz_strbuf_setf(sb, "%s %02x %02x %02x %02x %02x %02x %02x "
-					   "%02x %02x %02x %02x %02x %02x %02x %02x %02x",
-				opdef->txt, bytes[0], bytes[1], bytes[2], bytes[3],
-				bytes[4], bytes[5], bytes[6], bytes[7], bytes[8],
-				bytes[9], bytes[10], bytes[11], bytes[12], bytes[13],
-				bytes[14], bytes[15]);
-		} break;
-		case WASM_OP_I8X16EXTRACTLANES:
-		case WASM_OP_I8X16EXTRACTLANEU:
-		case WASM_OP_I8X16REPLACELANE:
-		case WASM_OP_I16X8EXTRACTLANES:
-		case WASM_OP_I16X8EXTRACTLANEU:
-		case WASM_OP_I16X8REPLACELANE:
-		case WASM_OP_I32X4EXTRACTLANE:
-		case WASM_OP_I32X4REPLACELANE:
-		case WASM_OP_I64X2EXTRACTLANE:
-		case WASM_OP_I64X2REPLACELANE:
-		case WASM_OP_F32X4EXTRACTLANE:
-		case WASM_OP_F32X4REPLACELANE:
-		case WASM_OP_F64X2EXTRACTLANE:
-		case WASM_OP_F64X2REPLACELANE: {
+			rz_strbuf_appendf(sb, " o:%u a:2^%u", offset, align);
+		}
+		if (opdef->operands == SIMD_LANE || opdef->operands == SIMD_MEMORY_AND_LANE) {
 			if (buf_len <= op->len) {
 				goto err;
 			}
-			unsigned char lane = buf[op->len++];
-			rz_strbuf_setf(sb, "%s %d", opdef->txt, lane);
-		} break;
-		default:
-			goto err;
+			rz_strbuf_appendf(sb, " %d", buf[op->len++]);
+		}
+		if (opdef->operands == SIMD_BYTES) {
+			if (buf_len < op->len + 16) {
+				goto err;
+			}
+			for (int i = 0; i < 16; i++) {
+				rz_strbuf_appendf(sb, " %02x", buf[op->len++]);
+			}
 		}
 	} else {
 		goto err;

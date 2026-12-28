@@ -271,6 +271,7 @@ if get_option('enable_tests')
   test_deps = {
     'bin_cf_dict': [yxml_dep],
     'core_analysis': rz_core_deps,
+    'debug_plugins': [dependency('rzgdb')],
     'debug_plugins_layout': [dependency('rzgdb'), dependency('rzwinkd')],
     'debug_qnx_layout': get_option('use_gpl') ? [dependency('rzqnx')] : [],
     'debug_windows': [dependency('rzwinkd')],

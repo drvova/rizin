@@ -465,11 +465,17 @@ profile_program :: proc "contextless" (path: cstring) -> cstring {
 @(private = "file")
 find_path :: proc "contextless" (r: ^Rizin) {
 	if r.directives != nil {
-		r.directives_path = cstring(util.rz_file_temp(".rz-run"))
-		if util.rz_file_dump(r.directives_path, ([^]u8)(r.directives), c.int(len(r.directives)), false) {
+		path: [^]u8
+		fd := posix.FD(util.rz_file_mkstemp("rz-run", &path))
+		if fd != -1 {
+			posix.close(fd)
+		}
+		r.directives_path = cstring(path)
+		if fd != -1 &&
+		   util.rz_file_dump(r.directives_path, ([^]u8)(r.directives), c.int(len(r.directives)), false) {
 			config.rz_config_set(r.target.config, "dbg.profile", r.directives_path)
 		} else {
-			libc.fprintf(libc.stderr, "Cannot create %s\n", r.directives_path)
+			libc.fprintf(libc.stderr, "Cannot create a file for the rz-run directives\n")
 		}
 	}
 	profile := config.rz_config_get(r.target.config, "dbg.profile")

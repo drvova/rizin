@@ -934,9 +934,12 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 		}
 	}
 	if (customRarunProfile) {
-		customRarunProfilePath = rz_file_temp(".rz-run");
-		if (!rz_file_dump(customRarunProfilePath, (const ut8 *)customRarunProfile, strlen(customRarunProfile), 0)) {
-			eprintf("Cannot create %s\n", customRarunProfilePath);
+		int fd = rz_file_mkstemp("rz-run", &customRarunProfilePath);
+		if (fd != -1) {
+			close(fd);
+		}
+		if (fd == -1 || !rz_file_dump(customRarunProfilePath, (const ut8 *)customRarunProfile, strlen(customRarunProfile), 0)) {
+			eprintf("Cannot create a file for the rz-run directives\n");
 		} else {
 			rz_config_set(r->config, "dbg.profile", customRarunProfilePath);
 		}

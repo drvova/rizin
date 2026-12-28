@@ -39,6 +39,9 @@ static bool test_wasm_truncated(void) {
 		{ "v128.const 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f",
 			{ 0xfd, 0x0c, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 }, 18 },
 		{ "i8x16.extract_lane_s 3", { 0xfd, 0x15, 0x03 }, 3 },
+		{ "v128.load o:4 a:2^3", { 0xfd, 0x00, 0x03, 0x04 }, 4 },
+		{ "v128.store8_lane o:128 a:2^0 7", { 0xfd, 0x58, 0x00, 0x80, 0x01, 0x07 }, 6 },
+		{ "i32x4.relaxed_dot_i8x16_i7x16_add_s", { 0xfd, 0x93, 0x02 }, 3 },
 	};
 	RzAsm *a = rz_asm_new();
 	mu_assert_notnull(a, "asm");

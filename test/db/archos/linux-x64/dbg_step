@@ -300,3 +300,96 @@ EXPECT=<<EOF
 0x400575
 EOF
 RUN
+
+NAME=repeated steps end at an instruction that raises a fault
+FILE=bins/elf/analysis/x64-loop
+ARGS=-R unsetenv=LD_PRELOAD -d
+TIMEOUT=30
+CMDS=<<EOF
+dcu main
+wx 0f0b @ rip
+dtc main main+0x40 > /dev/null
+dsu main+4 > /dev/null
+dsui ret > /dev/null
+dsuo ret > /dev/null
+dsuf none > /dev/null
+dsi rax==0x1234567 > /dev/null
+dcc > /dev/null
+dccu > /dev/null
+dcr > /dev/null
+%v rip-main
+wx c6042500000000 @ rip
+dtc main main+0x40 > /dev/null
+wx f3a4 @ rip
+dr rcx=8
+dr rdi=8
+dr rsi=rsp
+dsui ret > /dev/null
+dr rcx
+%v rip-main
+EOF
+EXPECT=<<EOF
+0x0
+rcx = 0x0000000000000008
+0x0
+EOF
+RUN
+
+NAME=dtc ends at the final address behind and in a function that is not traced
+FILE=bins/elf/analysis/x64-loop
+ARGS=-R unsetenv=LD_PRELOAD -d
+TIMEOUT=30
+CMDS=<<EOF
+dcu main
+dtc main 0x400530 0x40051f
+dr rip
+dcu 0x40051a
+dtc main 0x400530 sym.called_in_loop > /dev/null
+dr rip
+dcu 0x40052e
+wx ffd090 @ rip+1
+dr rax=sym.called_in_loop
+dtc main 0x400530 sym.called_in_loop+1 > /dev/null
+dr rip
+EOF
+EXPECT=<<EOF
+ 0x0040051a refs 1 main+24
+rip = 0x000000000040051f
+rip = 0x00000000004004ed
+rip = 0x00000000004004ee
+EOF
+RUN
+
+NAME=dcs and dec end at an instruction that raises a fault
+FILE=bins/elf/analysis/x64-loop
+ARGS=-R unsetenv=LD_PRELOAD -d
+TIMEOUT=30
+CMDS=<<EOF
+dcu main
+wx 0f0b @ rip
+dcs write > /dev/null
+%v rip-main
+de w reg rbx
+dec > /dev/null
+%v rip-main
+EOF
+EXPECT=<<EOF
+0x0
+0x0
+EOF
+RUN
+
+NAME=dcu with a trace of the calls ends at an instruction that raises a fault
+FILE=bins/elf/analysis/tiny-crackme
+ARGS=-R unsetenv=LD_PRELOAD -d
+TIMEOUT=30
+CMDS=<<EOF
+e dbg.btalgo=trace
+wx 0f0b @ eip
+dcu eip+2 > /dev/null
+dr eip
+EOF
+EXPECT=<<EOF
+eip = 0x00200008
+EOF
+RUN

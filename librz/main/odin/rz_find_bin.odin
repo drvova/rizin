@@ -44,9 +44,42 @@ open_find_file :: proc "contextless" (
 
 @(private = "file")
 print_file_name :: proc "contextless" (options: ^Find_Options, input: Find_Input) {
-	if !options.is_quiet && !options.is_json {
+	if !options.is_quiet {
 		libc.printf("File: %s\n", input.path)
 	}
+}
+
+@(private = "file")
+print_import :: proc "contextless" (options: ^Find_Options, input: Find_Input, element: ^binary.Bin_Import) {
+	if options.is_json {
+		print_find_separator(options)
+		libc.printf("{\"ordinal\":%d", element.ordinal)
+		print_find_member("name", element.name)
+		libc.printf("}")
+		return
+	}
+	print_file_name(options, input)
+	libc.printf("ordinal: %d %s\n", element.ordinal, element.name)
+}
+
+@(private = "file")
+print_symbol :: proc "contextless" (options: ^Find_Options, input: Find_Input, symbol: ^binary.Bin_Symbol) {
+	if options.is_json {
+		print_find_separator(options)
+		libc.printf("{\"vaddr\":%llu,\"paddr\":%llu", symbol.vaddr, symbol.paddr)
+		print_find_member("type", symbol.type)
+		print_find_member("name", symbol.name)
+		libc.printf("}")
+		return
+	}
+	print_file_name(options, input)
+	libc.printf(
+		"paddr: 0x%08llx vaddr: 0x%08llx type: %s %s\n",
+		symbol.paddr,
+		symbol.vaddr,
+		symbol.type,
+		symbol.name,
+	)
 }
 
 @(private = "file")
@@ -55,8 +88,7 @@ print_imports :: proc "contextless" (options: ^Find_Options, input: Find_Input, 
 		name := cstring(node.val)
 		for element in imports {
 			if element.name == name {
-				print_file_name(options, input)
-				libc.printf("ordinal: %d %s\n", element.ordinal, name)
+				print_import(options, input, element)
 			}
 		}
 	}
@@ -68,14 +100,7 @@ print_symbols :: proc "contextless" (options: ^Find_Options, input: Find_Input, 
 		name := cstring(node.val)
 		for symbol in symbols {
 			if symbol.name != nil && symbol.name == name {
-				print_file_name(options, input)
-				libc.printf(
-					"paddr: 0x%08llx vaddr: 0x%08llx type: %s %s\n",
-					symbol.paddr,
-					symbol.vaddr,
-					symbol.type,
-					symbol.name,
-				)
+				print_symbol(options, input, symbol)
 			}
 		}
 	}

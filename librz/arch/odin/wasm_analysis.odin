@@ -276,7 +276,7 @@ analyze :: proc "c" (
 	}
 	op.type = instruction.definition.type
 	if instruction.kind == .Core {
-		analyze_core(analysis, op, ctx, instruction.opcode, address, data[1:], data[length:])
+		analyze_core(analysis, op, ctx, u8(instruction.opcode), address, data[1:], data[length:])
 	}
 	ctx.last = address
 	return op.size

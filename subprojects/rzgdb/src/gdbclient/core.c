@@ -70,20 +70,22 @@ static int set_interface_attribs(int fd, int speed, int parity) {
 }
 #endif
 
+/// The registers which were read last, from any of the connections
 static struct {
-	ut8 *buf;
-	ut64 buflen, maxlen;
-	bool valid, init;
+	const libgdbr_t *owner; ///< Connection of the registers, only valid together with them
+	ut8 buf[4096];
+	ut64 buflen;
+	bool valid;
 } reg_cache;
 
-static void reg_cache_init(libgdbr_t *g) {
-	reg_cache.maxlen = g->data_max;
-	reg_cache.buflen = 0;
-	reg_cache.valid = false;
-	reg_cache.init = false;
-	if ((reg_cache.buf = malloc(reg_cache.maxlen))) {
-		reg_cache.init = true;
+static void reg_cache_store(const libgdbr_t *g) {
+	reg_cache.valid = g->data_len <= sizeof(reg_cache.buf);
+	if (!reg_cache.valid) {
+		return;
 	}
+	reg_cache.owner = g;
+	reg_cache.buflen = g->data_len;
+	memcpy(reg_cache.buf, g->data, g->data_len);
 }
 
 static void gdbr_break_process(void *arg) {
@@ -130,7 +132,6 @@ static int gdbr_connect_lldb(libgdbr_t *g) {
 	if (!gdbr_lock_enter(g)) {
 		goto end;
 	}
-	reg_cache_init(g);
 	if (g->stub_features.qXfer_features_read) {
 		gdbr_read_target_xml(g);
 	}
@@ -193,12 +194,13 @@ int gdbr_connect(libgdbr_t *g, const char *host, int port) {
 		if ((env_pktsz = (ut32)strtoul(env_pktsz_str, NULL, 10))) {
 			g->stub_features.pkt_sz = RZ_MAX(env_pktsz, GDB_MAX_PKTSZ);
 		}
+		free(env_pktsz_str);
 	}
 	// Use the default break handler for rz_socket_connect to send a signal
 	rz_interrupt_break_pop(g->intr);
 	bed = rz_interrupt_sleep_begin(g->intr);
 	if (*host == '/') {
-		ret = rz_socket_connect_serial(g->sock, host, port, 1);
+		ret = rz_socket_connect_serial(g->sock, host, port, 1) >= 0;
 	} else {
 		ret = rz_socket_connect_tcp(g->sock, host, rz_strf(tmpbuf, "%d", port), 1);
 	}
@@ -292,7 +294,6 @@ int gdbr_connect(libgdbr_t *g, const char *host, int port) {
 	if (g->stub_features.qXfer_features_read) {
 		gdbr_read_target_xml(g);
 	}
-	reg_cache_init(g);
 
 	ret = 0;
 end:
@@ -305,22 +306,16 @@ end:
 
 int gdbr_disconnect(libgdbr_t *g) {
 	// TODO Disconnect maybe send something to gdbserver
-	if (!g || !rz_socket_close(g->sock)) {
+	if (!g) {
 		return -1;
 	}
-	if (!gdbr_lock_enter(g)) {
-		goto end;
-	}
+	rz_socket_close(g->sock);
+	// Not gdbr_lock_enter(), since the interrupt can be gone already if this is a part of the cleanup
+	rz_th_lock_enter(g->gdbr_lock);
 	reg_cache.valid = false;
 	g->stop_reason.is_valid = false;
-	free(reg_cache.buf);
-	if (g->target.valid) {
-		RZ_FREE(g->target.regprofile);
-		RZ_FREE(g->registers);
-	}
 	g->connected = 0;
-end:
-	gdbr_lock_leave(g);
+	rz_th_lock_leave(g->gdbr_lock);
 	return 0;
 }
 
@@ -370,18 +365,18 @@ int gdbr_check_vcont(libgdbr_t *g) {
 		ret = -1;
 		goto end;
 	}
-	if (g->data_len == 0) {
-		g->stub_features.vContSupported = false;
-		ret = 0;
-		goto end;
-	}
+	g->stub_features.vContSupported = false;
+	memset(&g->stub_features.vcont, 0, sizeof(g->stub_features.vcont));
 	g->data[g->data_len] = '\0';
-	if (!(ptr = strtok(g->data + strlen("vCont;"), ";"))) {
+	// Empty if it is not supported
+	if (!rz_str_startswith(g->data, "vCont;")) {
 		ret = 0;
 		goto end;
 	}
+	ptr = strtok(g->data + strlen("vCont;"), ";");
 	while (ptr) {
-		switch (*ptr) {
+		// Every action is a single letter
+		switch (ptr[1] ? 0 : *ptr) {
 		case 's':
 			g->stub_features.vcont.s = true;
 			break;
@@ -563,7 +558,7 @@ int gdbr_detach_pid(libgdbr_t *g, int pid) {
 		goto end;
 	}
 
-	if ((snprintf(cmd, buffer_size, "%s%x", CMD_DETACH_MP, g->pid)) < 0) {
+	if ((snprintf(cmd, buffer_size, "%s%x", CMD_DETACH_MP, pid)) < 0) {
 		ret = -1;
 		goto end;
 	}
@@ -648,7 +643,7 @@ int gdbr_kill_pid(libgdbr_t *g, int pid) {
 		goto end;
 	}
 
-	if ((snprintf(cmd, buffer_size, "%s%x", CMD_KILL_MP, g->pid)) < 0) {
+	if ((snprintf(cmd, buffer_size, "%s%x", CMD_KILL_MP, pid)) < 0) {
 		ret = -1;
 		goto end;
 	}
@@ -693,11 +688,7 @@ static int gdbr_read_registers_lldb(libgdbr_t *g) {
 	if ((ret = handle_lldb_read_reg(g)) < 0) {
 		goto end;
 	}
-	if (reg_cache.init) {
-		reg_cache.buflen = g->data_len;
-		memcpy(reg_cache.buf, g->data, reg_cache.buflen);
-		reg_cache.valid = true;
-	}
+	reg_cache_store(g);
 
 	ret = 0;
 end:
@@ -711,7 +702,7 @@ int gdbr_read_registers(libgdbr_t *g) {
 	if (!g || !g->data) {
 		return -1;
 	}
-	if (reg_cache.init && reg_cache.valid) {
+	if (reg_cache.valid && reg_cache.owner == g) {
 		g->data_len = reg_cache.buflen;
 		memcpy(g->data, reg_cache.buf, reg_cache.buflen);
 		return 0;
@@ -731,15 +722,12 @@ int gdbr_read_registers(libgdbr_t *g) {
 		goto end;
 	}
 	if (read_packet(g, false) < 0 || handle_g(g) < 0) {
+		// The data are not registers
+		g->data_len = 0;
 		ret = -1;
 		goto end;
 	}
-	if (reg_cache.init) {
-		reg_cache.buflen = g->data_len;
-		memset(reg_cache.buf, 0, reg_cache.buflen);
-		memcpy(reg_cache.buf, g->data, reg_cache.buflen);
-		reg_cache.valid = true;
-	}
+	reg_cache_store(g);
 
 	ret = 0;
 end:
@@ -959,7 +947,7 @@ int gdbr_step(libgdbr_t *g, int tid) {
 	}
 
 	if (tid <= 0 || write_thread_id(thread_id, sizeof(thread_id) - 1, g->pid, tid, g->stub_features.multiprocess) < 0) {
-		send_vcont(g, "vCont?", NULL);
+		gdbr_check_vcont(g);
 		send_vcont(g, rz_strf(tmpbuf, "Hc%d", tid), NULL);
 		ret = send_vcont(g, CMD_C_STEP, NULL);
 		goto end;
@@ -1023,9 +1011,7 @@ int gdbr_write_bin_registers(libgdbr_t *g, const char *regs, int len) {
 		ret = -1;
 		goto end;
 	}
-	if (read_packet(g, false) >= 0) {
-		handle_G(g);
-	} else {
+	if (read_packet(g, false) < 0 || handle_G(g) < 0) {
 		ret = -1;
 		goto end;
 	}
@@ -1069,6 +1055,8 @@ int gdbr_write_register(libgdbr_t *g, int index, char *value, int len) {
 	}
 	if (g->last_code == MSG_NOT_SUPPORTED) {
 		g->stub_features.P = false;
+	}
+	if (g->last_code != MSG_OK) {
 		ret = -1;
 		goto end;
 	}
@@ -1107,11 +1095,16 @@ int gdbr_write_reg(libgdbr_t *g, const char *name, char *value, int len) {
 	}
 
 	// Use 'G' if write_register failed/isn't supported
-	gdbr_read_registers(g);
-	memcpy(g->data + (g->registers[i].offset / 8), value, len);
-	gdbr_write_bin_registers(g, g->data, g->data_len);
-
-	ret = 0;
+	const ut64 offset = g->registers[i].offset / 8;
+	if (gdbr_read_registers(g) < 0 || offset + len > g->data_len) {
+		ret = -1;
+	} else {
+		memcpy(g->data + offset, value, len);
+		ret = gdbr_write_bin_registers(g, g->data, g->data_len);
+	}
+	if (ret < 0) {
+		eprintf("The remote target does not write the register %s\n", name);
+	}
 end:
 	gdbr_lock_leave(g);
 	return ret;
@@ -1196,10 +1189,10 @@ int gdbr_write_registers(libgdbr_t *g, char *registers) {
 	if (ret < 0) {
 		goto end;
 	}
-	read_packet(g, false);
-	handle_G(g);
-
-	ret = 0;
+	if ((ret = read_packet(g, false)) < 0) {
+		goto end;
+	}
+	ret = handle_G(g);
 end:
 	if (command) {
 		free(command);

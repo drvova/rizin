@@ -222,23 +222,24 @@ int pack(libgdbr_t *g, const char *msg) {
 		return -1;
 	}
 	msg_len = strlen(msg);
-	if (msg_len > g->send_max + 5) {
-		eprintf("%s: message too long: %s", __func__, msg);
+	// Every character can be escaped, and there are '$', '#', the checksum and the end of the string
+	const size_t size = msg_len * 2 + 5;
+	if (!g->send_buff || size > INT32_MAX) {
 		return -1;
 	}
-	if (!g->send_buff) {
-		return -1;
+	if (size > g->send_max) {
+		char *buff = realloc(g->send_buff, size);
+		if (!buff) {
+			return -1;
+		}
+		g->send_buff = buff;
+		g->send_max = size;
 	}
 	g->send_buff[0] = '$';
 	g->send_len = 1;
 	src = msg;
 	while (*src) {
 		if (*src == '#' || *src == '$' || *src == '}') {
-			msg_len += 1;
-			if (msg_len > g->send_max + 5) {
-				eprintf("%s: message too long: %s", __func__, msg);
-				return -1;
-			}
 			g->send_buff[g->send_len++] = '}';
 			g->send_buff[g->send_len++] = *src++ ^ 0x20;
 			continue;
@@ -266,7 +267,6 @@ int pack(libgdbr_t *g, const char *msg) {
 		}
 		g->send_buff[g->send_len++] = '*';
 		g->send_buff[g->send_len++] = run_len;
-		msg_len -= run_len - 27; // 2 chars to encode run length
 		src += run_len - 29;
 	}
 	g->send_buff[g->send_len] = '\0';

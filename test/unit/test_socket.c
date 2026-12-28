@@ -460,6 +460,7 @@ static bool test_socket_failure_closes_once(void) {
 	used = bind_free_port(SOCK_DGRAM, "127.0.0.1", port);
 	sock = rz_socket_new(false);
 	sock->local = true;
+	sock->port = atoi(port);
 	mu_assert_false(rz_socket_connect_udp(sock, "127.0.0.1", port, 1), "connect from a used port");
 	mu_assert_false(is_open(sock->fd) && sock->fd != -1, "socket was closed");
 	int another = dup(0);
@@ -480,14 +481,38 @@ static bool test_socket_failure_closes_once(void) {
 	mu_end;
 }
 
+static bool test_socket_udp(void) {
+	char port[16];
+	int peer = bind_free_port(SOCK_DGRAM, "127.0.0.1", port);
+	RzSocket *sock = rz_socket_new(false);
+	sock->local = true;
+	mu_assert_true(rz_socket_connect_udp(sock, "127.0.0.1", port, 1), "connect to a peer on the same host");
+	mu_assert_eq(rz_socket_write(sock, "ping", 4), 4, "write");
+	char buf[8] = { 0 };
+	struct sockaddr_in sa;
+	socklen_t sl = sizeof(sa);
+	mu_assert_eq(recvfrom(peer, buf, sizeof(buf), 0, (struct sockaddr *)&sa, &sl), 4, "received");
+	mu_assert_eq(sendto(peer, "answer", 6, 0, (struct sockaddr *)&sa, sl), 6, "answer");
+	mu_assert_eq(rz_socket_read_block(sock, (ut8 *)buf, 6), 6, "answer received");
+	mu_assert_streq(buf, "answer", "contents");
+	rz_socket_free(sock);
+	close(peer);
+	mu_end;
+}
+
 #if __linux__
 // Only Linux has more than one loopback address by default
-static bool test_socket_udp(void) {
+static bool test_socket_udp_local_port(void) {
 	char port[16];
 	int peer = bind_free_port(SOCK_DGRAM, "127.0.0.2", port);
 	RzSocket *sock = rz_socket_new(false);
 	sock->local = true;
+	sock->port = atoi(port);
 	mu_assert_true(rz_socket_connect_udp(sock, "127.0.0.2", port, 1), "connect");
+	struct sockaddr_in sa;
+	socklen_t sl = sizeof(sa);
+	mu_assert_eq(getsockname(sock->fd, (struct sockaddr *)&sa, &sl), 0, "getsockname");
+	mu_assert_eq(ntohs(sa.sin_port), sock->port, "local port");
 	mu_assert_false(fcntl(sock->fd, F_GETFL) & O_NONBLOCK, "blocking mode");
 	mu_assert_eq(rz_socket_write(sock, "ping", 4), 4, "write");
 	char buf[8] = { 0 };
@@ -1118,8 +1143,9 @@ bool all_tests() {
 	mu_run_test(test_socket_slurp);
 	mu_run_test(test_socket_unix);
 	mu_run_test(test_socket_failure_closes_once);
-#if __linux__
 	mu_run_test(test_socket_udp);
+#if __linux__
+	mu_run_test(test_socket_udp_local_port);
 #endif
 	mu_run_test(test_socket_connect_long_timeout);
 	mu_run_test(test_socket_large_fd);

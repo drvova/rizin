@@ -48,6 +48,7 @@ Gdb :: struct {
 		profile:    cstring,
 		arch, bits: c.int,
 		valid:      c.bool,
+		described:  c.bool,
 	},
 	is_breaked:            c.bool,
 	interrupt:             ^util.Interrupt,
@@ -111,6 +112,7 @@ foreign _ {
 	gdbr_exec_file_read :: proc(gdb: ^Gdb, pid: c.int) -> cstring ---
 	gdbr_kill :: proc(gdb: ^Gdb) -> c.int ---
 
+	// Keeps the registers which the target has described itself.
 	gdbr_set_architecture :: proc(gdb: ^Gdb, arch, bits: c.int) -> c.bool ---
 	// The caller frees the result.
 	gdbr_get_reg_profile :: proc(arch, bits: c.int) -> cstring ---
@@ -237,8 +239,7 @@ reg_read :: proc "c" (debug: ^Debug, type: c.int, data: [^]u8, size: c.int) -> c
 	if connection == nil {
 		return -1
 	}
-	gdbr_read_registers(connection)
-	if connection.data == nil {
+	if gdbr_read_registers(connection) < 0 || connection.data == nil {
 		return -1
 	}
 	length := c.int(connection.data_length)
@@ -550,10 +551,12 @@ detach :: proc "c" (debug: ^Debug, pid: c.int) -> c.int {
 	if connection == nil {
 		return -1
 	}
+	result: c.int
 	if pid <= 0 || !connection.stub_features.multiprocess {
-		gdbr_detach(connection)
+		result = gdbr_detach(connection)
+	} else {
+		result = gdbr_detach_pid(connection, pid)
 	}
-	result := gdbr_detach_pid(connection, pid)
 	if debug.pid == pid {
 		(^State)(debug.plugin_data).connection = nil
 	}
@@ -569,9 +572,7 @@ reg_profile :: proc "c" (debug: ^Debug) -> cstring {
 		// The plugin can be selected before the file is opened.
 		return gdbr_get_reg_profile(arch, bits)
 	}
-	if !connection.target.valid {
-		gdbr_set_architecture(connection, arch, bits)
-	}
+	gdbr_set_architecture(connection, arch, bits)
 	return util.rz_str_dup(connection.target.profile)
 }
 

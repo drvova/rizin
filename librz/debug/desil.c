@@ -223,7 +223,7 @@ static int step_with_esil(RzAnalysisEsil *esil) {
 	if (esil->config->prestep) {
 		// required when a exxpression is like <= == ..
 		// otherwise it will stop at the next instruction
-		if (rz_debug_step(dbg, 1) < 1) {
+		if (!rz_debug_step_advance(dbg, false)) {
 			eprintf("Step failed\n");
 			return 0;
 		}
@@ -250,7 +250,7 @@ static int step_with_esil(RzAnalysisEsil *esil) {
 	rz_analysis_op_fini(&op);
 	if (!esil->config->prestep) {
 		if (ret && !has_match) {
-			if (rz_debug_step(dbg, 1) < 1) {
+			if (!rz_debug_step_advance(dbg, false)) {
 				eprintf("Step failed\n");
 				return 0;
 			}
@@ -263,7 +263,7 @@ static int step_with_esil(RzAnalysisEsil *esil) {
 
 /**
  * \brief Evaluate the current instruction with ESIL to find accesses with a watchpoint, and step over it.
- * \return false if the step failed or if there is a watchpoint for the execution of the instruction
+ * \return false if the step failed or raised a fault, or if there is a watchpoint for the execution of the instruction
  */
 RZ_API int rz_debug_esil_stepi(RzDebug *d) {
 	dbg = d;

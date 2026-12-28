@@ -186,7 +186,9 @@ trace_until :: proc "contextless" (core: ^Core, addr: u64) {
 				previous_pc = pc
 			}
 		}
-		debug.rz_debug_step(dbg, 1)
+		if !debug.rz_debug_step_advance(dbg, false) {
+			break
+		}
 	}
 	rz_core_reg_update_flags(core)
 	util.rz_interrupt_break_pop(core.intr)

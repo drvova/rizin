@@ -661,3 +661,35 @@ EXPECT=<<EOF
 0x154 /lib/ld-linux.so.2
 EOF
 RUN
+
+NAME=rz-find -j with imports and symbols
+FILE==
+CMDS=<<EOF
+!rz-find -j -I printf -I scanf bins/elf/ioli/crackme0x00
+!rz-find -j -S main bins/elf/ioli/crackme0x00 bins/elf/hello_world
+!rz-find -j -I no_such_import bins/elf/ioli/crackme0x00
+!rz-find -j -I printf bins/elf/ioli/crackme0x00~{[0].name}
+EOF
+EXPECT=<<EOF
+[{"ordinal":4,"name":"printf"},{"ordinal":3,"name":"scanf"}]
+[{"vaddr":134513684,"paddr":1044,"type":"FUNC","name":"main"},{"vaddr":1962,"paddr":1962,"type":"FUNC","name":"main"}]
+[]
+printf
+EOF
+RUN
+
+NAME=rz-find -j with commands
+FILE==
+CMDS=<<EOF
+!rz-find -j -s 250382 -R '%v $$; echo "a"' bins/elf/ioli/crackme0x00
+!rz-find -j -s /lib -E 'echo shell; basename' bins/elf/ioli/crackme0x00
+EOF
+EXPECT=<<EOF
+[{"offset":1423,"type":"string","data":"250382","output":"0x58f\na\n"}]
+[{"offset":340,"type":"string","data":"/lib/ld-linux.so.2"}]
+EOF
+EXPECT_ERR=<<EOF
+shell
+crackme0x00
+EOF
+RUN

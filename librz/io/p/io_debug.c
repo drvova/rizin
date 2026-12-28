@@ -212,9 +212,6 @@ static RzRunProfile *_get_run_profile(RzIO *io, int bits, char **argv) {
 			rz_run_free(rp);
 			return NULL;
 		}
-		if (strstr(io->runprofile, RZ_SYS_DIR ".rz-run.")) {
-			(void)rz_file_rm(io->runprofile);
-		}
 	} else if (RZ_STR_ISNOTEMPTY(io->envprofile) && !rz_run_parse(rp, io->envprofile)) {
 		RZ_LOG_ERROR("io_debug: can't parse default rz-run profile\n");
 		rz_run_free(rp);
