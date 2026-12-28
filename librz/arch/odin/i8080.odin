@@ -120,7 +120,7 @@ INSTRUCTIONS := [?]Instruction {
 	{0x27, 1, "daa", OP_TYPE_UNK, .None, .None},
 	{0xcd, 3, "call", OP_TYPE_CALL, .Word, .None},
 	{0xc9, 1, "ret", OP_TYPE_RET, .None, .None},
-	{0xc7, 1, "rst", OP_TYPE_JMP, .Vector, .None},
+	{0xc7, 1, "rst", OP_TYPE_CALL, .Vector, .None},
 	{0xc0, 1, "r", OP_TYPE_CRET, .Condition, .None},
 	{0xc2, 3, "j", OP_TYPE_CJMP, .Condition, .Word},
 	{0xc4, 3, "c", OP_TYPE_CCALL, .Condition, .Word},

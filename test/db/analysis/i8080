@@ -68,3 +68,36 @@ EXPECT=<<EOF
 fcn.00000000 0x0 [CALL] call 0x0020
 EOF
 RUN
+
+NAME=i8080 rst is a call
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=i8080
+e asm.bits=8
+# mvi a, 1; rst 1; rst 7; inr a; ret
+wx 3e01cfff3cc9
+wx c9 @ 0x8
+wx 3cc9 @ 0x38
+ao @ 2~^type,jump,fail
+ao @ 3~^type,jump,fail
+af
+afl
+afb
+axt @ 0x8
+axt @ 0x38
+EOF
+EXPECT=<<EOF
+type: call
+jump: 0x00000008
+fail: 0x00000003
+type: call
+jump: 0x00000038
+fail: 0x00000004
+0x00000000    1 6            fcn.00000000
+0x00000008    1 1            fcn.00000008
+0x00000038    1 2            fcn.00000038
+0x00000000 0x00000006 00:0000 6
+fcn.00000000 0x2 [CALL] rst 1
+fcn.00000000 0x3 [CALL] rst 7
+EOF
+RUN
