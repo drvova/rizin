@@ -37,21 +37,67 @@ dumped_modules :: proc "contextless" (core: ^Core) -> ^util.Pointer_Vector {
 }
 
 @(private = "file")
-is_shown :: proc "contextless" (core: ^Core, from, to: u64, only_current: bool) -> bool {
-	return !only_current || (core.offset >= from && core.offset < to)
+distance :: #force_inline proc "contextless" (a, b: u64) -> u64 {
+	return a - b if a > b else b - a
+}
+
+// Finds the module of a core dump which has the address in any of its maps. There is one map of
+// each module. A file which is loaded more than once has several.
+@(private = "file")
+dumped_module_at :: proc "contextless" (core: ^Core, modules: ^util.Pointer_Vector, addr: u64) -> (found: ^io.Map) {
+	area := io.rz_io_map_get(core.io, addr)
+	path := map_path(area) if area != nil else nil
+	if path == nil {
+		return nil
+	}
+	for pointer in util.pointers(modules) {
+		mapped := (^io.Map)(pointer)
+		from := mapped.interval.addr
+		if addr >= from && addr - from < mapped.interval.size {
+			return mapped
+		}
+		if map_path(mapped) == path && (found == nil || distance(from, addr) < distance(found.interval.addr, addr)) {
+			found = mapped
+		}
+	}
+	return
+}
+
+// Finds the module which has the address in any of its maps, which must be synchronized. There is
+// the first map of each module. A file which is loaded more than once has several.
+@(private = "file")
+loaded_module_at :: proc "contextless" (core: ^Core, modules: ^util.List, addr: u64) -> (found: ^debug.Debug_Map) {
+	path: cstring
+	if area := debug.rz_debug_map_get(core.dbg, addr); area != nil {
+		path = area.file if area.file != nil else area.name
+	}
+	for node := modules.head if modules != nil else nil; node != nil; node = node.next {
+		module := (^debug.Debug_Map)(node.val)
+		if addr >= module.addr && addr < module.addr_end {
+			return module
+		}
+		if path == nil || module.file == nil || module.file != path {
+			continue
+		}
+		if found == nil || distance(module.addr, addr) < distance(found.addr, addr) {
+			found = module
+		}
+	}
+	return
 }
 
 @(private = "file")
 print_dumped_modules :: proc "contextless" (core: ^Core, state: ^Command_Output, only_current: bool) {
 	modules := dumped_modules(core)
 	defer util.rz_pvector_free(modules)
+	current := dumped_module_at(core, modules, core.offset) if only_current else nil
 	for pointer in util.pointers(modules) {
 		mapped := (^io.Map)(pointer)
-		from := mapped.interval.addr
-		to := from + mapped.interval.size
-		if !is_shown(core, from, to, only_current) {
+		if only_current && mapped != current {
 			continue
 		}
+		from := mapped.interval.addr
+		to := from + mapped.interval.size
 		#partial switch state.mode {
 		case .Standard:
 			cons.rz_cons_printf(core.cons, "0x%08llx 0x%08llx  %s\n", from, to, map_path(mapped))
@@ -68,14 +114,18 @@ print_dumped_modules :: proc "contextless" (core: ^Core, state: ^Command_Output,
 
 @(private = "file")
 print_loaded_modules :: proc "contextless" (core: ^Core, state: ^Command_Output, only_current: bool) {
+	if only_current {
+		debug.rz_debug_map_sync(core.dbg)
+	}
 	modules := debug.rz_debug_modules_list(core.dbg)
 	if modules == nil {
 		return
 	}
 	defer util.rz_list_free(modules)
+	current := loaded_module_at(core, modules, core.offset) if only_current else nil
 	for node := modules.head; node != nil; node = node.next {
 		area := (^debug.Debug_Map)(node.val)
-		if !is_shown(core, area.addr, area.addr_end, only_current) {
+		if only_current && area != current {
 			continue
 		}
 		#partial switch state.mode {
@@ -425,8 +475,8 @@ select_module :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring)
 }
 
 @(private = "file")
-is_module_selected :: proc "contextless" (selection: Module_Selection, from, to: u64, name: cstring) -> bool {
-	if selection.addr != max(u64) && selection.addr >= from && selection.addr < to {
+is_module_selected :: proc "contextless" (selection: Module_Selection, is_at_address: bool, name: cstring) -> bool {
+	if is_at_address {
 		return true
 	}
 	if selection.name != nil {
@@ -448,14 +498,14 @@ rz_cmd_debug_dmS_handler :: proc "c" (
 	if rz_core_is_core_dump(core) {
 		modules := dumped_modules(core)
 		defer util.rz_pvector_free(modules)
+		at_address := dumped_module_at(core, modules, selection.addr) if selection.addr != max(u64) else nil
 		rz_cmd_state_output_array_start(state)
 		for pointer in util.pointers(modules) {
 			mapped := (^io.Map)(pointer)
-			from := mapped.interval.addr
-			if !is_module_selected(selection, from, from + mapped.interval.size, mapped.name) {
+			if !is_module_selected(selection, mapped == at_address, mapped.name) {
 				continue
 			}
-			print_module_sections(core, map_path(mapped), from, &filter, state)
+			print_module_sections(core, map_path(mapped), mapped.interval.addr, &filter, state)
 			if is_single {
 				break
 			}
@@ -469,10 +519,11 @@ rz_cmd_debug_dmS_handler :: proc "c" (
 	debug.rz_debug_map_sync(core.dbg)
 	modules := debug.rz_debug_modules_list(core.dbg)
 	defer util.rz_list_free(modules)
+	at_address := loaded_module_at(core, modules, selection.addr) if selection.addr != max(u64) else nil
 	rz_cmd_state_output_array_start(state)
 	for node := modules.head if modules != nil else nil; node != nil; node = node.next {
 		area := (^debug.Debug_Map)(node.val)
-		if !is_module_selected(selection, area.addr, area.addr_end, area.name) {
+		if !is_module_selected(selection, area == at_address, area.name) {
 			continue
 		}
 		path := area.file if area.file != nil else area.name

@@ -108,8 +108,26 @@ EXPECT=<<EOF
 EOF
 RUN
 
+NAME=dmm. and dmS find a module by an address in any of its maps
+FILE=bins/elf/analysis/elf-nx
+ARGS=-d
+CMDS=<<EOF
+dmm.~ld-linux?
+dmS `%v eip`~.dynsym?
+s esp
+dmm.
+dcu main
+s eip
+dmm.~elf-nx?
+EOF
+EXPECT=<<EOF
+1
+1
+1
+EOF
+RUN
+
 NAME=dbg.curmod.count
-BROKEN=1
 FILE=bins/elf/analysis/elf-nx
 ARGS=-d
 CMDS=dmm.~?
