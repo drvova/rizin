@@ -315,3 +315,21 @@ int gdbr_signal_from_host(int host) {
 #endif
 	return GDBR_SIGNAL_UNKNOWN;
 }
+
+/**
+ * \brief Get the number that this system has for a signal which the server reports
+ *
+ * The servers of LLDB do not use the numbers of the protocol, but those of their own system, which
+ * is taken to be the same as this one.
+ */
+int gdbr_signal_from_server(const libgdbr_t *g, int signal) {
+	return g->remote_type == GDB_REMOTE_TYPE_LLDB ? signal : gdbr_signal_to_host(signal);
+}
+
+/**
+ * \brief Get the number that the server has for a signal of this system, see gdbr_signal_from_server()
+ * \return the number, or GDBR_SIGNAL_UNKNOWN if the protocol does not have the signal
+ */
+int gdbr_signal_to_server(const libgdbr_t *g, int host) {
+	return g->remote_type == GDB_REMOTE_TYPE_LLDB ? host : gdbr_signal_from_host(host);
+}

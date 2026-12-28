@@ -971,7 +971,7 @@ int gdbr_continue(libgdbr_t *g, int pid, int tid, int sig) {
 	if (sig <= 0) {
 		strncpy(command, CMD_C_CONT, sizeof(command) - 1);
 	} else {
-		const int signal = gdbr_signal_from_host(sig);
+		const int signal = gdbr_signal_to_server(g, sig);
 		if (signal == GDBR_SIGNAL_UNKNOWN) {
 			RZ_LOG_ERROR("gdb: the signal %d can not be sent, because the protocol does not have it\n", sig);
 			goto end;

@@ -237,7 +237,7 @@ static int stop_reason_terminated(libgdbr_t *g) {
 			eprintf("Message from remote: %s\n", g->data);
 			return -1;
 		}
-		signal = gdbr_signal_to_host(signal);
+		signal = gdbr_signal_from_server(g, signal);
 		eprintf("Process %d terminated with signal %d\n", pid, signal);
 		g->stop_reason.thread.pid = pid;
 		g->stop_reason.thread.tid = pid;
@@ -249,7 +249,7 @@ static int stop_reason_terminated(libgdbr_t *g) {
 		eprintf("Message from remote: %s\n", g->data);
 		return -1;
 	}
-	signal = gdbr_signal_to_host((int)strtol(g->data + 1, NULL, 16));
+	signal = gdbr_signal_from_server(g, (int)strtol(g->data + 1, NULL, 16));
 	eprintf("Process %d terminated with signal %d\n", g->pid, signal);
 	g->stop_reason.thread.pid = pid;
 	g->stop_reason.thread.tid = pid;
@@ -294,7 +294,7 @@ int handle_stop_reason(libgdbr_t *g) {
 	if (sscanf(g->data + 1, "%02x", &signal) != 1) {
 		return -1;
 	}
-	g->stop_reason.signum = gdbr_signal_to_host(signal);
+	g->stop_reason.signum = gdbr_signal_from_server(g, signal);
 	g->stop_reason.is_valid = true;
 	g->stop_reason.reason = RZ_DEBUG_REASON_SIGNAL;
 	for (ptr1 = strtok(g->data + 3, ";"); ptr1; ptr1 = strtok(NULL, ";")) {

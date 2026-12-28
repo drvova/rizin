@@ -254,5 +254,7 @@ int gdbr_cleanup(libgdbr_t *g);
 
 int gdbr_signal_to_host(int protocol);
 int gdbr_signal_from_host(int host);
+int gdbr_signal_from_server(const libgdbr_t *g, int signal);
+int gdbr_signal_to_server(const libgdbr_t *g, int host);
 
 #endif

@@ -234,7 +234,8 @@ static struct {
 	const char *change; ///< Reply to requests that change the memory, the registers or the breakpoints
 	const char *exit; ///< Reply when it has to continue, or NULL to end
 	const char *first_register;
-} gdb_replies = { "", "OK", NULL, "0102030405060708" };
+	const char *features; ///< Reply to qSupported
+} gdb_replies = { "", "OK", NULL, "0102030405060708", "PacketSize=400" };
 
 /// A minimal gdbserver that ends at a watchpoint at 0x666 and if it has to continue
 static void serve_gdb(int client) {
@@ -261,7 +262,7 @@ static void serve_gdb(int client) {
 		(void)!recv(client, &c, 1, MSG_WAITALL);
 		(void)!recv(client, &c, 1, MSG_WAITALL);
 		if (rz_str_startswith(packet, "qSupported")) {
-			send_packet(client, "PacketSize=400");
+			send_packet(client, gdb_replies.features);
 		} else if (!strcmp(packet, "?")) {
 			send_packet(client, "S05");
 		} else if (!strcmp(packet, "qC")) {
@@ -278,8 +279,13 @@ static void serve_gdb(int client) {
 			}
 			send_packet(client, gdb_replies.exit);
 		} else if (packet[0] == 'C') {
-			// SIGUSR2 has the number 31 in the protocol on all systems
-			send_packet(client, !strcmp(packet, "C1f") ? "T1fthread:1;" : "T05thread:1;");
+			// The number of SIGUSR2, which is 31 in the protocol on all systems
+			char expected[8];
+			const int number = strstr(gdb_replies.features, "native-signals+") ? SIGUSR2 : 31;
+			snprintf(expected, sizeof(expected), "C%02x", number);
+			char *stop = rz_str_newf("T%02xthread:1;", !strcmp(packet, expected) ? number : 5);
+			send_packet(client, stop);
+			free(stop);
 		} else if (!strcmp(packet, "vCont?")) {
 			send_packet(client, gdb_replies.vcont);
 		} else if (strchr("MG", packet[0]) || packet[0] == 'z') {
@@ -539,6 +545,33 @@ static bool test_debug_gdb_signals(void) {
 	dbg->cur->cont(dbg, 1, 1, SIGTERM);
 	mu_assert_eq(dbg->cur->wait(dbg, 1), RZ_DEBUG_REASON_BREAKPOINT, "stopped by a breakpoint");
 	mu_assert_eq(dbg->reason.signum, SIGTRAP, "signal of a breakpoint");
+	stop_child(child);
+	rz_core_free(core);
+	mu_end;
+}
+
+/// The servers of LLDB use the numbers of their system
+static bool test_debug_lldb_signals(void) {
+	pid_t child;
+	RzCore *core = rz_core_new();
+	RzDebug *dbg = core->dbg;
+	char *stop = rz_str_newf("T%02xthread:1;", SIGUSR1);
+	const char *features = gdb_replies.features;
+	gdb_replies.exit = stop;
+	gdb_replies.features = "PacketSize=400;qEcho+;native-signals+;QThreadSuffixSupported+";
+	RzIODesc *desc = open_server(core, "gdb", serve_gdb, &child);
+	gdb_replies.exit = NULL;
+	gdb_replies.features = features;
+	free(stop);
+	mu_assert_notnull(desc, "open");
+	mu_assert_true(rz_debug_use(dbg, "gdb"), "use");
+	mu_assert_true(dbg->cur->attach(dbg, 1), "attach");
+	dbg->cur->cont(dbg, 1, 1, 0);
+	mu_assert_eq(dbg->cur->wait(dbg, 1), RZ_DEBUG_REASON_SIGNAL, "stopped by a signal");
+	mu_assert_eq(dbg->reason.signum, SIGUSR1, "signal of the system");
+	dbg->cur->cont(dbg, 1, 1, SIGUSR2);
+	mu_assert_eq(dbg->cur->wait(dbg, 1), RZ_DEBUG_REASON_SIGNAL, "stopped by the sent signal");
+	mu_assert_eq(dbg->reason.signum, SIGUSR2, "sent signal");
 	stop_child(child);
 	rz_core_free(core);
 	mu_end;
@@ -819,6 +852,7 @@ bool all_tests() {
 	mu_run_test(test_debug_gdb_refused);
 	mu_run_test(test_debug_gdb_exit);
 	mu_run_test(test_debug_gdb_signals);
+	mu_run_test(test_debug_lldb_signals);
 	mu_run_test(test_gdb_signal_numbers);
 	mu_run_test(test_debug_gdb_two);
 	mu_run_test(test_debug_io);
