@@ -191,14 +191,15 @@ EOF
 RUN
 
 NAME=PDB downloader check
-FILE=bins/pdb/user32.dll
+FILE==
 CMDS=<<EOF
 env RZ_CURL=1
-e pdb.server=https://raw.githubusercontent.com/rizinorg/test-pdb-repository/main/
-!!rz-bin -PP ${RZ_FILE} ~PDB
+!python3 scripts/symbol_server.py bins/pdb/SimplePDB.pdb user32.pdb/15F778B3671D4EFDBDCDE79905308B792/user32.pdb rizin -Nqc '!!rz-bin -PP bins/pdb/user32.dll' -e pdb.server={server} -e pdb.symstore={store} bins/pdb/user32.dll
 EOF
 EXPECT=<<EOF
 PDB "user32.pdb" download success
+GET /user32.pdb/15F778B3671D4EFDBDCDE79905308B792/user32.pdb 200
+same file: True
 EOF
 RUN
 
@@ -206,29 +207,30 @@ NAME=PDB downloader json
 FILE==
 CMDS=<<EOF
 env RZ_CURL=1
-e pdb.server=https://raw.githubusercontent.com/rizinorg/test-pdb-repository/main/
-!rz-bin -PPj bins/pdb/user32.dll~{}>$pdb
-$pdb~file,guid,download
+!python3 scripts/symbol_server.py bins/pdb/SimplePDB.pdb user32.pdb/15F778B3671D4EFDBDCDE79905308B792/user32.pdb rizin -Nqc '!rz-bin -PPj bins/pdb/user32.dll' -e pdb.server={server} -e pdb.symstore={store} =
 EOF
 EXPECT=<<EOF
-    "file": "user32.pdb",
-    "guid": "15F778B3671D4EFDBDCDE79905308B792",
-    "download": true
+{"pdb":{"file":"user32.pdb","guid":"15F778B3671D4EFDBDCDE79905308B792","path":"<store>/user32.pdb/15F778B3671D4EFDBDCDE79905308B792/user32.pdb","download":true}}
+GET /user32.pdb/15F778B3671D4EFDBDCDE79905308B792/user32.pdb 200
+same file: True
 EOF
 RUN
 
 NAME=idpdj
-FILE=bins/pdb/user32.dll
+FILE==
 CMDS=<<EOF
 env RZ_CURL=1
-e pdb.server=https://raw.githubusercontent.com/rizinorg/test-pdb-repository/main/
-idpdj~{}>$pdb
-$pdb~file,guid,download
+!python3 scripts/symbol_server.py bins/pdb/SimplePDB.pdb user32.pdb/15F778B3671D4EFDBDCDE79905308B792/user32.pdb rizin -Nqc idpdj -e pdb.server={server} -e pdb.symstore={store} bins/pdb/user32.dll
+env RZ_CURL=0
+!python3 scripts/symbol_server.py bins/pdb/SimplePDB.pdb user32.pdb/15F778B3671D4EFDBDCDE79905308B792/user32.pdb rizin -Nqc idpdj -e pdb.server={server} -e pdb.symstore={store} bins/pdb/user32.dll
 EOF
 EXPECT=<<EOF
-    "file": "user32.pdb",
-    "guid": "15F778B3671D4EFDBDCDE79905308B792",
-    "download": true
+{"pdb":{"file":"user32.pdb","guid":"15F778B3671D4EFDBDCDE79905308B792","path":"<store>/user32.pdb/15F778B3671D4EFDBDCDE79905308B792/user32.pdb","download":true}}
+GET /user32.pdb/15F778B3671D4EFDBDCDE79905308B792/user32.pdb 200
+same file: True
+{"pdb":{"file":"user32.pdb","guid":"15F778B3671D4EFDBDCDE79905308B792","path":"<store>/user32.pdb/15F778B3671D4EFDBDCDE79905308B792/user32.pdb","download":true}}
+GET /user32.pdb/15F778B3671D4EFDBDCDE79905308B792/user32.pdb 200
+same file: True
 EOF
 RUN
 
