@@ -104,22 +104,31 @@ rz_core_types_rename :: proc "c" (core: ^Core, from, to: cstring) -> c.bool {
 	if !util.precondition(core != nil && core.analysis != nil && from != nil && to != nil) {
 		return false
 	}
-	if !types.rz_type_db_rename_base_type(arch.rz_analysis_get_type_db(core.analysis), from, to) {
+	// Both names can belong to the types which the renaming changes and frees
+	old_name, new_name := util.rz_str_dup(from), util.rz_str_dup(to)
+	defer {
+		util.free(rawptr(old_name))
+		util.free(rawptr(new_name))
+	}
+	if old_name == nil || new_name == nil {
+		return false
+	}
+	if !types.rz_type_db_rename_base_type(arch.rz_analysis_get_type_db(core.analysis), old_name, new_name) {
 		return false
 	}
 	globals := arch.rz_analysis_var_global_get_all(core.analysis)
 	for node := globals.head if globals != nil else nil; node != nil; node = node.next {
-		types.rz_type_rename_references((^arch.Analysis_Var_Global)(node.val).type, from, to)
+		types.rz_type_rename_references((^arch.Analysis_Var_Global)(node.val).type, old_name, new_name)
 	}
 	util.rz_list_free(globals)
 	functions := arch.rz_analysis_function_list(core.analysis)
 	for node := functions.head if functions != nil else nil; node != nil; node = node.next {
 		function := (^arch.Analysis_Function)(node.val)
-		types.rz_type_rename_references(function.ret_type, from, to)
+		types.rz_type_rename_references(function.ret_type, old_name, new_name)
 		variables := ([^]^arch.Analysis_Var)(function.vars.v.a)[:function.vars.v.len]
 		for variable in variables {
 			if variable != nil {
-				types.rz_type_rename_references(variable.type, from, to)
+				types.rz_type_rename_references(variable.type, old_name, new_name)
 			}
 		}
 	}

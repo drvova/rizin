@@ -905,7 +905,7 @@ static inline bool is_x86_seh(RzAnalysis *analysis, bool is_x86, RzAnalysisOp *o
  *
  * \param item The task item with the parent function and start address to start analysing from.
  * \param tasks The task list to append the new task items to.
- * \param keep_entry_nop A NOP at a call destination belongs to the callee.
+ * \param keep_entry_nop A NOP at a call destination belongs to the callee. The one at a symbol always does.
  * \return RzAnalysisBBEndCause Cause a basic block ended.
  */
 static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
@@ -1104,7 +1104,8 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 
 		if (analysis->opt.nopskip && fcn->addr == at) {
 			RzFlagItem *fi = analysis->flb.get_at(analysis->flb.f, addr, false);
-			if (!fi || strncmp(fi->name, "sym.", 4)) {
+			const bool is_symbol = fi && rz_str_startswith(fi->name, "sym.");
+			if (!is_symbol) {
 				if ((addr + delay.un_idx - oplen) == fcn->addr) {
 					if (can_move_entry(fcn, fcn->addr + oplen) &&
 						rz_analysis_block_relocate(bb, bb->addr + oplen, bb->size - oplen)) {
@@ -1116,7 +1117,7 @@ static RzAnalysisBBEndCause run_basic_block_analysis(RzAnalysisTaskItem *item,
 			}
 			switch (op.type & RZ_ANALYSIS_OP_TYPE_MASK) {
 			case RZ_ANALYSIS_OP_TYPE_NOP:
-				if (keep_entry_nop) {
+				if (keep_entry_nop || is_symbol) {
 					break;
 				}
 				/* fall through */
@@ -1954,7 +1955,7 @@ RZ_API bool rz_analysis_task_item_new(RZ_NONNULL RzAnalysis *analysis, RZ_NONNUL
  * it must not hide that other blocks were analyzed.
  *
  * \return RZ_ANALYSIS_RET_END if at least one block was analyzed to its end or a branch,
- * otherwise the result of the last task.
+ * otherwise RZ_ANALYSIS_RET_ERROR.
  */
 static int run_analysis_tasks(RzVector /*<RzAnalysisTaskItem>*/ *tasks, bool keep_entry_nop) {
 	int ret = RZ_ANALYSIS_RET_ERROR;
@@ -1967,13 +1968,10 @@ static int run_analysis_tasks(RzVector /*<RzAnalysisTaskItem>*/ *tasks, bool kee
 		case RZ_ANALYSIS_RET_BRANCH:
 		case RZ_ANALYSIS_RET_COND:
 		case RZ_ANALYSIS_RET_END:
+		case RZ_ANALYSIS_RET_NOP: // the block ends with a jump to an address in a register
 			ret = RZ_ANALYSIS_RET_END;
 			break;
-		case RZ_ANALYSIS_RET_NOP:
 		case RZ_ANALYSIS_RET_ERROR:
-			if (ret != RZ_ANALYSIS_RET_END) {
-				ret = r;
-			}
 			break;
 		}
 		if (rz_interrupt_is_breaked(analysis->intr)) {
@@ -2334,7 +2332,8 @@ static char *function_json(RzAnalysisFunction *function, bool location) {
 		pj_o(pj);
 		const char *arg_name = rz_type_func_args_name(a->typedb, function->name, i);
 		RzType *arg_type = rz_type_func_args_type(a->typedb, function->name, i);
-		tmp = rz_type_as_string(a->typedb, arg_type);
+		// a function type can have arguments of unknown type
+		tmp = arg_type ? rz_type_as_string(a->typedb, arg_type) : NULL;
 		pj_ks(pj, "name", arg_name);
 		pj_ks(pj, "type", tmp);
 		free(tmp);

@@ -652,6 +652,33 @@ static bool test_print_disasm_wide_operand(void) {
 	mu_end;
 }
 
+static bool test_types_rename_with_owned_names(void) {
+	RzCore *core = core_new("x86", 64);
+	RzTypeDB *typedb = rz_analysis_get_type_db(core->analysis);
+	char *error_msg = NULL;
+	mu_assert_eq(rz_type_parse_string(typedb, "struct foo_type { int bar_type; }; struct foo_type user(int n);", &error_msg), 0, "parse");
+	RzAnalysisFunction *f = add_function(core, "f", 0x100, 4);
+	RzAnalysisFunction *g = add_function(core, "g", 0x200, 4);
+	f->ret_type = rz_type_identifier_of_base_type_str(typedb, "foo_type");
+	g->ret_type = rz_type_identifier_of_base_type_str(typedb, "foo_type");
+	mu_assert_notnull(f->ret_type, "type");
+	mu_assert_notnull(g->ret_type, "type");
+
+	// The type which owns both names is freed
+	RzBaseType *btype = rz_type_db_get_base_type(typedb, "foo_type");
+	RzTypeStructMember *member = rz_vector_index_ptr(&btype->struct_data.members, 0);
+	mu_assert_true(rz_core_types_rename(core, btype->name, member->name), "names of the type itself");
+	mu_assert_streq(f->ret_type->identifier.name, "bar_type", "first function");
+	mu_assert_streq(g->ret_type->identifier.name, "bar_type", "second function");
+
+	// The name which the first function owns is replaced before the second one is renamed
+	mu_assert_true(rz_core_types_rename(core, f->ret_type->identifier.name, "baz_type"), "name of a function");
+	mu_assert_streq(f->ret_type->identifier.name, "baz_type", "first function");
+	mu_assert_streq(g->ret_type->identifier.name, "baz_type", "second function");
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_arg_get_width);
 	mu_run_test(test_arg_set_uses_convention);
@@ -687,6 +714,7 @@ int all_tests() {
 	mu_run_test(test_emulated_disasm_interrupted);
 	mu_run_test(test_print_instructions_ownership);
 	mu_run_test(test_print_disasm_wide_operand);
+	mu_run_test(test_types_rename_with_owned_names);
 	return tests_passed != tests_run;
 }
 

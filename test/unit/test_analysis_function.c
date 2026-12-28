@@ -988,6 +988,22 @@ bool test_analysis_function_takeover_composite_var(void) {
 	mu_end;
 }
 
+bool test_analysis_function_rename_before_adding(void) {
+	RzAnalysis *analysis = rz_analysis_new(NULL);
+	RzAnalysisFunction *known = rz_analysis_create_function(analysis, "taken", 0x1000, RZ_ANALYSIS_FCN_TYPE_FCN);
+	mu_assert_notnull(known, "function");
+	RzAnalysisFunction *fcn = rz_analysis_function_new(analysis);
+	fcn->addr = 0x2000;
+	fcn->name = rz_str_dup("taken");
+	mu_assert_true(rz_analysis_function_rename(fcn, "other"), "rename");
+	mu_assert_ptreq(rz_analysis_get_function_byname(analysis, "taken"), known, "the other function keeps its name");
+	mu_assert_null(rz_analysis_get_function_byname(analysis, "other"), "not added");
+	mu_assert_true(rz_analysis_add_function(analysis, fcn), "add");
+	mu_assert_ptreq(rz_analysis_get_function_byname(analysis, "other"), fcn, "added");
+	rz_analysis_free(analysis);
+	mu_end;
+}
+
 bool test_analysis_function_rename_without_name(void) {
 	RzAnalysis *analysis = rz_analysis_new(NULL);
 	RzAnalysisFunction *fcn = rz_analysis_function_new(analysis);
@@ -1526,6 +1542,7 @@ int all_tests() {
 	mu_run_test(test_analysis_function_takeover_references);
 	mu_run_test(test_analysis_function_takeover_composite_var);
 	mu_run_test(test_analysis_function_rename_without_name);
+	mu_run_test(test_analysis_function_rename_before_adding);
 	mu_run_test(test_analysis_jmptbl_entry_size);
 	mu_run_test(test_analysis_jmptbl_command);
 	mu_run_test(test_analysis_jmptbl_count_hint);

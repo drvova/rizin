@@ -727,13 +727,27 @@ RZ_DEPRECATE RZ_API bool rz_analysis_is_big_endian_set(RZ_NONNULL const RzAnalys
 	return analysis->big_endian;
 }
 
-RZ_DEPRECATE RZ_API void rz_analysis_set_last_disasm_reg(RZ_NONNULL RzAnalysis *analysis, ut8 *last_disasm_reg) {
+/**
+ * \brief Set the general purpose registers after the last emulated disassembly, which rz_reg_arena_peek() returned
+ *
+ * The caller has to free the previous ones.
+ *
+ * \param size size of \p last_disasm_reg in bytes, which depends on the register profile
+ */
+RZ_DEPRECATE RZ_API void rz_analysis_set_last_disasm_reg(RZ_NONNULL RzAnalysis *analysis, RZ_NULLABLE RZ_OWN ut8 *last_disasm_reg, int size) {
 	rz_return_if_fail(analysis);
 	analysis->last_disasm_reg = last_disasm_reg;
+	analysis->last_disasm_reg_size = last_disasm_reg ? size : 0;
 }
 
-RZ_DEPRECATE RZ_API ut8 *rz_analysis_get_last_disasm_reg(RZ_NONNULL RzAnalysis *analysis) {
+/**
+ * \brief Get the registers of rz_analysis_set_last_disasm_reg() and their size in bytes
+ */
+RZ_DEPRECATE RZ_API RZ_BORROW ut8 *rz_analysis_get_last_disasm_reg(RZ_NONNULL RzAnalysis *analysis, RZ_NULLABLE RZ_OUT int *size) {
 	rz_return_val_if_fail(analysis, NULL);
+	if (size) {
+		*size = analysis->last_disasm_reg_size;
+	}
 	return analysis->last_disasm_reg;
 }
 

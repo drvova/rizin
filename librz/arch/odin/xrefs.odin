@@ -40,13 +40,10 @@ append_copies :: proc "c" (list: rawptr, _: u64, table: rawptr) -> c.bool {
 	return true
 }
 
-// max(u64) selects the references of all addresses.
 // Hot path: called for each instruction of a function.
 @(private = "file")
 append_at :: proc "contextless" (list: ^util.List, tables: ^util.HtUP, addr: u64) {
-	if addr == max(u64) {
-		util.ht_up_foreach(tables, append_copies, list)
-	} else if table := (^util.HtUP)(util.ht_up_find(tables, addr, nil)); table != nil {
+	if table := (^util.HtUP)(util.ht_up_find(tables, addr, nil)); table != nil {
 		util.ht_up_foreach(table, append_copy, list)
 	}
 }

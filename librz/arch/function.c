@@ -290,8 +290,9 @@ RZ_API bool rz_analysis_function_rename(RZ_NONNULL RzAnalysisFunction *fcn, RZ_N
 	if (!newname) {
 		return false;
 	}
-	// a function which was never added may have no name yet
-	bool in_tree = fcn->name && ht_sp_delete(analysis->ht_name_fun, fcn->name);
+	// a function which was never added may have no name yet, or the name of another one
+	bool in_tree = fcn->name && ht_sp_find(analysis->ht_name_fun, fcn->name, NULL) == fcn &&
+		ht_sp_delete(analysis->ht_name_fun, fcn->name);
 	free(fcn->name);
 	fcn->name = newname;
 	if (in_tree) {

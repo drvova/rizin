@@ -345,24 +345,6 @@ static void ds_asmop_fixup(RzDisasmState *ds);
 	} while (false)
 #define theme_print_color(cons, kwd) rz_cons_print(cons, COLOR(ds, kwd))
 
-/**
- * \brief Get the references to (\p to) or from \p addr. For UT64_MAX the functions of the analysis return all references
- */
-static RZ_OWN RzList /*<RzAnalysisXRef *>*/ *xrefs_of_address(RzAnalysis *analysis, ut64 addr, bool to) {
-	RzList *xrefs = to ? rz_analysis_xrefs_get_to(analysis, addr) : rz_analysis_xrefs_get_from(analysis, addr);
-	if (addr != UT64_MAX || !xrefs) {
-		return xrefs;
-	}
-	RzListIter *iter, *next;
-	RzAnalysisXRef *xref;
-	rz_list_foreach_safe (xrefs, iter, next, xref) {
-		if ((to ? xref->to : xref->from) != addr) {
-			rz_list_delete(xrefs, iter);
-		}
-	}
-	return xrefs;
-}
-
 RZ_API ut64 rz_core_pava(RzCore *core, ut64 addr) {
 	if (core->print->pava) {
 		RzIOMap *map = rz_io_map_get_paddr(core->io, addr);
@@ -559,7 +541,7 @@ static void ds_print_esil_analysis_fini(RzDisasmState *ds) {
 	if (ds->show_emu && ds->esil_regstate) {
 		RzCore *core = ds->core;
 		RzReg *rreg = rz_analysis_get_reg(core->analysis);
-		rz_analysis_set_last_disasm_reg(core->analysis, rz_reg_arena_peek(rreg));
+		rz_analysis_set_last_disasm_reg(core->analysis, rz_reg_arena_peek(rreg), gpr_arena_size(rreg));
 		const char *pc = rz_reg_get_name(rreg, RZ_REG_NAME_PC);
 		RzRegSet *regset = rz_reg_regset_get(rreg, RZ_REG_TYPE_GPR);
 		if (!regset) {
@@ -1207,7 +1189,7 @@ static void ds_build_op_str(RzDisasmState *ds, bool print_color) {
 			ds->opstr = rz_str_dup(ds->strsub);
 		}
 		if (core->parser->subrel) {
-			RzList *list = xrefs_of_address(core->analysis, at, false);
+			RzList *list = rz_analysis_xrefs_get_from(core->analysis, at);
 			RzListIter *iter;
 			RzAnalysisXRef *xref;
 			rz_list_foreach (list, iter, xref) {
@@ -1462,7 +1444,7 @@ static void ds_show_refs(RzDisasmState *ds) {
 	if (!ds->show_cmtrefs) {
 		return;
 	}
-	RzList *list = xrefs_of_address(ds->core->analysis, ds->at, false);
+	RzList *list = rz_analysis_xrefs_get_from(ds->core->analysis, ds->at);
 
 	rz_list_foreach (list, iter, xref) {
 		const char *cmt = rz_meta_get_string(ds->core->analysis, RZ_META_TYPE_COMMENT, xref->to);
@@ -1575,7 +1557,7 @@ RZ_API RZ_OWN char *rz_core_get_xref_comment(RZ_NONNULL RzCore *core, ut64 addr)
 	RzListIter *iter, *it;
 	RzAnalysisXRef *xrefi;
 	RzStrBuf *sb = rz_strbuf_new("");
-	RzList *xrefs = xrefs_of_address(core->analysis, addr, true);
+	RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, addr);
 
 	if (!xrefs || rz_list_empty(xrefs)) {
 		rz_list_free(xrefs);
@@ -4358,7 +4340,7 @@ static void ds_print_ptr(RzDisasmState *ds, int len, int idx) {
 	}
 	RzListIter *iter;
 	RzAnalysisXRef *xref;
-	RzList *list = xrefs_of_address(core->analysis, ds->at, false);
+	RzList *list = rz_analysis_xrefs_get_from(core->analysis, ds->at);
 	ut64 loaded = list ? loaded_pointer(core, p, refptr) : UT64_MAX;
 	rz_list_foreach (list, iter, xref) {
 		if (xref->type == RZ_ANALYSIS_XREF_TYPE_STRING || xref->type == RZ_ANALYSIS_XREF_TYPE_DATA) {
@@ -4910,8 +4892,8 @@ static void ds_print_esil_analysis_init(RzDisasmState *ds) {
 	esil->user = ds;
 	free(ds->esil_regstate);
 
-	ut8 *last_disasm_reg = rz_analysis_get_last_disasm_reg(core->analysis);
-	rz_analysis_set_last_disasm_reg(core->analysis, NULL);
+	ut8 *last_disasm_reg = rz_analysis_get_last_disasm_reg(core->analysis, NULL);
+	rz_analysis_set_last_disasm_reg(core->analysis, NULL, 0);
 	free(last_disasm_reg);
 	ut64 gp = rz_analysis_get_gp(core->analysis);
 	if (gp) {
@@ -6379,7 +6361,7 @@ static int core_print_disasm_json(RzCore *core, ut64 addr, ut8 *buf, int nb_byte
 		{
 			RzAnalysisXRef *xref;
 			RzListIter *iter2;
-			RzList *xrefs = xrefs_of_address(core->analysis, op->addr, false);
+			RzList *xrefs = rz_analysis_xrefs_get_from(core->analysis, op->addr);
 			if (xrefs && !rz_list_empty(xrefs)) {
 				pj_k(pj, "xrefs_from");
 				pj_a(pj);
@@ -6397,7 +6379,7 @@ static int core_print_disasm_json(RzCore *core, ut64 addr, ut8 *buf, int nb_byte
 		{
 			RzAnalysisXRef *xref;
 			RzListIter *iter2;
-			RzList *xrefs = xrefs_of_address(core->analysis, op->addr, true);
+			RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, op->addr);
 			if (xrefs && !rz_list_empty(xrefs)) {
 				pj_k(pj, "xrefs_to");
 				pj_a(pj);
@@ -6556,7 +6538,7 @@ static char *disasm_pdi_substitute(
 			asm_str = strsub;
 		}
 		if (opts->subnames && opts->subrel && aop->type == RZ_ANALYSIS_OP_TYPE_LEA) {
-			RzList /*<RzAnalysisXRef *>*/ *list = xrefs_of_address(core->analysis, at, false);
+			RzList /*<RzAnalysisXRef *>*/ *list = rz_analysis_xrefs_get_from(core->analysis, at);
 			RzListIter *iter;
 			RzAnalysisXRef *xref;
 			rz_list_foreach (list, iter, xref) {

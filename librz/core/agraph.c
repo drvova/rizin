@@ -3011,44 +3011,28 @@ static char *get_body(RzCore *core, ut64 addr, int size, int opts) {
 	return body;
 }
 
-static char *get_bb_body(RzCore *core, RzAnalysisBlock *b, int opts, RzAnalysisFunction *fcn, bool emu, ut64 saved_gp, ut8 *saved_arena) {
-	RzReg *rreg = rz_analysis_get_reg(core->analysis);
+static char *get_bb_body(RzCore *core, RzAnalysisBlock *b, int opts, RzAnalysisFunction *fcn, bool emu, ut64 saved_gp, const ut8 *saved_arena, int arena_size) {
 	if (emu) {
 		rz_analysis_set_gp(core->analysis, saved_gp);
-		if (b->parent_reg_arena) {
-			rz_reg_arena_poke(rreg, b->parent_reg_arena);
-			RZ_FREE(b->parent_reg_arena);
-			ut64 gp = rz_reg_getv(rreg, "gp");
-			if (gp) {
-				rz_analysis_set_gp(core->analysis, gp);
-			}
-		} else {
-			rz_reg_arena_poke(rreg, saved_arena);
-		}
+		restore_block_registers(core->analysis, b, saved_arena, arena_size);
 	}
 	char *body = get_body(core, b->addr, b->size, opts);
 	if (b->jump != UT64_MAX && b->jump > b->addr) {
 		RzAnalysisBlock *jumpbb = rz_analysis_get_block_at(b->analysis, b->jump);
-		if (jumpbb && rz_list_contains(jumpbb->fcns, fcn)) {
-			ut8 *last_disasm_reg = rz_analysis_get_last_disasm_reg(core->analysis);
-			if (emu && last_disasm_reg != NULL && !jumpbb->parent_reg_arena) {
-				jumpbb->parent_reg_arena = rz_reg_arena_dup(rreg, last_disasm_reg);
-			}
+		if (emu && jumpbb && rz_list_contains(jumpbb->fcns, fcn)) {
+			pass_registers_to_block(core->analysis, jumpbb);
 		}
 	}
 	if (b->fail != UT64_MAX && b->fail > b->addr) {
 		RzAnalysisBlock *failbb = rz_analysis_get_block_at(b->analysis, b->fail);
-		if (failbb && rz_list_contains(failbb->fcns, fcn)) {
-			ut8 *last_disasm_reg = rz_analysis_get_last_disasm_reg(core->analysis);
-			if (emu && last_disasm_reg != NULL && !failbb->parent_reg_arena) {
-				failbb->parent_reg_arena = rz_reg_arena_dup(rreg, last_disasm_reg);
-			}
+		if (emu && failbb && rz_list_contains(failbb->fcns, fcn)) {
+			pass_registers_to_block(core->analysis, failbb);
 		}
 	}
 	return body;
 }
 
-/* get_bb_body() passes registers to blocks which are not shown, too. They are only valid until the register profile changes. */
+/* get_bb_body() passes registers to blocks which are not shown, too. A later graph must not start with them. */
 static void drop_passed_registers(RzAnalysisFunction *fcn) {
 	void **iter;
 	rz_pvector_foreach (fcn->bbs, iter) {
@@ -3068,6 +3052,7 @@ static void get_bbupdate(RzAGraph *g, RzCore *core, RzAnalysisFunction *fcn) {
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
 	ut64 saved_gp = rz_analysis_get_gp(core->analysis);
 	ut8 *saved_arena = NULL;
+	const int arena_size = gpr_arena_size(rreg);
 	char *shortcut = 0;
 	int shortcuts = 0;
 	core->keep_asmqjmps = false;
@@ -3087,7 +3072,7 @@ static void get_bbupdate(RzAGraph *g, RzCore *core, RzAnalysisFunction *fcn) {
 		if (bb->addr == UT64_MAX) {
 			continue;
 		}
-		char *body = get_bb_body(core, bb, mode2opts(g), fcn, emu, saved_gp, saved_arena);
+		char *body = get_bb_body(core, bb, mode2opts(g), fcn, emu, saved_gp, saved_arena, arena_size);
 		char *title = get_title(bb->addr);
 
 		if (shortcuts) {
@@ -3112,10 +3097,8 @@ static void get_bbupdate(RzAGraph *g, RzCore *core, RzAnalysisFunction *fcn) {
 
 	if (emu) {
 		rz_analysis_set_gp(core->analysis, saved_gp);
-		if (saved_arena) {
-			rz_reg_arena_poke(rreg, saved_arena);
-			RZ_FREE(saved_arena);
-		}
+		restore_gpr_arena(rreg, saved_arena, arena_size);
+		free(saved_arena);
 	}
 }
 
@@ -3216,6 +3199,7 @@ static int get_bbnodes(RzAGraph *g, RzCore *core, RzAnalysisFunction *fcn) {
 	int ret = false;
 	ut64 saved_gp = rz_analysis_get_gp(core->analysis);
 	ut8 *saved_arena = NULL;
+	const int arena_size = gpr_arena_size(rreg);
 	core->keep_asmqjmps = false;
 
 	if (!fcn) {
@@ -3249,7 +3233,7 @@ static int get_bbnodes(RzAGraph *g, RzCore *core, RzAnalysisFunction *fcn) {
 		if (few && !isbbfew(curbb, bb)) {
 			continue;
 		}
-		char *body = get_bb_body(core, bb, mode2opts(g), fcn, emu, saved_gp, saved_arena);
+		char *body = get_bb_body(core, bb, mode2opts(g), fcn, emu, saved_gp, saved_arena, arena_size);
 		char *title = get_title(bb->addr);
 
 		RzANode *node = rz_agraph_add_node(g, title, body);
@@ -3336,10 +3320,8 @@ cleanup:
 	if (emu) {
 		drop_passed_registers(fcn);
 		rz_analysis_set_gp(core->analysis, saved_gp);
-		if (saved_arena) {
-			rz_reg_arena_poke(rreg, saved_arena);
-			RZ_FREE(saved_arena);
-		}
+		restore_gpr_arena(rreg, saved_arena, arena_size);
+		free(saved_arena);
 	}
 	return ret;
 }

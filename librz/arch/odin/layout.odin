@@ -12,6 +12,7 @@ when size_of(rawptr) == 8 {
 
 	#assert(offset_of(Analysis, bits) == 32)
 	#assert(offset_of(Analysis, cpp_abi) == 56)
+	#assert(offset_of(Analysis, last_disasm_reg_size) == 60)
 	#assert(offset_of(Analysis, fcns) == 88)
 	#assert(offset_of(Analysis, last_disasm_reg) == 120)
 	#assert(offset_of(Analysis, binb) == 544 - WITHOUT_PTRACE)
@@ -33,6 +34,7 @@ when size_of(rawptr) == 8 {
 	#assert(offset_of(Analysis_Block, cond) == 72)
 	#assert(offset_of(Analysis_Block, sp_entry) == 152)
 	#assert(offset_of(Analysis_Block, ninstr) == 180)
+	#assert(offset_of(Analysis_Block, parent_reg_arena_size) == 204)
 	#assert(offset_of(Analysis_Block, fcns) == 208)
 	#assert(offset_of(Analysis_Block, ref) == 224)
 	#assert(size_of(Analysis_Block) == 232)

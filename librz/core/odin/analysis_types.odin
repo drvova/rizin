@@ -212,7 +212,7 @@ rz_core_analysis_types_propagation :: proc "c" (core: ^Core) -> c.bool {
 	regs.rz_reg_arena_zero(reg, REGISTER_TYPE_ANY)
 	rz_core_analysis_esil_init(core)
 	rz_core_analysis_esil_init_mem(core, nil, max(u64), max(u32))
-	registers := regs.rz_reg_arena_peek(reg)
+	registers := save_registers(reg)
 	visits := util.ht_uu_new()
 	// From the end, so that callers come before what they call
 	functions := arch.rz_analysis_function_list(core.analysis)
@@ -221,7 +221,7 @@ rz_core_analysis_types_propagation :: proc "c" (core: ^Core) -> c.bool {
 		if !rz_core_seek(core, fcn.addr, true) {
 			continue
 		}
-		regs.rz_reg_arena_poke(reg, registers)
+		restore_saved_registers(reg, registers)
 		arch.rz_analysis_esil_set_pc(esil, fcn.addr)
 		rz_core_analysis_type_match(core, fcn, visits)
 		if util.rz_interrupt_is_breaked(core.intr) {
@@ -237,7 +237,7 @@ rz_core_analysis_types_propagation :: proc "c" (core: ^Core) -> c.bool {
 	rz_core_analysis_esil_init_mem_del(core, nil, max(u64), max(u32))
 	config.rz_config_hold_restore(hold)
 	config.rz_config_hold_free(hold)
-	util.free(registers)
+	util.free(registers.values)
 	util.ht_uu_free(visits)
 	return true
 }
