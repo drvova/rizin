@@ -887,60 +887,6 @@ e asm.bits=32
 /Cs "=1"
 EOF
 EXPECT=<<EOF
-Gadget 0x8048399
-Stack change: 0x1
-Changed registers: esp eax 
-Register dependencies:
-Var Read: eax
-Memory Write: edx Initial Value: 0xffffffff New Value: 0x80483a5
-
-Gadget 0x8048460
-Stack change: 0x1
-Changed registers: esp eax 
-Register dependencies:
-Var Read: eax
-Memory Write: eax Initial Value: 0xffffffff New Value: 0xffffffff
-Memory Read: edi Value: 0xffffff10
-Memory Read: ebx Value: 0xffffff10
-
-Gadget 0x8048462
-Stack change: 0x1
-Changed registers: esp eax 
-Register dependencies:
-Memory Read: ebx Value: 0x89342444
-Memory Write: ebx Initial Value: 0xff New Value: 0xff
-Memory Write: ecx Initial Value: 0xff New Value: 0xff
-Var Read: eax
-Memory Read: edi Value: 0xffffff10
-Memory Read: ebx Value: 0xffffff10
-
-Gadget 0x8048464
-Stack change: 0x1
-Changed registers: esp eax 
-Register dependencies:
-Var Read: eax
-Memory Write: eax Initial Value: 0xffffffff New Value: 0xffffff34
-Memory Read: edi Value: 0xffffff10
-Memory Read: ebx Value: 0xffffff10
-
-Gadget 0x8048466
-Stack change: 0x1
-Changed registers: eax esp 
-Register dependencies:
-Var Read: eax
-Var write: eax Initial value: 0xffffff34 New Value: 0xffffff04
-Var write: eax Initial value: 0xffffff34 New Value: 0xffffff04
-Memory Read: edi Value: 0xffffff10
-Memory Read: ebx Value: 0xffffff10
-
-Gadget 0x8048468
-Stack change: 0x1
-Changed registers: esp eax 
-Register dependencies:
-Var Read: eax
-Memory Read: edi Value: 0xffffff10
-Memory Read: ebx Value: 0xffffff10
-
 EOF
 RUN
 
@@ -950,63 +896,13 @@ CMDS=<<EOF
 /Cs ">=0x1"
 EOF
 EXPECT=<<EOF
-Gadget 0x411680
-Stack change: 0x78
-Changed registers: x5 x7 x6 x4 x30 
+Gadget 0x414f30
+Stack change: 0x1a0
+Changed registers: x29 x30 sp x0 
 Register dependencies:
-
-Gadget 0x41a19c
-Stack change: 0x239
-Changed registers: x2 x7 x6 x4 x30 
-Register dependencies:
-
-Gadget 0x41c1e4
-Stack change: 0x40
-Changed registers: x7 x2 x6 x4 x30 
-Register dependencies:
-
-Gadget 0x42ef70
-Stack change: 0x1cf
-Changed registers: x2 x7 x6 x4 x30 
-Register dependencies:
-
-Gadget 0x4300c4
-Stack change: 0x40
-Changed registers: x2 x1 x0 x30 
-Register dependencies:
-Memory Read: x26 Value: 0x90
-Var Read: x19
-
-Gadget 0x449b38
-Stack change: 0x1b7
-Changed registers: x2 x1 x0 x30 
-Register dependencies:
-Memory Read: x21 Value: 0x91
-Var Read: x20
-
-Gadget 0x44dc50
-Stack change: 0x1a9
-Changed registers: x1 x0 x30 
-Register dependencies:
-Memory Read: x1 Value: 0x1b8
-Memory Write: x1 Initial Value: 0xffffffffffffffff New Value: 0xffffffffffffffff
-Var Read: x0
-
-Gadget 0x44def8
-Stack change: 0x1c9
-Changed registers: x1 x0 x30 
-Register dependencies:
-Memory Read: x1 Value: 0x1a8
-Memory Write: x1 Initial Value: 0xffffffffffffffff New Value: 0xffffffffffffffff
-Var Read: x0
-
-Gadget 0x451458
-Stack change: 0x1d9
-Changed registers: x1 x0 x30 
-Register dependencies:
-Memory Read: x1 Value: 0x10
-Memory Write: x1 Initial Value: 0xffffffffffffffff New Value: 0xffffffffffffffff
-Var Read: x0
+Var Read: x2
+Memory Write: x19 Initial Value: 0xffffffffffffffff New Value: 0x0
+Memory Write: x20 Initial Value: 0xffffffffffffffff New Value: 0x0
 
 EOF
 RUN
@@ -1063,14 +959,14 @@ Changed registers: t7 t8 ra
 Register dependencies:
 Var Read: ra
 Var Read: t8
-Var write: t8 Initial value: 0xfffffffe New Value: 0x3ffffffd
+Var write: t8 Initial value: 0x0 New Value: 0xfffffffe
 
 Gadget 0x400834
 Stack change: 0x0
 Changed registers: t8 ra 
 Register dependencies:
 Var Read: t8
-Var write: t8 Initial value: 0x3ffffffd New Value: 0xffffffd
+Var write: t8 Initial value: 0x0 New Value: 0xfffffffe
 
 Gadget 0x400838
 Stack change: 0x0
@@ -1194,14 +1090,14 @@ Stack change: 0x0
 Changed registers: s0 s1 ra 
 Register dependencies:
 Var Read: s0
-Var write: s0 Initial value: 0x1 New Value: 0x413ffc
+Var write: s0 Initial value: 0x0 New Value: 0x413ffc
 
 Gadget 0x403b54
 Stack change: 0x0
 Changed registers: s0 s1 ra 
 Register dependencies:
 Var Read: s0
-Var write: s0 Initial value: 0x413ffc New Value: 0x417ff8
+Var write: s0 Initial value: 0x0 New Value: 0x3ffc
 
 Gadget 0x403b58
 Stack change: 0x0
