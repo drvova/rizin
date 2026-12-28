@@ -478,6 +478,9 @@ RZ_API bool rz_reg_set_reg_profile(RZ_BORROW RzReg *reg) {
  * Keep full-line comments in reg_profile_cmt so callers can display profile
  * notes separately from the comments attached to individual registers.
  *
+ * The registers of the old profile stay valid until rz_reg_free(), and are used again when
+ * the same profile is loaded again.
+ *
  * \param reg Register state to replace.
  * \param profile_str Register profile to load.
  * \return false On failure.
@@ -492,12 +495,16 @@ RZ_API bool rz_reg_set_profile_string(RZ_NONNULL RzReg *reg, RZ_NONNULL const ch
 
 	// we should reset all the arenas before setting the new reg profile
 	rz_reg_arena_pop(reg);
-	// Purge the old registers
+	// Keep the old registers, there can be pointers to them
+	rz_reg_keep_profile(reg);
 	rz_reg_free_internal(reg, true);
 	rz_reg_arena_shrink(reg);
 
 	// Cache the profile string
 	reg->reg_profile_str = rz_str_dup(profile_str);
+	if (rz_reg_restore_profile(reg, profile_str)) {
+		goto fit;
+	}
 	reg->reg_profile.defs = rz_list_newf((RzListFree)rz_reg_profile_def_free);
 	reg->reg_profile.alias = rz_list_newf((RzListFree)rz_reg_profile_alias_free);
 	rz_return_val_if_fail(reg->reg_profile.defs && reg->reg_profile.alias, true);
@@ -534,6 +541,7 @@ RZ_API bool rz_reg_set_profile_string(RZ_NONNULL RzReg *reg, RZ_NONNULL const ch
 		return false;
 	}
 
+fit:
 	reg->size = 0;
 	for (ut32 i = 0; i < RZ_REG_TYPE_LAST; i++) {
 		RzRegSet *rs = &reg->regset[i];

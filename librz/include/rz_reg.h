@@ -157,6 +157,11 @@ typedef struct rz_reg_t {
 	int size;
 	bool is_thumb;
 	bool big_endian;
+	/**
+	 * Private: the replaced profiles by their text. Their registers stay valid until rz_reg_free(),
+	 * because analysis values keep pointers to them while the bits or the architecture change.
+	 */
+	HtSP /*<char *, RzRegReplacedProfile *>*/ *replaced;
 } RzReg;
 
 typedef struct rz_reg_flags_t {

@@ -98,6 +98,7 @@ rz_reg_free :: proc "c" (reg: ^Reg) {
 		return
 	}
 	clear_registers(reg)
+	util.ht_sp_free(reg.replaced)
 	for &set in reg.sets {
 		if set.pool == nil {
 			rz_reg_arena_free(set.arena)
@@ -122,6 +123,84 @@ release_list :: proc "contextless" (list: ^^util.List) {
 release_text :: proc "contextless" (text: ^cstring) {
 	util.free(rawptr(text^))
 	text^ = nil
+}
+
+// The part of Reg which only depends on the text of its profile.
+@(private = "file")
+Replaced_Profile :: struct {
+	comment: cstring,
+	profile: Profile,
+	by_role: [ROLE_COUNT]^Item,
+	sets:    [TYPE_COUNT]struct {
+		regs:    ^util.List,
+		by_name: ^util.HtSP,
+		types:   u32,
+	},
+	bits:    c.int,
+}
+
+@(private = "file")
+release_replaced_profile :: proc "c" (data: rawptr) {
+	replaced := (^Replaced_Profile)(data)
+	util.free(rawptr(replaced.comment))
+	util.rz_list_free(replaced.profile.aliases)
+	util.rz_list_free(replaced.profile.definitions)
+	for set in replaced.sets {
+		util.ht_sp_free(set.by_name)
+		util.rz_list_free(set.regs)
+	}
+	util.free(replaced)
+}
+
+// Moves the registers of the current profile to reg.replaced, if it is valid.
+keep_profile :: proc "contextless" (reg: ^Reg) {
+	// Only a completely loaded profile has the index.
+	if reg.reg_profile_text == nil || reg.all == nil {
+		return
+	}
+	if reg.replaced == nil {
+		reg.replaced = util.ht_sp_new(.Duplicate, nil, release_replaced_profile)
+	}
+	replaced := (^Replaced_Profile)(util.calloc(1, size_of(Replaced_Profile)))
+	if replaced == nil || reg.replaced == nil || !util.ht_sp_insert(reg.replaced, reg.reg_profile_text, replaced) {
+		util.free(replaced)
+		return
+	}
+	replaced.comment = reg.reg_profile_comment
+	replaced.profile = reg.reg_profile
+	replaced.by_role = reg.by_role
+	replaced.bits = reg.bits
+	reg.reg_profile_comment = nil
+	reg.reg_profile = {}
+	for &set, i in reg.sets {
+		replaced.sets[i] = {set.regs, set.by_name, set.types}
+		set.regs = nil
+		set.by_name = nil
+	}
+}
+
+// Moves the registers of a profile which was replaced back to reg, which has none.
+// Returns whether reg had this profile before.
+restore_profile :: proc "contextless" (reg: ^Reg, text: cstring) -> bool {
+	if reg.replaced == nil {
+		return false
+	}
+	replaced := (^Replaced_Profile)(util.ht_sp_find(reg.replaced, text, nil))
+	if replaced == nil {
+		return false
+	}
+	reg.reg_profile_comment = replaced.comment
+	reg.reg_profile = replaced.profile
+	reg.by_role = replaced.by_role
+	reg.bits = replaced.bits
+	for &set, i in reg.sets {
+		set.regs = replaced.sets[i].regs
+		set.by_name = replaced.sets[i].by_name
+		set.types = replaced.sets[i].types
+	}
+	replaced^ = {}
+	util.ht_sp_delete(reg.replaced, text)
+	return true
 }
 
 // Releases the registers and the profile, but keeps the arenas.

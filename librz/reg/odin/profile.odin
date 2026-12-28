@@ -418,24 +418,13 @@ rz_reg_set_reg_profile :: proc "c" (reg: ^Reg) -> c.bool {
 	return true
 }
 
-// Replaces the registers. If the profile is not valid, there are none afterwards.
-@(export)
-rz_reg_set_profile_string :: proc "c" (reg: ^Reg, text: cstring) -> c.bool {
-	if !util.precondition(reg != nil && text != nil) {
-		return false
-	}
-	if reg.reg_profile_text != nil && util.strcmp(reg.reg_profile_text, text) == 0 {
-		return true
-	}
-	rz_reg_arena_pop(reg)
-	clear_registers(reg)
-	rz_reg_arena_shrink(reg)
-
-	reg.reg_profile_text = util.rz_str_dup(text)
+// Parses the profile into the empty reg.
+@(private = "file")
+load_profile :: proc "contextless" (reg: ^Reg, text: cstring) -> bool {
 	reg.reg_profile.definitions = util.rz_list_newf(release_definition)
 	reg.reg_profile.aliases = util.rz_list_newf(release_alias)
 	if !util.precondition(reg.reg_profile.definitions != nil && reg.reg_profile.aliases != nil) {
-		return true
+		return false
 	}
 
 	comments: util.String_Buffer
@@ -458,6 +447,29 @@ rz_reg_set_profile_string :: proc "c" (reg: ^Reg, text: cstring) -> c.bool {
 
 	if !rz_reg_set_reg_profile(reg) {
 		util.rz_log(#procedure, #file, #line, .Warn, nil, "Could not set reg profile.\n")
+		return false
+	}
+	return true
+}
+
+// Replaces the registers. If the profile is not valid, there are none afterwards. The old
+// registers stay valid until rz_reg_free(), and are used again when their profile is loaded again.
+@(export)
+rz_reg_set_profile_string :: proc "c" (reg: ^Reg, text: cstring) -> c.bool {
+	if !util.precondition(reg != nil && text != nil) {
+		return false
+	}
+	if reg.reg_profile_text != nil && util.strcmp(reg.reg_profile_text, text) == 0 {
+		return true
+	}
+	rz_reg_arena_pop(reg)
+	// There can be pointers to the old registers
+	keep_profile(reg)
+	clear_registers(reg)
+	rz_reg_arena_shrink(reg)
+
+	reg.reg_profile_text = util.rz_str_dup(text)
+	if !restore_profile(reg, text) && !load_profile(reg, text) {
 		return false
 	}
 
