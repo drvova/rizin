@@ -30,6 +30,10 @@ Graph_Display_Mode :: enum {
 	Esil,
 }
 
+// The characters of a graph which is printed at once. They are in memory several times.
+@(private = "file")
+MAX_PRINTED_SIZE :: 1 << 27
+
 @(private)
 Graph_View :: struct {
 	graph:          ^Ascii_Graph,
@@ -122,7 +126,7 @@ follow_address :: proc "contextless" (view: ^Graph_View) {
 	}
 }
 
-// Applies all changes since the graph was drawn. Returns false if the nodes cannot be loaded.
+// Applies all changes since the graph was drawn. Returns false if the nodes cannot be loaded or laid out.
 @(private)
 update_graph :: proc "contextless" (view: ^Graph_View) -> bool {
 	graph, core := view.graph, view.core
@@ -140,7 +144,13 @@ update_graph :: proc "contextless" (view: ^Graph_View) -> bool {
 		update_node_sizes(graph)
 	}
 	if graph.need_set_layout || graph.need_reload_nodes || !view.is_interactive {
-		lay_out_graph(graph)
+		if !lay_out_graph(graph) {
+			if view.is_interactive {
+				// The caller draws over the message
+				cons.rz_cons_any_key(graph.cons, nil)
+			}
+			return false
+		}
 	}
 	if core != nil {
 		follow_address(view)
@@ -218,6 +228,20 @@ print_graph :: proc "contextless" (view: ^Graph_View) -> bool {
 	} else {
 		update_graph_size(graph)
 		width, height = graph.w + 2, graph.h + 1
+		if u64(width) * u64(height) > MAX_PRINTED_SIZE {
+			util.rz_log(
+				#procedure,
+				#file,
+				#line,
+				.Error,
+				nil,
+				"core: the graph is too large to be printed, it has %d columns and %d rows. " +
+				"Use another format or the interactive graph\n",
+				width,
+				height,
+			)
+			return false
+		}
 	}
 	if cons.rz_cons_canvas_resize(graph.can, width, height) == 0 {
 		return false

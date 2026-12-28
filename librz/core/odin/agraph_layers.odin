@@ -37,6 +37,10 @@ Long_Edge :: struct {
 @(private = "file")
 SWEEP_LIMIT :: 4095
 
+// A layout with more dummy nodes needs more than half a GiB and practically never ends.
+@(private)
+MAX_DUMMY_NODES :: 1 << 20
+
 @(private)
 new_array :: proc "contextless" ($T: typeid, count: int) -> []T {
 	return ([^]T)(util.calloc(c.size_t(max(count, 1)), size_of(T)))[:count]
@@ -132,6 +136,22 @@ is_reversal :: proc "contextless" (back_edges: []Back_Edge, edge: Long_Edge) -> 
 		}
 	}
 	return false
+}
+
+// The number of nodes which create_dummy_nodes() is going to add
+@(private)
+count_dummy_nodes :: proc "contextless" (graph: ^Ascii_Graph) -> (count: u64) {
+	if !graph.dummy {
+		return
+	}
+	index: int
+	for node in next_ascii_node(graph, &index) {
+		cursor := edges_of(graph, node, .Out)
+		for edge in next_edge(&cursor) {
+			count += u64(max(abs(node.layer - ascii_node(edge.to).layer) - 1, 0))
+		}
+	}
+	return
 }
 
 // Splits the edges over several layers with a dummy node in each layer between.

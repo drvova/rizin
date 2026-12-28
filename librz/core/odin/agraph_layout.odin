@@ -315,9 +315,10 @@ reserve_back_edges :: proc "contextless" (graph: ^Ascii_Graph, layers: []Graph_L
 	}
 }
 
-// Sets the layer and the coordinates of all nodes. The dummy nodes stay in the graph.
+// Sets the layer and the coordinates of all nodes. The dummy nodes stay in the graph. Returns false and
+// keeps the graph as it is if a layout would need too much memory.
 @(private)
-set_layout :: proc "contextless" (graph: ^Ascii_Graph) {
+set_layout :: proc "contextless" (graph: ^Ascii_Graph) -> bool {
 	util.rz_list_free(graph.edges)
 	graph.edges = util.rz_list_newf(free_edge_data)
 
@@ -325,6 +326,20 @@ set_layout :: proc "contextless" (graph: ^Ascii_Graph) {
 	back_edges := remove_cycles(graph)
 	defer free_array(back_edges)
 	assign_layers(graph)
+	if count := count_dummy_nodes(graph); count > MAX_DUMMY_NODES {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Error,
+			nil,
+			"core: the graph is too large for a layout, its long edges need %llu dummy nodes. " +
+			"Use another format, or graph.dummy=false in the interactive graph\n",
+			count,
+		)
+		restore_back_edges(graph, nil, back_edges)
+		return false
+	}
 	create_dummy_nodes(graph, back_edges)
 	layers := create_layers(graph)
 	first_node := layers[0].nodes
@@ -342,6 +357,7 @@ set_layout :: proc "contextless" (graph: ^Ascii_Graph) {
 		set_vertical_coordinates(graph, layers)
 	}
 	reserve_back_edges(graph, layers)
+	return true
 }
 
 @(export)
@@ -419,10 +435,10 @@ update_graph_size :: proc "contextless" (graph: ^Ascii_Graph) {
 	util.sdb_num_set(graph.db, "agraph.delta_y", u64(max(0, -graph.y)))
 }
 
-// Lays the graph out and writes the result to its database.
+// Lays the graph out and writes the result to its database. Returns false if the graph is too large.
 @(private)
-lay_out_graph :: proc "contextless" (graph: ^Ascii_Graph) {
-	set_layout(graph)
+lay_out_graph :: proc "contextless" (graph: ^Ascii_Graph) -> bool {
+	set_layout(graph) or_return
 	update_graph_size(graph)
 	// Only agraph.delta_y says that y can be negative, scripts add it themselves.
 	offset := max(0, -graph.x)
@@ -440,4 +456,5 @@ lay_out_graph :: proc "contextless" (graph: ^Ascii_Graph) {
 		set_node_number(graph, node, "w", node.w)
 		set_node_number(graph, node, "h", node.h)
 	}
+	return true
 }
