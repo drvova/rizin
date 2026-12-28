@@ -674,7 +674,8 @@ static bool test_socket_serial(void) {
 	int master = posix_openpt(O_RDWR | O_NOCTTY);
 	mu_assert_true(master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0, "terminal");
 	RzSocket *sock = rz_socket_new(false);
-	mu_assert_eq(rz_socket_connect_serial(sock, "/nonexistent", 9600, 0), -1, "missing file");
+	// Nothing can exist below a file which is not a directory
+	mu_assert_eq(rz_socket_connect_serial(sock, "/dev/null/missing", 9600, 0), -1, "missing file");
 	const struct {
 		int speed;
 		speed_t expected;
