@@ -20,15 +20,20 @@ typedef struct {
 	RzBinSection *_msgrefs;
 	RzBinSection *_const;
 	RzBinSection *_data;
+	RzBinSection *_methtype;
 } RzCoreObjc;
 
 const size_t objc2ClassSize = 0x28;
 const size_t objc2ClassInfoOffs = 0x20;
 const size_t objc2ClassMethSize = 0x18;
 const size_t objc2ClassBaseMethsOffs = 0x20;
+static const size_t objc2ClassMethTypesOffs = 8;
 const size_t objc2ClassMethImpOffs = 0x10;
 
-static void array_add(RzCoreObjc *o, ut64 va, ut64 xrefs_to) {
+/**
+ * \brief Remember that the pointer at \p at has the value \p va
+ */
+static void array_add(RzCoreObjc *o, ut64 va, ut64 at) {
 	bool found = false;
 	RzVector *vec = ht_up_find(o->up, va, &found);
 	if (!found || !vec) {
@@ -37,12 +42,12 @@ static void array_add(RzCoreObjc *o, ut64 va, ut64 xrefs_to) {
 	}
 	ut64 *addr;
 	rz_vector_foreach (vec, addr) {
-		if (xrefs_to == *addr) {
+		if (at == *addr) {
 			return;
 		}
 	}
 	// extend vector and insert new element
-	rz_vector_push(vec, &xrefs_to);
+	rz_vector_push(vec, &at);
 }
 
 static inline bool isValid(ut64 addr) {
@@ -57,9 +62,7 @@ static inline bool inBetween(RzBinSection *s, ut64 addr) {
 	if (!s || isInvalid(addr)) {
 		return false;
 	}
-	const ut64 from = s->vaddr;
-	const ut64 to = from + s->vsize;
-	return RZ_BETWEEN(from, addr, to);
+	return addr >= s->vaddr && addr - s->vaddr < s->vsize;
 }
 
 static ut32 readDword(RzCoreObjc *objc, ut64 addr, bool *success) {
@@ -85,6 +88,20 @@ static void objc_analyze(RzCore *core) {
 		rz_config_set_i(core->config, "emu.lazy", emu_lazy);
 	}
 	rz_core_notify_done(core, "%s", notify);
+}
+
+/**
+ * \brief Check if the pointer to a name in __objc_const at \p at is the start of a method with an implementation
+ *
+ * The names of properties, instance variables and the methods of protocols can be the same strings.
+ */
+static bool is_method_at(RzCoreObjc *o, ut64 at) {
+	bool success;
+	if (!inBetween(o->_methtype, readQword(o, at + objc2ClassMethTypesOffs, &success)) || !success) {
+		return false;
+	}
+	ut64 imp = readQword(o, at + objc2ClassMethImpOffs, &success);
+	return success && isValid(imp) && rz_io_is_valid_offset(o->core->io, imp, 1);
 }
 
 static ut64 getRefPtr(RzCoreObjc *o, ut64 classMethodsVA, bool *rfound) {
@@ -114,10 +131,11 @@ static ut64 getRefPtr(RzCoreObjc *o, ut64 classMethodsVA, bool *rfound) {
 		} else if (inBetween(o->_msgrefs, at)) {
 			isMsgRef = true;
 			ref = at;
-		} else if (inBetween(o->_const, at)) {
+		} else if (inBetween(o->_const, at) && is_method_at(o, at)) {
 			cnt++;
 		}
 	}
+	// The class is unknown at a call if more than one has a method with the name
 	if (cnt > 1 || ref == 0 || ref == UT64_MAX) {
 		*rfound = false;
 		return UT64_MAX;
@@ -150,7 +168,7 @@ static bool objc_build_refs(RzCoreObjc *objc) {
 		ut64 va = va_const + off;
 		ut64 xrefs_to = rz_read_le64(buf + off);
 		if (isValid(xrefs_to)) {
-			array_add(objc, va, xrefs_to);
+			array_add(objc, xrefs_to, va);
 		}
 	}
 	if (!rz_io_read_at_mapped(objc->core->io, va_selrefs, buf, ss_selrefs)) {
@@ -195,6 +213,8 @@ static RzCoreObjc *core_objc_new(RzCore *core) {
 			o->_msgrefs = s;
 		} else if (strstr(name, "__objc_const")) {
 			o->_const = s;
+		} else if (strstr(name, "__objc_methtype")) {
+			o->_methtype = s;
 		}
 	}
 	if (!o->_const || !o->_selrefs || ((o->_selrefs || o->_msgrefs) && !(o->_data && o->_const))) {
