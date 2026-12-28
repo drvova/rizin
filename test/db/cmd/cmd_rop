@@ -4512,3 +4512,22 @@ false
 idx=0 addr=0x00000000 size=4 ffffffff -> 41424344 (not written)
 EOF
 RUN
+
+NAME=the analysis of gadgets keeps the registers
+FILE=bins/elf/crackme0x05
+CMDS=<<EOF
+ar esp=0x1000
+ar eax=7
+e search.in=range
+e search.from=0x08048609
+e search.to=0x08048620
+/Rgl~Gadget?
+ar esp
+ar eax
+EOF
+EXPECT=<<EOF
+12
+esp = 0x00001000
+eax = 0x00000007
+EOF
+RUN

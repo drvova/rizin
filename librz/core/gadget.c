@@ -2307,6 +2307,9 @@ RZ_API RzCmdStatus rz_core_gadget_search(RZ_NONNULL RzCore *core, RZ_NONNULL RzG
 		rz_cmd_state_output_array_start(context->state);
 	}
 	rz_interrupt_break_push(core->intr, NULL, NULL);
+	// The analysis of the gadgets executes them with the registers of the user
+	RzReg *reg = rz_analysis_get_reg(core->analysis);
+	rz_reg_arena_push(reg);
 	if (context->max_count == 0) {
 		context->max_count = -1;
 	}
@@ -2364,6 +2367,7 @@ RZ_API RzCmdStatus rz_core_gadget_search(RZ_NONNULL RzCore *core, RZ_NONNULL RzG
 	rz_list_free(boundaries);
 
 cleanup:
+	rz_reg_arena_pop(reg);
 	ht_su_free(context->unique_hitlists);
 	if (rz_interrupt_is_breaked(core->intr)) {
 		eprintf("\n");
