@@ -4278,7 +4278,6 @@ typedef enum {
 	XREF_REF_OTHER = 0, ///< address computation, control flow, etc. — handled as before
 	XREF_REF_MEM_ACCESS, ///< load/store of the target: an unambiguous data access
 	XREF_REF_COINCIDENTAL_IMM, ///< immediate equals the target with no data access (e.g. `sub sp, sp, 0x810`)
-	XREF_REF_PUSHED_IMM, ///< immediate as an argument on the stack, a number or an address
 } XrefRefKind;
 
 /** \brief Classify how the instruction at \p from references \p target. */
@@ -4296,12 +4295,6 @@ static XrefRefKind xref_ref_kind(RzCore *core, ut64 from, ut64 target) {
 	case RZ_ANALYSIS_OP_TYPE_MOV:
 	case RZ_ANALYSIS_OP_TYPE_LEA:
 		break; // address into a register: leave to the heuristic below
-	case RZ_ANALYSIS_OP_TYPE_PUSH:
-	case RZ_ANALYSIS_OP_TYPE_UPUSH:
-		if (op->val == target) {
-			kind = XREF_REF_PUSHED_IMM;
-		}
-		break;
 	default:
 		if (op->val == target) {
 			kind = XREF_REF_COINCIDENTAL_IMM;
@@ -4312,33 +4305,117 @@ static XrefRefKind xref_ref_kind(RzCore *core, ut64 from, ut64 target) {
 	return kind;
 }
 
-/** \brief Check if \p op computes only the page of an address, the next instructions add the offset. */
-static bool is_page_address(RzCore *core, const RzAnalysisOp *op) {
-	return rz_asm_is_arch(core->rasm, "arm") && op->mnemonic && rz_str_startswith(op->mnemonic, "adrp");
-}
+/** \brief What a DATA reference tells about its target. */
+typedef enum {
+	DATA_REF_NUMBER = 0, ///< nothing: a number, or a part of another address
+	DATA_REF_ACCESS, ///< it is loaded or stored, so it is data
+	DATA_REF_ADDRESS, ///< its address is used, as for a callback
+} DataRefUse;
 
-/** \brief Check if \p target is the address of a memory operand of \p op, and not its immediate. */
-static bool is_memory_operand(const RzAnalysisOp *op, ut64 target) {
-	if ((op->type & RZ_ANALYSIS_OP_TYPE_MASK) == RZ_ANALYSIS_OP_TYPE_LEA || op->ptr != target || op->val == target) {
+/** \brief Check if \p op computes only the high or low part of an address, another instruction adds the rest. */
+static bool is_part_of_address(const RzAnalysisOp *op) {
+	static const char *const names[] = {
+		"adrp", "movw", "movt", // ARM
+		"lis", // PowerPC
+		"lui", "c.lui", "auipc", // MIPS, RISC-V
+		"sethi", // SPARC
+		"ldil", "addil", // HPPA
+		"movhi", // V850
+		"ldah", // Alpha
+		"lu12i.w", "pcalau12i", "pcaddu12i", // LoongArch
+	};
+	if (!op->mnemonic) {
 		return false;
 	}
-	return (op->dst && op->dst->memref) || (op->src[0] && op->src[0]->memref);
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		const size_t len = strlen(names[i]);
+		if (!strncmp(op->mnemonic, names[i], len) && (!op->mnemonic[len] || op->mnemonic[len] == ' ')) {
+			return true;
+		}
+	}
+	// the prefix of Hexagon has the upper 26 bits of the next immediate
+	return strstr(op->mnemonic, "immext(");
 }
 
-/** \brief Check if an instruction can use the target of \p xref as an address, and does not load or store what is there. */
-static bool xref_may_be_code_address(RzCore *core, RzAnalysisXRef *xref, bool has_sections) {
-	// A pointer in data has no instruction. Without sections anything can be one
-	if (has_sections && !addr_in_exec_section(rz_bin_cur_object(core->bin), xref->from)) {
-		return true;
-	}
-	XrefRefKind kind = xref_ref_kind(core, xref->from, xref->to);
-	if (kind != XREF_REF_OTHER && kind != XREF_REF_PUSHED_IMM) {
-		return false;
+/** \brief Check if the number in the instruction \p op can not be an address, because the file is loaded anywhere. */
+static bool is_number_in_pie(RzCore *core, RzBinObject *bo, const RzAnalysisOp *op) {
+	const RzBinInfo *info = bo ? rz_bin_object_get_info(bo) : NULL;
+	// PE files have relocations for such addresses
+	return info && info->has_pie && info->rclass && rz_str_startswith(info->rclass, "elf") &&
+		!rz_core_getreloc(core, op->addr, op->size);
+}
+
+/** \brief Find out how \p xref uses its target. \p bo is NULL for a file without sections. */
+static DataRefUse data_ref_use(RzCore *core, RzBinObject *bo, const RzAnalysisXRef *xref) {
+	const ut64 target = xref->to;
+	if (bo && !addr_in_exec_section(bo, xref->from)) {
+		// only a pointer counts, data can be decoded as any instruction
+		ut64 value;
+		const int size = rz_analysis_get_address_bits(core->analysis) / 8;
+		return rz_io_read_i(core->io, xref->from, &value, size, rz_config_get_b(core->config, "cfg.bigendian")) && value == target
+			? DATA_REF_ADDRESS
+			: DATA_REF_NUMBER;
 	}
 	RzAnalysisOp *op = rz_core_analysis_op(core, xref->from, RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_DISASM);
-	bool result = !op || (!is_page_address(core, op) && !is_memory_operand(op, xref->to));
+	if (!op) {
+		return DATA_REF_ADDRESS;
+	}
+	const int type = op->type & RZ_ANALYSIS_OP_TYPE_MASK & ~RZ_ANALYSIS_OP_TYPE_COND;
+	const bool is_number = op->val == target;
+	const bool has_memory = (op->dst && op->dst->memref) || (op->src[0] && op->src[0]->memref);
+	DataRefUse use = is_number ? DATA_REF_NUMBER : DATA_REF_ADDRESS;
+	if (is_part_of_address(op)) {
+		use = DATA_REF_NUMBER;
+	} else if (type != RZ_ANALYSIS_OP_TYPE_LEA && !is_number && (op->disp == target || (op->ptr == target && has_memory))) {
+		use = DATA_REF_ACCESS;
+	} else {
+		switch (type) {
+		case RZ_ANALYSIS_OP_TYPE_LOAD:
+		case RZ_ANALYSIS_OP_TYPE_STORE:
+			use = DATA_REF_ACCESS;
+			break;
+		case RZ_ANALYSIS_OP_TYPE_JMP:
+		case RZ_ANALYSIS_OP_TYPE_UJMP:
+		case RZ_ANALYSIS_OP_TYPE_CALL:
+		case RZ_ANALYSIS_OP_TYPE_UCALL:
+		case RZ_ANALYSIS_OP_TYPE_RET:
+		case RZ_ANALYSIS_OP_TYPE_CMP:
+		case RZ_ANALYSIS_OP_TYPE_ACMP:
+			use = DATA_REF_NUMBER;
+			break;
+		case RZ_ANALYSIS_OP_TYPE_LEA:
+			use = DATA_REF_ADDRESS;
+			break;
+		case RZ_ANALYSIS_OP_TYPE_MOV:
+		case RZ_ANALYSIS_OP_TYPE_PUSH:
+		case RZ_ANALYSIS_OP_TYPE_UPUSH:
+			use = is_number && is_number_in_pie(core, bo, op) ? DATA_REF_NUMBER : DATA_REF_ADDRESS;
+			break;
+		default:
+			break;
+		}
+	}
 	rz_analysis_op_free(op);
-	return result;
+	return use;
+}
+
+/**
+ * \brief Get the address of the code to which \p pointer can lead, by its alignment
+ *
+ * The lowest bit is set in a pointer to Thumb code, and only there.
+ */
+static bool code_of_pointer(RzCore *core, ut64 pointer, RZ_OUT ut64 *addr) {
+	*addr = pointer;
+	if (rz_asm_is_arch(core->rasm, "arm") && rz_analysis_get_address_bits(core->analysis) == 32) {
+		*addr = pointer & ~1ULL;
+		int bits = rz_analysis_hint_bits_at(core->analysis, *addr, NULL);
+		if (!bits) {
+			bits = rz_analysis_get_bits(core->analysis);
+		}
+		return bits == 16 ? pointer & 1 : !(pointer & 3);
+	}
+	const int align = rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_TEXT_ALIGN);
+	return align < 2 || !(pointer % align);
 }
 
 /** \brief Check if there are only valid instructions from \p addr to the first branch, call or return. */
@@ -4371,30 +4448,37 @@ static bool is_valid_code_to_branch(RzCore *core, ut64 addr) {
 	return true;
 }
 
-/** \brief Check if a function can start at \p addr, by its place, its instructions and all DATA references to it. */
-static bool is_code_of_data_refs(RzCore *core, ut64 addr) {
+/** \brief Check if a function can start at \p addr, by its place, its instructions and all DATA references to \p pointer. */
+static bool is_code_of_data_refs(RzCore *core, ut64 addr, ut64 pointer) {
 	if (!rz_io_is_valid_offset(core->io, addr, RZ_PERM_X) ||
 		rz_analysis_get_fcn_in(core->analysis, addr, -1)) {
 		return false;
 	}
 	RzBinObject *bo = rz_bin_cur_object(core->bin);
-	const bool has_sections = bo && bo->sections && !rz_pvector_empty(bo->sections);
+	if (bo && (!bo->sections || rz_pvector_empty(bo->sections))) {
+		bo = NULL;
+	}
 	// The map of a code segment often has headers and constants as well, only the sections tell them apart
-	if (has_sections && (!addr_in_exec_section(bo, addr) || rz_bin_object_get_string_at(bo, addr, true))) {
+	if (bo && (!addr_in_exec_section(bo, addr) || rz_bin_object_get_string_at(bo, addr, true))) {
 		return false;
 	}
 	if (!is_valid_code_to_branch(core, addr)) {
 		return false;
 	}
-	bool is_code = true;
-	RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, addr);
+	bool is_code = false;
+	RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, pointer);
 	RzListIter *iter;
 	RzAnalysisXRef *xref;
 	rz_list_foreach (xrefs, iter, xref) {
-		if (xref->type == RZ_ANALYSIS_XREF_TYPE_DATA && !xref_may_be_code_address(core, xref, has_sections)) {
+		if (xref->type != RZ_ANALYSIS_XREF_TYPE_DATA) {
+			continue;
+		}
+		const DataRefUse use = data_ref_use(core, bo, xref);
+		if (use == DATA_REF_ACCESS) {
 			is_code = false;
 			break;
 		}
+		is_code |= use == DATA_REF_ADDRESS;
 	}
 	rz_list_free(xrefs);
 	return is_code;
@@ -4406,6 +4490,10 @@ static bool is_code_of_data_refs(RzCore *core, ut64 addr) {
  * Constants between code, targets of loads and stores, and code inside of known functions are left out.
  */
 RZ_IPI void rz_core_analysis_data_refs_to_code(RzCore *core) {
+	RzSetU *checked = rz_set_u_new();
+	if (!checked) {
+		return;
+	}
 	RzList *xrefs = rz_analysis_xrefs_list(core->analysis);
 	RzListIter *iter;
 	RzAnalysisXRef *xref;
@@ -4413,11 +4501,17 @@ RZ_IPI void rz_core_analysis_data_refs_to_code(RzCore *core) {
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
 		}
-		if (xref->type == RZ_ANALYSIS_XREF_TYPE_DATA && is_code_of_data_refs(core, xref->to)) {
-			rz_core_analysis_fcn(core, xref->to, xref->from, xref->type, 1);
+		if (xref->type != RZ_ANALYSIS_XREF_TYPE_DATA || rz_set_u_contains(checked, xref->to)) {
+			continue;
+		}
+		rz_set_u_add(checked, xref->to);
+		ut64 addr;
+		if (code_of_pointer(core, xref->to, &addr) && is_code_of_data_refs(core, addr, xref->to)) {
+			rz_core_analysis_fcn(core, addr, xref->from, xref->type, 1);
 		}
 	}
 	rz_list_free(xrefs);
+	rz_set_u_free(checked);
 }
 
 static void analysis_mark_xrefs_as_data(RzCore *core) {
@@ -4490,7 +4584,7 @@ static void analysis_mark_xrefs_as_data(RzCore *core) {
 
 		// reject constants that merely equal a code address (e.g. `sub sp, sp, 0x810`)
 		XrefRefKind ref_kind = xref_ref_kind(core, xref->from, target);
-		if (ref_kind == XREF_REF_COINCIDENTAL_IMM || ref_kind == XREF_REF_PUSHED_IMM) {
+		if (ref_kind == XREF_REF_COINCIDENTAL_IMM) {
 			continue;
 		}
 		bool target_in_exec = addr_in_exec_section(bo, target);
