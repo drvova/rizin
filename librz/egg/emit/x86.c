@@ -223,7 +223,8 @@ static void emit_call(RzEgg *egg, const char *str, int atr) {
 		if (attsyntax) {
 			rz_egg_printf(egg, "  call *%s\n", str);
 		} else {
-			rz_egg_printf(egg, "  call [%s]\n", str);
+			// a variable has its brackets already
+			rz_egg_printf(egg, "  call %s\n", str);
 		}
 	} else {
 		rz_egg_printf(egg, "  call %s\n", str);

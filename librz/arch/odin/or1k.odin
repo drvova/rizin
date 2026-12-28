@@ -103,6 +103,7 @@ instructions := #partial [64]Instruction {
 	0x2d = {name = "l.mfspr", format = .D_A_I},
 	0x30 = {name = "l.mtspr", format = .A_B_Split},
 	0x33 = {name = "l.swa", format = .A_B_Split},
+	0x34 = {name = "l.sd", format = .A_B_Split},
 	0x35 = {name = "l.sw", format = .A_B_Split},
 	0x36 = {name = "l.sb", format = .A_B_Split},
 	0x37 = {name = "l.sh", format = .A_B_Split},

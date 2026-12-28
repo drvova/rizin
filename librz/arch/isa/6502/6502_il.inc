@@ -237,29 +237,53 @@ static RzILOpEffect *_6502_il_op_eor(_6502ILAddr *addr) {
 }
 
 /**
+ * Lowest (0x0f) or highest (0xf0) decimal digit
+ */
+static RzILOpBitVector *digit(RzILOpBitVector *v, ut8 mask) {
+	return LOGAND(v, U8(mask));
+}
+
+/**
  * adc
+ *
+ * The decimal mode is the one of the NMOS version, also for bytes which are not valid decimal numbers:
+ * Z is the one of the binary sum, N and V are set before the highest digit is corrected.
  */
 static RzILOpEffect *_6502_il_op_adc(_6502ILAddr *addr) {
-	// TODO: bcd if D
-	return SEQ6(
+	RzILOpEffect *decimal = SEQ5(
+		SETL("low", ADD(ITE(VARG("C"), U8(1), U8(0)), ADD(digit(VARG("a"), 0x0f), digit(VARL("src"), 0x0f)))),
+		SETL("low", ITE(UGT(VARL("low"), U8(9)), LOGOR(digit(ADD(VARL("low"), U8(6)), 0x0f), U8(0x10)), VARL("low"))),
+		SETL("sum", ADD(ADD(UNSIGNED(9, digit(VARG("a"), 0xf0)), UNSIGNED(9, digit(VARL("src"), 0xf0))), UNSIGNED(9, VARL("low")))),
+		SETL("res", UNSIGNED(8, VARL("sum"))),
+		SETG("C", UGE(VARL("sum"), UN(9, 0xa0))));
+	return SEQ7(
 		SETL("src", do_load(addr)),
 		SETL("res", ADD(ITE(VARG("C"), U8(1), U8(0)), ADD(VARG("a"), VARL("src")))),
-		update_flags_nz(VARL("res")),
-		SETG("C", ITE(VARG("C"), ULE(VARL("res"), VARG("a")), ULT(VARL("res"), VARG("a")))),
+		SETG("Z", IS_ZERO(VARL("res"))),
+		BRANCH(VARG("D"),
+			decimal,
+			SETG("C", ITE(VARG("C"), ULE(VARL("res"), VARG("a")), ULT(VARL("res"), VARG("a"))))),
+		SETG("N", MSB(VARL("res"))),
 		SETG("V",
 			AND(
 				INV(XOR(MSB(VARG("a")), MSB(VARL("src")))),
 				XOR(MSB(VARG("a")), MSB(VARL("res"))))),
-		SETG("a", VARL("res")));
+		SETG("a", ITE(AND(VARG("D"), VARG("C")), ADD(VARL("res"), U8(0x60)), VARL("res"))));
 }
 
 /**
  * sbc
+ *
+ * The decimal mode is the one of the NMOS version, also for bytes which are not valid decimal numbers:
+ * it only changes the result, all flags are the ones of the binary difference.
  */
 static RzILOpEffect *_6502_il_op_sbc(_6502ILAddr *addr) {
-	// TODO: bcd if D
-	return SEQ7(
+	RzILOpBitVector *high = SUB(digit(VARG("a"), 0xf0), digit(VARL("src"), 0xf0));
+	RzILOpBitVector *decimal = SUB(ADD(high, VARL("low")), ITE(VARG("C"), U8(0), U8(0x60)));
+	return SEQN(9,
 		SETL("src", do_load(addr)),
+		SETL("low", SUB(SUB(digit(VARG("a"), 0x0f), digit(VARL("src"), 0x0f)), ITE(VARG("C"), U8(0), U8(1)))),
+		SETL("low", ITE(MSB(VARL("low")), SUB(digit(SUB(VARL("low"), U8(6)), 0x0f), U8(0x10)), VARL("low"))),
 		SETL("res", SUB(SUB(UNSIGNED(9, VARG("a")), UNSIGNED(9, VARL("src"))), ITE(VARG("C"), UN(9, 0), UN(9, 1)))),
 		SETG("C", INV(MSB(VARL("res")))),
 		SETL("res8", UNSIGNED(8, VARL("res"))),
@@ -268,7 +292,7 @@ static RzILOpEffect *_6502_il_op_sbc(_6502ILAddr *addr) {
 			AND(
 				XOR(MSB(VARG("a")), MSB(VARL("res8"))),
 				XOR(MSB(VARG("a")), MSB(VARL("src"))))),
-		SETG("a", VARL("res8")));
+		SETG("a", ITE(VARG("D"), decimal, VARL("res8"))));
 }
 
 /**

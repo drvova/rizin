@@ -67,6 +67,7 @@ pyc_disassemble :: proc "c" (a: ^Asm, op: ^Asm_Op, data: [^]u8, length: c.int) -
 		if size == 3 {
 			argument |= u32(data[2]) << 8
 		}
+		argument |= pyc_extended_argument(state, a.binb.bin, code, a.pc, a.bits)
 		print_argument(&op.buf_asm, instruction, argument, code)
 	}
 	op.size = size

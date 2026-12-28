@@ -275,7 +275,10 @@ parse_enclosed :: proc "contextless" (egg: ^Egg, character: u8) -> Result {
 			finish_element(egg, terminate_element(lang))
 		} else {
 			lang.elem[0] = 0
-			egg.remit.frame(egg, 0)
+			if egg.context_ == 0 {
+				// A function without a frame, and not a call without arguments
+				egg.remit.frame(egg, 0)
+			}
 		}
 		lang.elem_n = 0
 		lang.slurp = 0

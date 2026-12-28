@@ -1823,3 +1823,32 @@ jump: 0x00000000
 jump: 0x0000001c
 EOF
 RUN
+
+NAME=java wide
+FILE=malloc://64
+ARGS=-a java
+CMDS=<<EOF
+wx c484012c03e8c419012cc400c4a9000103
+pdq 5
+aoj 5~{[0].type}
+aoj 5~{[1].type}
+aoj 5~{[3].type}
+aoj 5~{[4].type}
+# not possible with this prefix
+pa wide nop
+pa wide iinc 300
+pa wide
+EOF
+EXPECT=<<EOF
+0x00000000 wide iinc 300 1000
+0x00000006 wide aload 300
+0x0000000a wide
+0x0000000b nop
+0x0000000c wide ret 1
+add
+load
+nop
+ret
+c4
+EOF
+RUN

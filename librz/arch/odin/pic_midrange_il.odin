@@ -12,6 +12,12 @@
 // memory: W is the register `wreg`, the upper bits of the FSR select the bank and
 // the page of the program memory is in the STATUS register. Only few devices have a
 // BSR, `_bank` is 0 on the others.
+//
+// TOSH and TOSL hold the top of the return address stack, and `_callers` the 15
+// entries below it, the next one in the lowest bits. These are the 16 levels of the
+// enhanced mid-range, which includes the 8 ones of the older devices. The stack is
+// circular: when it is empty, returns start again with the last entry. The baseline
+// only has 2 levels, a return copies the second one to the first one.
 package rz_arch
 
 import il "rz:il/odin"
@@ -27,20 +33,25 @@ TOS_LOW :: 0xfee
 TOS_HIGH :: 0xfef
 
 @(private = "file")
+CALLERS_BITS :: 15 * 16
+
+@(private = "file")
 INTERRUPT_ENABLE_BIT :: 7
 
 // Both lists end with nil.
 @(rodata, private = "file")
-MIDRANGE_REGISTERS := [3]cstring {
+MIDRANGE_REGISTERS := [4]cstring {
 	0 = "tris",
 	1 = "_bank",
+	2 = "_callers",
 }
 
 @(rodata, private = "file")
-BASELINE_REGISTERS := [4]cstring {
+BASELINE_REGISTERS := [5]cstring {
 	0 = "wreg",
 	1 = "tris",
 	2 = "_bank",
+	3 = "_callers",
 }
 
 pic_midrange_il_config :: proc "contextless" (is_baseline: bool) -> ^Analysis_IL_Config {
@@ -315,12 +326,29 @@ set_power_bits :: proc "contextless" (power_down: bool) -> ^il.Effect {
 @(private = "file")
 push_next :: proc "contextless" (instruction: ^Pic_Midrange_Instruction) -> ^il.Effect {
 	next := pic_midrange_next(instruction)
-	return il_seq(il_store(il_u16(TOS_HIGH), il_u8(next >> 8)), il_store(il_u16(TOS_LOW), il_u8(next)))
+	return il_seq(
+		il_setg("_callers", il_append(il_unsigned(CALLERS_BITS - 16, il_varg("_callers")), top_of_stack())),
+		il_store(il_u16(TOS_HIGH), il_u8(next >> 8)),
+		il_store(il_u16(TOS_LOW), il_u8(next)),
+	)
 }
 
 @(private = "file")
-jump_to_top_of_stack :: proc "contextless" () -> ^il.Effect {
-	return il_jmp(il_append(il_load(il_u16(TOS_HIGH)), il_load(il_u16(TOS_LOW))))
+top_of_stack :: proc "contextless" () -> ^il.Pure {
+	return il_append(il_load(il_u16(TOS_HIGH)), il_load(il_u16(TOS_LOW)))
+}
+
+@(private = "file")
+pop_and_jump :: proc "contextless" (instruction: ^Pic_Midrange_Instruction) -> ^il.Effect {
+	pop := il_seq(
+		il_store(il_u16(TOS_HIGH), il_unsigned(8, il_shiftr0(il_varg("_callers"), il_u8(8)))),
+		il_store(il_u16(TOS_LOW), il_unsigned(8, il_varg("_callers"))),
+	)
+	if !instruction.baseline {
+		below := il_unsigned(CALLERS_BITS - 16, il_shiftr0(il_varg("_callers"), il_u8(16)))
+		pop = il_seq(pop, il_setg("_callers", il_append(il_varl("_pc"), below)))
+	}
+	return il_seq(il_setl("_pc", top_of_stack()), pop, il_jmp(il_varl("_pc")))
 }
 
 @(private = "file")
@@ -480,17 +508,17 @@ pic_midrange_lift :: proc "contextless" (instruction: ^Pic_Midrange_Instruction)
 			),
 		)
 	case .Return:
-		return jump_to_top_of_stack()
+		return pop_and_jump(instruction)
 	case .Retfie:
 		if instruction.baseline {
-			return jump_to_top_of_stack()
+			return pop_and_jump(instruction)
 		}
 		return il_seq(
 			set_core(.Intcon, pic_il_bit_set(core(.Intcon), INTERRUPT_ENABLE_BIT, true)),
-			jump_to_top_of_stack(),
+			pop_and_jump(instruction),
 		)
 	case .Retlw:
-		return il_seq(set_w(instruction, il_u8(literal)), jump_to_top_of_stack())
+		return il_seq(set_w(instruction, il_u8(literal)), pop_and_jump(instruction))
 	case .Reset:
 		return il_jmp(il_u16(0))
 	case .Moviw_Step:

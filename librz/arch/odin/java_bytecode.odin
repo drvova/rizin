@@ -257,6 +257,9 @@ illegal: Java_Definition = {"illegal", .None, OP_TYPE_ILL}
 @(private = "file")
 TABLESWITCH :: 0xaa
 
+// This prefix extends the operands of the next instruction to 16 bits.
+JAVA_WIDE :: 0xc4
+
 // The cases which follow a tableswitch or lookupswitch, one item of the
 // disassembly each.
 Java_Switch :: struct {
@@ -276,6 +279,8 @@ Java_Instruction :: struct {
 	definition: ^Java_Definition,
 	pc:         u64,
 	size:       c.int,
+	// The prefix is a part of the instruction.
+	is_wide:    bool,
 	// An offset for addresses and switches
 	operands:   [2]i32,
 	cases:      Java_Switch,
@@ -317,6 +322,28 @@ decode_switch :: proc "contextless" (
 	return true
 }
 
+// Only instructions with the index of a local variable can have the prefix.
+java_can_be_wide :: #force_inline proc "contextless" (operands: Java_Operands) -> bool {
+	return operands == .Unsigned_8 || operands == .Unsigned_8_Signed_8
+}
+
+// Decodes the instruction behind the prefix at the start of the data.
+@(private = "file")
+decode_wide :: proc "contextless" (instruction: ^Java_Instruction, data: [^]u8, length: c.int) -> bool {
+	instruction.definition = &java_definitions[data[1]]
+	instruction.is_wide = true
+	has_constant := instruction.definition.operands == .Unsigned_8_Signed_8
+	instruction.size = 6 if has_constant else 4
+	if length < instruction.size {
+		return false
+	}
+	instruction.operands[0] = load(data, 2, u16be)
+	if has_constant {
+		instruction.operands[1] = load(data, 4, i16be)
+	}
+	return true
+}
+
 // Decodes the instruction at the address pc of the method which starts at the
 // address method. It fails if the instruction does not fit into the data.
 java_decode :: proc "contextless" (
@@ -336,6 +363,10 @@ java_decode :: proc "contextless" (
 	}
 	instruction.definition = definition
 	instruction.pc = pc
+	if data[0] == JAVA_WIDE && length > 1 && java_can_be_wide(java_definitions[data[1]].operands) {
+		ok = decode_wide(&instruction, data, length)
+		return
+	}
 
 	size: c.int
 	switch definition.operands {
@@ -384,14 +415,15 @@ java_target :: #force_inline proc "contextless" (instruction: ^Java_Instruction)
 
 java_print :: proc "contextless" (instruction: ^Java_Instruction, text: ^util.String_Buffer) {
 	name := instruction.definition.name
+	prefix: cstring = "wide " if instruction.is_wide else ""
 	operands := instruction.operands
 	switch instruction.definition.operands {
 	case .None:
 		util.rz_strbuf_set(text, name)
 	case .Signed_8, .Unsigned_8, .Signed_16:
-		util.rz_strbuf_setf(text, "%s %d", name, operands[0])
+		util.rz_strbuf_setf(text, "%s%s %d", prefix, name, operands[0])
 	case .Unsigned_8_Signed_8:
-		util.rz_strbuf_setf(text, "%s %d %d", name, operands[0], operands[1])
+		util.rz_strbuf_setf(text, "%s%s %d %d", prefix, name, operands[0], operands[1])
 	case .Pool_8, .Pool_16:
 		util.rz_strbuf_setf(text, "%s " + JAVA_POOL_PREFIX + "%d", name, operands[0])
 	case .Pool_16_And_8, .Invoke:

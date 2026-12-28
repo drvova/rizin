@@ -434,6 +434,11 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: 
 			op.jump = jump_target(instruction, data, address)
 			op.fail = address + 4
 			op.delay = 1
+		case OP_TYPE_CALL:
+			// The return address is after the delay slot.
+			op.jump = jump_target(instruction, data, address)
+			op.fail = address + 8
+			op.delay = 1
 		case OP_TYPE_RJMP:
 			if data[3] == REGISTER_LR0 {
 				op.type = OP_TYPE_RET

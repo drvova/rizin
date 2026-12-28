@@ -23,6 +23,7 @@ pyc_opcodes *opcode_31(void) {
 	// This op is in 3.2 but its opcode is a 144 instead
 	rm_op(.op_obj = ret->opcodes, .op_name = "EXTENDED_ARG", .op_code = 144);
 	def_op(.op_obj = ret->opcodes, .op_name = "EXTENDED_ARG", .op_code = 143);
+	ret->extended_arg = 143;
 
 	rz_list_purge(ret->opcode_arg_fmt);
 	add_arg_fmt(ret, "EXTENDED_ARG", format_extended_arg);

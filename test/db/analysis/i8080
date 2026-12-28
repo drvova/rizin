@@ -21,3 +21,50 @@ size: 1
 type: unk
 EOF
 RUN
+
+NAME=i8080 targets of jumps and calls
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=i8080
+e asm.bits=8
+wx cd3412c43412c33412c23412e9
+ao @ 0~^type,jump,fail
+ao @ 3~^type,jump,fail
+ao @ 6~^type,jump,fail
+ao @ 9~^type,jump,fail
+ao @ 12~^type,jump,fail
+EOF
+EXPECT=<<EOF
+type: call
+jump: 0x00001234
+fail: 0x00000003
+type: ccall
+jump: 0x00001234
+fail: 0x00000006
+type: jmp
+jump: 0x00001234
+type: cjmp
+jump: 0x00001234
+fail: 0x0000000c
+type: rjmp
+EOF
+RUN
+
+NAME=i8080 function with a call and a conditional jump
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=i8080
+e asm.bits=8
+wx cd2000ca07003cc9
+wx c9 @ 0x20
+af
+afb
+axt @ 0x20
+EOF
+EXPECT=<<EOF
+0x00000000 0x00000006 00:0000 6 j 0x00000007 f 0x00000006
+0x00000006 0x00000007 00:0000 1 j 0x00000007
+0x00000007 0x00000008 00:0000 1
+fcn.00000000 0x0 [CALL] call 0x0020
+EOF
+RUN

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2022 Florian Märkl <info@florianmaerkl.de>
 // SPDX-License-Identifier: LGPL-3.0-only
 
-// The RzIL of the MOS 6502. The decimal mode of adc and sbc is not supported.
+// The RzIL of the MOS 6502. The decimal mode is the one of the NMOS version, also
+// for bytes which are not valid decimal numbers.
 //
 // The second part of a combined instruction uses the local variable with the
 // result of the first one: the store can have changed the pointer in the zero
@@ -137,16 +138,38 @@ and :: proc "contextless" (value: ^il.Pure) -> ^il.Effect {
 	return set_register("a", il_logand(il_varg("a"), value))
 }
 
+// The lowest (0x0f) or highest (0xf0) decimal digit
+@(private = "file")
+digit :: proc "contextless" (value: ^il.Pure, mask: u64) -> ^il.Pure {
+	return il_logand(value, il_u8(mask))
+}
+
+// In decimal mode Z is the one of the binary sum, N and V are set before the
+// highest digit is corrected.
 @(private = "file")
 adc :: proc "contextless" (value: ^il.Pure) -> ^il.Effect {
+	corrected := il_logor(digit(il_add(il_varl("low"), il_u8(6)), 0x0f), il_u8(0x10))
+	high := il_add(il_unsigned(9, digit(il_varg("a"), 0xf0)), il_unsigned(9, digit(il_varl("src"), 0xf0)))
+	decimal := il_seq(
+		il_setl("low", il_add(carry(1), il_add(digit(il_varg("a"), 0x0f), digit(il_varl("src"), 0x0f)))),
+		il_setl("low", il_ite(il_ugt(il_varl("low"), il_u8(9)), corrected, il_varl("low"))),
+		il_setl("sum", il_add(high, il_unsigned(9, il_varl("low")))),
+		il_setl("res", il_unsigned(8, il_varl("sum"))),
+		il_setg("C", il_uge(il_varl("sum"), il_un(9, 0xa0))),
+	)
 	return il_seq(
 		il_setl("src", value),
 		il_setl("res", il_add(carry(1), il_add(il_varg("a"), il_varl("src")))),
-		set_nz(il_varl("res")),
-		il_setg(
-			"C",
-			il_ite(il_varg("C"), il_ule(il_varl("res"), il_varg("a")), il_ult(il_varl("res"), il_varg("a"))),
+		il_setg("Z", il_is_zero(il_varl("res"))),
+		il_branch(
+			il_varg("D"),
+			decimal,
+			il_setg(
+				"C",
+				il_ite(il_varg("C"), il_ule(il_varl("res"), il_varg("a")), il_ult(il_varl("res"), il_varg("a"))),
+			),
 		),
+		il_setg("N", il_msb(il_varl("res"))),
 		il_setg(
 			"V",
 			il_and(
@@ -154,15 +177,26 @@ adc :: proc "contextless" (value: ^il.Pure) -> ^il.Effect {
 				il_xor(il_msb(il_varg("a")), il_msb(il_varl("res"))),
 			),
 		),
-		il_setg("a", il_varl("res")),
+		il_setg(
+			"a",
+			il_ite(il_and(il_varg("D"), il_varg("C")), il_add(il_varl("res"), il_u8(0x60)), il_varl("res")),
+		),
 	)
 }
 
+// The decimal mode only changes the result. All flags are the ones of the binary
+// difference.
 @(private = "file")
 sbc :: proc "contextless" (value: ^il.Pure) -> ^il.Effect {
 	difference := il_sub(il_unsigned(9, il_varg("a")), il_unsigned(9, il_varl("src")))
+	low := il_sub(digit(il_varg("a"), 0x0f), digit(il_varl("src"), 0x0f))
+	corrected := il_sub(digit(il_sub(il_varl("low"), il_u8(6)), 0x0f), il_u8(0x10))
+	high := il_sub(digit(il_varg("a"), 0xf0), digit(il_varl("src"), 0xf0))
+	decimal := il_sub(il_add(high, il_varl("low")), il_ite(il_varg("C"), il_u8(0), il_u8(0x60)))
 	return il_seq(
 		il_setl("src", value),
+		il_setl("low", il_sub(low, il_ite(il_varg("C"), il_u8(0), il_u8(1)))),
+		il_setl("low", il_ite(il_msb(il_varl("low")), corrected, il_varl("low"))),
 		il_setl("res", il_sub(difference, il_ite(il_varg("C"), il_un(9, 0), il_un(9, 1)))),
 		il_setg("C", il_inv(il_msb(il_varl("res")))),
 		il_setl("res8", il_unsigned(8, il_varl("res"))),
@@ -174,7 +208,7 @@ sbc :: proc "contextless" (value: ^il.Pure) -> ^il.Effect {
 				il_xor(il_msb(il_varg("a")), il_msb(il_varl("src"))),
 			),
 		),
-		il_setg("a", il_varl("res8")),
+		il_setg("a", il_ite(il_varg("D"), decimal, il_varl("res8"))),
 	)
 }
 

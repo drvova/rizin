@@ -10,7 +10,65 @@ static const char *cmp_op[] = { "<", "<=", "==", "!=", ">", ">=", "in", "not in"
 
 static const char *parse_arg(const pyc_opcode_object *op, ut32 oparg, const pyc_code_object *cobj, RzList /*<pyc_arg_fmt *>*/ *opcode_arg_fmt);
 
-int rz_pyc_disasm(RzAsmOp *opstruct, const ut8 *code, int len, RzList /*<pyc_code_object *>*/ *cobjs, ut64 pc, pyc_opcodes *ops) {
+/**
+ * \brief Check if the EXTENDED_ARG at \p prefix is an instruction and not in the argument of another one
+ *
+ * Instructions of 1 or 3 bytes can only be found from the start of the code.
+ */
+static bool is_instruction_start(const RzBin *bin, const pyc_code_object *cobj, ut64 prefix, const pyc_opcodes *ops) {
+	ut8 code[512];
+	ut64 pos = cobj->start_offset;
+	while (pos < prefix) {
+		const size_t size = RZ_MIN(prefix - pos, sizeof(code));
+		if (!bin->iob.read_at(bin->iob.io, pos, code, size)) {
+			return false;
+		}
+		size_t i = 0;
+		while (i < size) {
+			i += code[i] >= ops->have_argument ? 3 : 1;
+		}
+		pos += i;
+	}
+	return pos == prefix;
+}
+
+/**
+ * \brief Returns the upper bits of the argument of the instruction at \p pc, which are in the EXTENDED_ARG before it
+ */
+ut32 rz_pyc_extended_arg(const RzBin *bin, const pyc_code_object *cobj, ut64 pc, const pyc_opcodes *ops) {
+	if (!bin || !bin->iob.read_at || pc < cobj->start_offset) {
+		return 0;
+	}
+	const ut64 offset = pc - cobj->start_offset;
+	if (ops->bits == 16) {
+		ut8 prefix[3];
+		if (offset < sizeof(prefix) ||
+			!bin->iob.read_at(bin->iob.io, pc - sizeof(prefix), prefix, sizeof(prefix)) ||
+			prefix[0] != ops->extended_arg || !is_instruction_start(bin, cobj, pc - sizeof(prefix), ops)) {
+			return 0;
+		}
+		return (ut32)rz_read_le16(prefix + 1) << 16;
+	}
+	if (offset % 2) {
+		return 0;
+	}
+	ut8 prefixes[6]; // an argument has up to 32 bits
+	const size_t size = RZ_MIN(offset, sizeof(prefixes));
+	if (!size || !bin->iob.read_at(bin->iob.io, pc - size, prefixes, size)) {
+		return 0;
+	}
+	size_t first = size;
+	while (first && prefixes[first - 2] == ops->extended_arg) {
+		first -= 2;
+	}
+	ut32 arg = 0;
+	for (size_t i = first; i < size; i += 2) {
+		arg = (arg | prefixes[i + 1]) << 8;
+	}
+	return arg;
+}
+
+int rz_pyc_disasm(RzAsmOp *opstruct, const ut8 *code, int len, const RzBin *bin, RzList /*<pyc_code_object *>*/ *cobjs, ut64 pc, pyc_opcodes *ops) {
 	pyc_code_object *cobj = NULL, *t = NULL;
 	ut32 i = 0, oparg;
 	st64 start_offset, end_offset;
@@ -49,6 +107,7 @@ int rz_pyc_disasm(RzAsmOp *opstruct, const ut8 *code, int len, RzList /*<pyc_cod
 				oparg = code[i];
 				i += 1;
 			}
+			oparg |= rz_pyc_extended_arg(bin, cobj, pc, ops);
 			const char *arg = parse_arg(&ops->opcodes[op], oparg, cobj, ops->opcode_arg_fmt);
 			if (arg != NULL) {
 				rz_strbuf_setf(&opstruct->buf_asm, "%-21s %s", name, arg);

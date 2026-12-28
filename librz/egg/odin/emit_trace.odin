@@ -105,12 +105,45 @@ load_ptr :: proc "c" (egg: ^Egg, text: cstring) {
 	rz_egg_printf(egg, "loadptr (%s)\n", text)
 }
 
+// The branch over a block, thus with the opposite condition.
+@(rodata, private = "file")
+skip_branches := [Comparison]cstring {
+	.Less          = "bgt",
+	.Less_Equal    = "bge",
+	.Greater       = "blt",
+	.Greater_Equal = "ble",
+	.Equal         = "bne",
+	.Zero          = "beq",
+	.Not_Zero      = "bne",
+}
+
+@(private = "file")
+operation_name :: proc "contextless" (operation: c.int) -> cstring {
+	switch operation {
+	case '^':
+		return "eor"
+	case '&':
+		return "and"
+	case '|':
+		return "orr"
+	case '-':
+		return "sub"
+	case '+':
+		return "add"
+	case '*':
+		return "mul"
+	case '/':
+		return "div"
+	}
+	return "mov"
+}
+
 @(private = "file")
 branch :: proc "c" (egg: ^Egg, less, greater, equal, not: [^]u8, size: c.int, destination: cstring) {
 	comparison, text := split_condition(less, greater, equal, not)
 	operand_buffer: [OPERAND_SIZE]u8 = ---
 	operand := rz_egg_lang_mkvar(egg, raw_data(&operand_buffer), text, 0)
-	rz_egg_printf(egg, "%s (%s) => (%s)\n", arm_skip_branches[comparison], operand, destination)
+	rz_egg_printf(egg, "%s (%s) => (%s)\n", skip_branches[comparison], operand, destination)
 	util.free(rawptr(operand))
 }
 
@@ -124,7 +157,7 @@ mathop :: proc "c" (egg: ^Egg, operation, size, type: c.int, source, destination
 	rz_egg_printf(
 		egg,
 		"%s (%s, [%s])\n" if type == '*' else "%s (%s, %s)\n",
-		arm_operation_name(operation),
+		operation_name(operation),
 		"a0" if destination == nil else destination,
 		"a0" if source == nil else source,
 	)

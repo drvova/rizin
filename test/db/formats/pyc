@@ -637,3 +637,67 @@ EXPECT=<<EOF
 \           0x000021e4      RETURN_VALUE
 EOF
 RUN
+
+NAME=pyc 3.13 EXTENDED_ARG
+FILE=bins/pyc/pyc313.pyc
+CMDS=<<EOF
+e io.cache=true
+s entry0
+wx 470147024f03470052004f034700
+pdq 6
+aoj 1 @ entry0+4~{[0].jump}
+aoj 1 @ entry0+10~{[0].jump}
+EOF
+EXPECT=<<EOF
+0x0000002a   sym._module:
+0x0000002a EXTENDED_ARG          256
+0x0000002c EXTENDED_ARG          66048
+0x0000002e JUMP_FORWARD          66051
+0x00000030 EXTENDED_ARG          0
+0x00000032 LOAD_ATTR             __doc__
+0x00000034 JUMP_FORWARD          3
+132150
+60
+EOF
+RUN
+
+NAME=pyc 3.14 EXTENDED_ARG
+FILE=bins/pyc/pyc314.pyc
+CMDS=<<EOF
+e io.cache=true
+s entry0
+wx 45014d03
+pdq 2
+aoj 1 @ entry0+2~{[0].jump}
+EOF
+EXPECT=<<EOF
+0x0000002a   sym._module:
+0x0000002a EXTENDED_ARG          256
+0x0000002c JUMP_FORWARD          259
+564
+EOF
+RUN
+
+NAME=pyc 2.7 EXTENDED_ARG
+FILE=bins/pyc/py27.pyc
+CMDS=<<EOF
+e io.cache=true
+s entry0
+# the second jump is behind an argument which looks like EXTENDED_ARG
+wx 9101006e02006400910101710200
+pdq 6
+aoj 1 @ entry0+3~{[0].jump}
+aoj 1 @ entry0+11~{[0].jump}
+EOF
+EXPECT=<<EOF
+0x0000001e   sym._module:
+0x0000001e EXTENDED_ARG          65536
+0x00000021 JUMP_FORWARD          65538
+0x00000024 LOAD_CONST
+0x00000027 POP_TOP
+0x00000028 POP_TOP
+0x00000029 JUMP_ABSOLUTE         2
+65574
+32
+EOF
+RUN

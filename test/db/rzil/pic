@@ -49,3 +49,119 @@ EXPECT=<<EOF
 0x0000007c AnyColourYouLike
 EOF
 RUN
+
+NAME=pic midrange nested calls
+FILE=malloc://0x2000
+CMDS=<<EOF
+e asm.arch=pic
+e asm.cpu=midrange
+e analysis.cpu=midrange
+# 0x100: call 0x120, 0x120: call 0x140, 0x140: call 0x160, all of them return
+wx 9020 @ 0x100
+wx a0200800 @ 0x120
+wx b0200800 @ 0x140
+wx 0800 @ 0x160
+s 0x100
+aezi
+aezs 3
+aezv PC
+aezs
+aezv PC
+aezs
+aezv PC
+aezs
+aezv PC
+EOF
+EXPECT=<<EOF
+ PC: 0x0160
+ PC: 0x0142
+ PC: 0x0122
+ PC: 0x0102
+EOF
+RUN
+
+NAME=pic midrange return address stack is circular
+FILE=malloc://0x2000
+CMDS=<<EOF
+e asm.arch=pic
+e asm.cpu=midrange
+e analysis.cpu=midrange
+# 17 calls to the next instruction: the last one replaces the first entry
+wx 8120822083208420852086208720882089208a208b208c208d208e208f209020912008000000 @ 0x100
+s 0x100
+aezi
+aezs 17
+aezv PC
+wx 0800 @ 0x102
+aezs
+aezv PC
+aezv _callers
+EOF
+EXPECT=<<EOF
+ PC: 0x0122
+ PC: 0x0122
+ _callers: 0x0122010401060108010a010c010e01100112011401160118011a011c011e
+EOF
+RUN
+
+NAME=pic baseline has two levels of return addresses
+FILE=malloc://0x2000
+CMDS=<<EOF
+e asm.arch=pic
+e asm.cpu=baseline
+e analysis.cpu=baseline
+# 0x100: call 0x120, 0x120: call 0x140, both return, a third return uses the last level again
+wx 9009 @ 0x100
+wx 0008 @ 0x102
+wx a0090108 @ 0x120
+wx 0208 @ 0x140
+s 0x100
+aezi
+aezs 3
+aezv PC
+aezs
+aezv PC
+aezs
+aezv PC
+EOF
+EXPECT=<<EOF
+ PC: 0x0122
+ PC: 0x0102
+ PC: 0x0102
+EOF
+RUN
+
+NAME=pic highend nested calls keep the access RAM
+FILE=malloc://0x2000
+CMDS=<<EOF
+e asm.arch=pic
+e asm.cpu=highend
+e analysis.cpu=highend
+wx a1a2a3a4a5a6a7a8a9aaabacadaeaf @ 0
+# 0x100: call 0x120, 0x120: rcall 0x140, 0x140: call 0x160, all of them return
+wx 90ec00f0 @ 0x100
+wx 0fd81200 @ 0x120
+wx b0ec00f01200 @ 0x140
+wx 1200 @ 0x160
+s 0x100
+aezi
+aezs 3
+aezv PC
+p8 16 @ 0
+aezs
+aezv PC
+aezs
+aezv PC
+aezs
+aezv PC
+p8 1 @ 0xffc
+EOF
+EXPECT=<<EOF
+ PC: 0x000160
+a1a2a3a4a5a6a7a8a9aaabacadaeaf00
+ PC: 0x000144
+ PC: 0x000122
+ PC: 0x000104
+00
+EOF
+RUN
