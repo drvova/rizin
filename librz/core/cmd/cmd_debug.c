@@ -1716,6 +1716,10 @@ static void do_debug_trace_calls(RzCore *core, ut64 from, ut64 to, ut64 final_ad
 		if (debug_to != UT64_MAX && !rz_debug_continue_until(dbg, debug_to)) {
 			break;
 		}
+		if (n > 0 && rz_debug_reg_get(dbg, "PC") == final_addr) {
+			// It was reached by the call itself, inside of the skipped function or after it
+			break;
+		}
 		if (!rz_debug_step_advance(dbg, false)) {
 			break;
 		}

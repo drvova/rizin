@@ -334,3 +334,28 @@ rcx = 0x0000000000000008
 0x0
 EOF
 RUN
+
+NAME=dtc ends at the final address behind and in a function that is not traced
+FILE=bins/elf/analysis/x64-loop
+ARGS=-R unsetenv=LD_PRELOAD -d
+TIMEOUT=30
+CMDS=<<EOF
+dcu main
+dtc main 0x400530 0x40051f
+dr rip
+dcu 0x40051a
+dtc main 0x400530 sym.called_in_loop > /dev/null
+dr rip
+dcu 0x40052e
+wx ffd090 @ rip+1
+dr rax=sym.called_in_loop
+dtc main 0x400530 sym.called_in_loop+1 > /dev/null
+dr rip
+EOF
+EXPECT=<<EOF
+ 0x0040051a refs 1 main+24
+rip = 0x000000000040051f
+rip = 0x00000000004004ed
+rip = 0x00000000004004ee
+EOF
+RUN
