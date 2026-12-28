@@ -314,7 +314,7 @@ static int _server_handle_Hg(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core
 	if (send_ack(g) < 0) {
 		return -1;
 	}
-	if (g->data_len <= 2 || isalpha(g->data[2])) {
+	if (g->data_len <= 2 || (g->data[2] != '-' && !isxdigit((ut8)g->data[2]))) {
 		return send_msg(g, "E01");
 	}
 	// Hg-1 = "all threads", Hg0 = "pick any thread"
@@ -339,7 +339,7 @@ static int _server_handle_Hc(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core
 	if (send_ack(g) < 0) {
 		return -1;
 	}
-	if (g->data_len <= 2 || isalpha(g->data[2])) {
+	if (g->data_len <= 2 || (g->data[2] != '-' && !isxdigit((ut8)g->data[2]))) {
 		return send_msg(g, "E01");
 	}
 	// Hc-1 = "all threads", Hc0 = "pick any thread"
