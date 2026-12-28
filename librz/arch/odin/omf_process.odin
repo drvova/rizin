@@ -241,7 +241,7 @@ omf_create_functions :: proc "contextless" (analysis: ^Analysis, blocks: ^util.P
 			continue
 		}
 		name := omf_text(&block.name)
-		function := rz_analysis_create_function(analysis, name, addr, FCN_TYPE_FCN)
+		function := create_function_with_free_name(analysis, name, addr, FCN_TYPE_FCN)
 		if function == nil {
 			util.rz_log(
 				#procedure,

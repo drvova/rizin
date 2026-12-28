@@ -15,20 +15,47 @@
 typedef struct {
 	RzCore *core;
 	HtUP *up;
-	size_t word_size;
+	size_t word_size; ///< size of a pointer
 	RzBinSection *_selrefs;
 	RzBinSection *_msgrefs;
 	RzBinSection *_const;
 	RzBinSection *_data;
 	RzBinSection *_methtype;
+	RzBinSection *_methlist;
 } RzCoreObjc;
 
-const size_t objc2ClassSize = 0x28;
-const size_t objc2ClassInfoOffs = 0x20;
-const size_t objc2ClassMethSize = 0x18;
-const size_t objc2ClassBaseMethsOffs = 0x20;
-static const size_t objc2ClassMethTypesOffs = 8;
-const size_t objc2ClassMethImpOffs = 0x10;
+// class_t: isa, superclass, cache, vtable, data
+#define OBJC2_CLASS_WORDS     5
+#define OBJC2_CLASS_DATA_WORD 4
+// Swift and the runtime have flags in the lowest bits of class_t.data
+#define OBJC2_CLASS_DATA_MASK_32 0xfffffffcULL
+#define OBJC2_CLASS_DATA_MASK_64 0x00007ffffffffff8ULL
+// class_ro_t: three numbers, one more for the alignment of 64 bit pointers, ivarLayout, name, baseMethods
+#define OBJC2_CLASS_RO_METHODS_OFFSET_32 0x14
+#define OBJC2_CLASS_RO_METHODS_OFFSET_64 0x20
+// method_list_t: size of an element with flags, count
+#define OBJC2_METHOD_LIST_HEADER_SIZE      8
+#define OBJC2_METHOD_LIST_ENTSIZE_MASK     0xfffc
+#define OBJC2_METHOD_LIST_RELATIVE         0x80000000
+#define OBJC2_METHOD_LIST_DIRECT_SELECTORS 0x40000000
+#define OBJC2_METHOD_LIST_MAX_SIZE         0xfffff
+// method_t: name, types, imp. They are pointers, or 32 bit offsets from their own address in a relative list
+#define OBJC2_METHOD_FIELDS        3
+#define OBJC2_RELATIVE_FIELD_SIZE  4
+#define OBJC2_RELATIVE_METHOD_SIZE (OBJC2_METHOD_FIELDS * OBJC2_RELATIVE_FIELD_SIZE)
+
+typedef struct {
+	ut64 first; ///< address of the first method
+	ut64 end; ///< address behind the last method
+	ut32 entsize;
+	bool relative;
+} ObjcMethodList;
+
+typedef struct {
+	ut64 name;
+	ut64 types;
+	ut64 imp; ///< address of the code, without the bit for Thumb. 0 for a method of a protocol
+} ObjcMethod;
 
 /**
  * \brief Remember that the pointer at \p at has the value \p va
@@ -66,15 +93,76 @@ static inline bool inBetween(RzBinSection *s, ut64 addr) {
 }
 
 static ut32 readDword(RzCoreObjc *objc, ut64 addr, bool *success) {
-	ut8 buf[4];
+	ut8 buf[4] = { 0 };
 	*success = rz_io_read_at_mapped(objc->core->io, addr, buf, sizeof(buf));
 	return rz_read_le32(buf);
 }
 
-static ut64 readQword(RzCoreObjc *objc, ut64 addr, bool *success) {
+static ut64 readPointer(RzCoreObjc *objc, ut64 addr, bool *success) {
 	ut8 buf[8] = { 0 };
-	*success = rz_io_read_at_mapped(objc->core->io, addr, buf, sizeof(buf));
-	return rz_read_le64(buf);
+	*success = rz_io_read_at_mapped(objc->core->io, addr, buf, objc->word_size);
+	return objc->word_size == 4 ? rz_read_le32(buf) : rz_read_le64(buf);
+}
+
+/** \brief Read the header of the list of methods at \p addr, false if there is none which can be read */
+static bool read_method_list(RzCoreObjc *o, ut64 addr, RZ_OUT ObjcMethodList *list) {
+	bool ok;
+	ut32 entsize = readDword(o, addr, &ok);
+	if (!ok) {
+		return false;
+	}
+	ut32 count = readDword(o, addr + 4, &ok);
+	if (!ok || count == UT32_MAX) {
+		return false;
+	}
+	list->relative = entsize & OBJC2_METHOD_LIST_RELATIVE;
+	if (list->relative && (entsize & OBJC2_METHOD_LIST_DIRECT_SELECTORS)) {
+		// the names are offsets from a base which only the shared cache has
+		return false;
+	}
+	list->entsize = entsize & OBJC2_METHOD_LIST_ENTSIZE_MASK;
+	if (list->entsize != (list->relative ? OBJC2_RELATIVE_METHOD_SIZE : OBJC2_METHOD_FIELDS * o->word_size)) {
+		return false;
+	}
+	list->first = addr + OBJC2_METHOD_LIST_HEADER_SIZE;
+	list->end = list->first + (ut64)list->entsize * count;
+	if (list->end < list->first || list->end - list->first > OBJC2_METHOD_LIST_MAX_SIZE) {
+		RZ_LOG_WARN("objc: the input binary might be malformed or this could be a bug.\n");
+		return false;
+	}
+	return true;
+}
+
+static bool read_method(RzCoreObjc *o, ut64 at, bool relative, RZ_OUT ObjcMethod *method) {
+	ut64 fields[OBJC2_METHOD_FIELDS];
+	for (size_t i = 0; i < OBJC2_METHOD_FIELDS; i++) {
+		bool ok;
+		if (relative) {
+			ut64 field = at + i * OBJC2_RELATIVE_FIELD_SIZE;
+			st32 offset = (st32)readDword(o, field, &ok);
+			fields[i] = offset ? field + offset : 0;
+		} else {
+			fields[i] = readPointer(o, at + i * o->word_size, &ok);
+		}
+		if (!ok) {
+			return false;
+		}
+	}
+	method->name = fields[0];
+	if (relative) {
+		// the offset leads to the reference to the selector
+		bool ok;
+		method->name = readPointer(o, fields[0], &ok);
+		if (!ok) {
+			return false;
+		}
+	}
+	method->types = fields[1];
+	method->imp = fields[2];
+	if (o->word_size == 4 && rz_asm_is_arch(o->core->rasm, "arm")) {
+		method->imp &= ~1ULL;
+	}
+	return true;
 }
 
 static void objc_analyze(RzCore *core) {
@@ -95,29 +183,21 @@ static void objc_analyze(RzCore *core) {
  *
  * The names of properties, instance variables and the methods of protocols can be the same strings.
  */
-static bool is_method_at(RzCoreObjc *o, ut64 at) {
-	bool success;
-	if (!inBetween(o->_methtype, readQword(o, at + objc2ClassMethTypesOffs, &success)) || !success) {
-		return false;
-	}
-	ut64 imp = readQword(o, at + objc2ClassMethImpOffs, &success);
-	return success && isValid(imp) && rz_io_is_valid_offset(o->core->io, imp, 1);
+static bool is_method_at(RzCoreObjc *o, ut64 at, bool relative) {
+	ObjcMethod method;
+	return read_method(o, at, relative, &method) && inBetween(o->_methtype, method.types) &&
+		isValid(method.imp) && rz_io_is_valid_offset(o->core->io, method.imp, 1);
 }
 
-static ut64 getRefPtr(RzCoreObjc *o, ut64 classMethodsVA, bool *rfound) {
+/** \brief Get the address of the reference to the selector with the name at \p name, if only one method has the name */
+static ut64 getRefPtr(RzCoreObjc *o, ut64 name, bool *rfound) {
 	*rfound = false;
-
-	bool readSuccess;
-	ut64 namePtr = readQword(o, classMethodsVA, &readSuccess);
-	if (!readSuccess) {
-		return UT64_MAX;
-	}
 
 	size_t cnt = 0;
 	ut64 ref = UT64_MAX;
 	bool isMsgRef = false;
 
-	RzVector *vec = ht_up_find(o->up, namePtr, rfound);
+	RzVector *vec = ht_up_find(o->up, name, rfound);
 	if (!*rfound || !vec) {
 		*rfound = false;
 		return false;
@@ -131,7 +211,9 @@ static ut64 getRefPtr(RzCoreObjc *o, ut64 classMethodsVA, bool *rfound) {
 		} else if (inBetween(o->_msgrefs, at)) {
 			isMsgRef = true;
 			ref = at;
-		} else if (inBetween(o->_const, at) && is_method_at(o, at)) {
+		} else if (inBetween(o->_const, at) && is_method_at(o, at, false)) {
+			cnt++;
+		} else if (inBetween(o->_methlist, at) && is_method_at(o, at, true)) {
 			cnt++;
 		}
 	}
@@ -140,7 +222,31 @@ static ut64 getRefPtr(RzCoreObjc *o, ut64 classMethodsVA, bool *rfound) {
 		*rfound = false;
 		return UT64_MAX;
 	}
-	return isMsgRef ? ref - 8 : ref;
+	// message_ref_t: imp, sel
+	return isMsgRef ? ref - o->word_size : ref;
+}
+
+/** \brief Remember the names of the methods in __objc_methlist, which has only lists with relative offsets */
+static void add_relative_methods(RzCoreObjc *o) {
+	if (!o->_methlist) {
+		return;
+	}
+	const ut64 end = o->_methlist->vaddr + o->_methlist->vsize;
+	ut64 at = o->_methlist->vaddr;
+	while (at < end && end - at >= OBJC2_METHOD_LIST_HEADER_SIZE && !rz_interrupt_is_breaked(o->core->intr)) {
+		ObjcMethodList list;
+		if (!read_method_list(o, at, &list) || !list.relative || list.end > end) {
+			// padding between the lists
+			at += OBJC2_RELATIVE_FIELD_SIZE;
+			continue;
+		}
+		for (at = list.first; at < list.end; at += list.entsize) {
+			ObjcMethod method;
+			if (read_method(o, at, true, &method) && isValid(method.name)) {
+				array_add(o, method.name, at);
+			}
+		}
+	}
 }
 
 static bool objc_build_refs(RzCoreObjc *objc) {
@@ -158,15 +264,15 @@ static bool objc_build_refs(RzCoreObjc *objc) {
 	if (!buf) {
 		return false;
 	}
-	const size_t word_size = objc->word_size; // assuming 8 because of the read_le64
+	const size_t word_size = objc->word_size;
 	if (!rz_io_read_at_mapped(objc->core->io, objc->_const->vaddr, buf, ss_const)) {
 		RZ_LOG_ERROR("aao: Cannot read the whole const section %zu\n", ss_const);
 		free(buf);
 		return false;
 	}
-	for (off = 0; off + word_size <= ss_const && off + sizeof(ut64) <= maxsize; off += word_size) {
+	for (off = 0; off + word_size <= ss_const; off += word_size) {
 		ut64 va = va_const + off;
-		ut64 xrefs_to = rz_read_le64(buf + off);
+		ut64 xrefs_to = word_size == 4 ? rz_read_le32(buf + off) : rz_read_le64(buf + off);
 		if (isValid(xrefs_to)) {
 			array_add(objc, xrefs_to, va);
 		}
@@ -176,15 +282,25 @@ static bool objc_build_refs(RzCoreObjc *objc) {
 		free(buf);
 		return false;
 	}
-	for (off = 0; off + word_size <= ss_selrefs && off + sizeof(ut64) <= maxsize; off += word_size) {
+	for (off = 0; off + word_size <= ss_selrefs; off += word_size) {
 		ut64 va = va_selrefs + off;
-		ut64 xrefs_to = rz_read_le64(buf + off);
+		ut64 xrefs_to = word_size == 4 ? rz_read_le32(buf + off) : rz_read_le64(buf + off);
 		if (isValid(xrefs_to)) {
 			array_add(objc, xrefs_to, va);
 		}
 	}
 	free(buf);
+	add_relative_methods(objc);
 	return true;
+}
+
+/** \brief Get the size of a pointer, which is not the one of the registers for arm64_32 */
+static size_t pointer_size(RzCore *core, RzBinObject *obj) {
+	const RzBinInfo *info = rz_bin_object_get_info(obj);
+	if (info && RZ_STR_EQ(info->cpu, "arm64_32")) {
+		return 4;
+	}
+	return rz_asm_is_bits(core->rasm, 64) ? 8 : 4;
 }
 
 static RzCoreObjc *core_objc_new(RzCore *core) {
@@ -195,10 +311,7 @@ static RzCoreObjc *core_objc_new(RzCore *core) {
 	}
 	RzCoreObjc *o = RZ_NEW0(RzCoreObjc);
 	o->core = core;
-	o->word_size = rz_asm_is_bits(core->rasm, 64) ? 8 : 4;
-	if (o->word_size != 8) {
-		RZ_LOG_WARN("aao is experimental on 32bit binaries\n");
-	}
+	o->word_size = pointer_size(core, obj);
 
 	RzBinSection *s;
 	void **iter;
@@ -215,6 +328,8 @@ static RzCoreObjc *core_objc_new(RzCore *core) {
 			o->_const = s;
 		} else if (strstr(name, "__objc_methtype")) {
 			o->_methtype = s;
+		} else if (strstr(name, "__objc_methlist")) {
+			o->_methlist = s;
 		}
 	}
 	if (!o->_const || !o->_selrefs || ((o->_selrefs || o->_msgrefs) && !(o->_data && o->_const))) {
@@ -248,59 +363,49 @@ static bool objc_find_refs(RzCore *core) {
 	rz_core_notify_begin(core, "%s", notify);
 
 	size_t total_xrefs = 0;
+	const size_t class_size = OBJC2_CLASS_WORDS * objc->word_size;
+	const ut64 data_mask = objc->word_size == 4 ? OBJC2_CLASS_DATA_MASK_32 : OBJC2_CLASS_DATA_MASK_64;
+	const ut64 methods_offset = objc->word_size == 4 ? OBJC2_CLASS_RO_METHODS_OFFSET_32 : OBJC2_CLASS_RO_METHODS_OFFSET_64;
 	bool readSuccess = true;
-	for (ut64 off = 0; off < objc->_data->vsize && readSuccess; off += objc2ClassSize) {
-		if (!readSuccess || rz_interrupt_is_breaked(core->intr)) {
+	for (ut64 off = 0; off < objc->_data->vsize && readSuccess; off += class_size) {
+		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
 		}
 
 		ut64 va = objc->_data->vaddr + off;
-		// XXX do a single rz_io_read_at_mapped() and just rz_read_le64() here
-		ut64 classRoVA = readQword(objc, va + objc2ClassInfoOffs, &readSuccess);
+		ut64 classRoVA = readPointer(objc, va + OBJC2_CLASS_DATA_WORD * objc->word_size, &readSuccess);
 		if (!readSuccess || isInvalid(classRoVA)) {
 			continue;
 		}
-		ut64 classMethodsVA = readQword(objc, classRoVA + objc2ClassBaseMethsOffs, &readSuccess);
+		ut64 classMethodsVA = readPointer(objc, (classRoVA & data_mask) + methods_offset, &readSuccess);
 		if (!readSuccess || isInvalid(classMethodsVA)) {
 			continue;
 		}
-
-		ut32 count = readDword(objc, classMethodsVA + 4, &readSuccess);
-		if (!readSuccess || ((ut32)count == UT32_MAX)) {
+		ObjcMethodList list;
+		if (!read_method_list(objc, classMethodsVA, &list)) {
 			continue;
 		}
-
-		classMethodsVA += 8; // advance to start of class methods array
-		ut64 to = classMethodsVA + (objc2ClassMethSize * count);
-		if (classMethodsVA > to || classMethodsVA + 0xfffff < to) {
-			RZ_LOG_WARN("objc: the input binary might be malformed or this could be a bug.\n");
-			continue;
-		}
-		for (va = classMethodsVA; va < to; va += objc2ClassMethSize) {
+		for (va = list.first; va < list.end; va += list.entsize) {
 			if (rz_interrupt_is_breaked(core->intr)) {
 				break;
 			}
+			ObjcMethod method;
+			if (!read_method(objc, va, list.relative, &method)) {
+				break;
+			}
 			bool found = false;
-			ut64 selRefVA = getRefPtr(objc, va, &found);
+			ut64 selRefVA = getRefPtr(objc, method.name, &found);
 			if (!found) {
 				continue;
 			}
-			bool succ = false;
-			ut64 funcVA = readQword(objc, va + objc2ClassMethImpOffs, &succ);
-			if (!succ) {
-				break;
+			RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, selRefVA);
+			RzListIter *iter;
+			RzAnalysisXRef *xref;
+			rz_list_foreach (xrefs, iter, xref) {
+				rz_analysis_xrefs_set(core->analysis, xref->from, method.imp, RZ_ANALYSIS_XREF_TYPE_CODE);
+				total_xrefs++;
 			}
-
-			RzList *list = rz_analysis_xrefs_get_to(core->analysis, selRefVA);
-			if (list) {
-				RzListIter *iter;
-				RzAnalysisXRef *xref;
-				rz_list_foreach (list, iter, xref) {
-					rz_analysis_xrefs_set(core->analysis, xref->from, funcVA, RZ_ANALYSIS_XREF_TYPE_CODE);
-					total_xrefs++;
-				}
-			}
-			rz_list_free(list);
+			rz_list_free(xrefs);
 		}
 	}
 	rz_core_notify_done(core, "%s", notify);

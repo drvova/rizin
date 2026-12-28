@@ -475,3 +475,18 @@ EXPECT_ERR=<<EOF
 ERROR: Invalid frame method: 0x3
 EOF
 RUN
+
+NAME=omf166 function with the name of another function
+FILE=malloc://16
+CMDS=<<EOF
+af+ main @ 0x4000
+o bins/omf/omf166/emulateme
+afl
+EOF
+EXPECT=<<EOF
+0x00000016    1 288          ?C_RESET
+0x00000136    1 90           decrypt
+0x00000190    1 30           main_190
+0x00004000    0 0            main
+EOF
+RUN

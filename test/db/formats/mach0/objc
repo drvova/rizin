@@ -416,3 +416,44 @@ EXPECT=<<EOF
                                 main+327 0x100001a07 ->      CODE -> 0x100001ba0 method.Employee.p3
 EOF
 RUN
+
+NAME=aalor with 32 bit pointers and Thumb code
+FILE=bins/mach0/hello-objc-arm
+CMDS=aalor;axl~method.
+EXPECT=<<EOF
+                                 main+74 0xbe0e ->      CODE -> 0xbe68 method.Test.init
+                                 main+76 0xbe10 ->      CODE -> 0xbe68 method.Test.init
+                                main+108 0xbe30 ->      CODE -> 0xbf00 method.Test.sayHello:
+                                main+114 0xbe36 ->      CODE -> 0xbf00 method.Test.sayHello:
+            sym.public_int_Test::init+28 0xbe84 ->      CODE -> 0xbe68 method.Test.init
+            sym.public_int_Test::init+54 0xbe9e ->      CODE -> 0xbe68 method.Test.init
+EOF
+RUN
+
+NAME=aalor with 32 bit pointers of arm64_32
+FILE=bins/mach0/hello-watchos-arm64_32-objc-stubs
+CMDS=aalor;axl~method.
+EXPECT=<<EOF
+         section.2.__TEXT.__objc_stubs+4 0xbd84 ->      CODE -> 0xba84 method.Test.methodWithOneArg:
+    sym._objc_msgSend_methodWithReturn+4 0xbda4 ->      CODE -> 0xbb44 method.Test.methodWithReturn
+sym._objc_msgSend_methodWithTwoArgs:secondArg:+4 0xbdc4 ->      CODE -> 0xbad0 method.Test.methodWithTwoArgs:secondArg:
+   sym._objc_msgSend_methodWithoutArgs+4 0xbde4 ->      CODE -> 0xba38 method.Test.methodWithoutArgs
+EOF
+RUN
+
+NAME=aalor with relative method lists
+FILE=bins/mach0/objc-employee-ios14-arm64
+CMDS=aalor;axl~method.
+EXPECT=<<EOF
+                                main+148 0x1000077a8 ->      CODE -> 0x100007a4c method.Employee.base
+                                main+152 0x1000077ac ->      CODE -> 0x100007a4c method.Employee.base
+                                main+176 0x1000077c4 ->      CODE -> 0x1000079dc method.Employee.p0
+                                main+180 0x1000077c8 ->      CODE -> 0x1000079dc method.Employee.p0
+                                main+224 0x1000077f4 ->      CODE -> 0x1000079f8 method.Employee.p1
+                                main+228 0x1000077f8 ->      CODE -> 0x1000079f8 method.Employee.p1
+                                main+276 0x100007828 ->      CODE -> 0x100007a14 method.Employee.p2
+                                main+280 0x10000782c ->      CODE -> 0x100007a14 method.Employee.p2
+                                main+328 0x10000785c ->      CODE -> 0x100007a30 method.Employee.p3
+                                main+332 0x100007860 ->      CODE -> 0x100007a30 method.Employee.p3
+EOF
+RUN

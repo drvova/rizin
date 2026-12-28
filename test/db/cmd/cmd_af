@@ -979,3 +979,24 @@ EXPECT=<<EOF
 0x00000021 1 fcn.00000021
 EOF
 RUN
+
+NAME=af with skipped nops before another function without a flag
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx 90c3 @ 0
+af+ fcn.00000001 @ 1
+f-*
+af @ 0
+afl
+fl
+EOF
+EXPECT=<<EOF
+0x00000001    0 0            fcn.00000001
+0x00000001 0 fcn.00000001
+EOF
+EXPECT_ERR=<<EOF
+WARNING: Function 'fcn.00000001' already defined at specified address 0x00000001
+EOF
+RUN

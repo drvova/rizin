@@ -171,7 +171,10 @@ rz_core_analysis_function_set_signature :: proc "c" (
 	defer util.free(rawptr(name))
 	target := fcn
 	if fcn.name != name {
-		rz_core_analysis_function_rename(core, fcn.addr, name)
+		if !rz_core_analysis_function_rename(core, fcn.addr, name) {
+			// The type with this name belongs to another function
+			return false
+		}
 		target = arch.rz_analysis_get_fcn_in(core.analysis, fcn.addr, arch.FCN_TYPE_ANY)
 	}
 	return target != nil && arch.rz_analysis_function_set_type_str(core.analysis, target, signature)

@@ -377,13 +377,17 @@ rz_core_analysis_function_add :: proc "c" (
 	if analyze_recursively && !analyze_callees(core, addr) {
 		return false
 	}
-	if !util.str_is_empty(name) && !rz_core_analysis_function_rename(core, addr, name) {
-		log_missing_function(addr)
-		return false
+	is_named: c.bool = true
+	if !util.str_is_empty(name) {
+		if arch.rz_analysis_get_function_at(core.analysis, addr) == nil {
+			log_missing_function(addr)
+			return false
+		}
+		is_named = rz_core_analysis_function_rename(core, addr, name)
 	}
 	rz_core_analysis_propagate_noreturn(core, addr)
 	rz_core_analysis_flag_every_function(core)
-	return true
+	return is_named
 }
 
 // Makes the function at the seek end at the address, and analyzes it if there is none.
