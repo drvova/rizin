@@ -299,20 +299,34 @@ RZ_API bool rz_type_db_update_base_type(const RzTypeDB *typedb, RzBaseType *type
 }
 
 /**
- * \brief Renames every reference to the type named \p from into \p to inside \p type
- *
- * Recurses through pointers, arrays and callables (return type and arguments),
- * updating the identifier name wherever it matches \p from. This is used to keep
- * type usages consistent after a base type has been renamed, both for the types
- * stored in the database and for type usages living elsewhere (e.g. the types of
- * analysis global variables).
- *
- * \param type Type expression to update in place (may be NULL)
- * \param from Old type name to look for
- * \param to New type name to set
+ * The callables which a type was reached through.
+ * A callable can have an argument or a result which is the callable itself.
  */
-RZ_API void rz_type_rename_references(RZ_NULLABLE RzType *type, RZ_NONNULL const char *from, RZ_NONNULL const char *to) {
-	rz_return_if_fail(from && to);
+typedef struct callable_chain_t {
+	const RzCallable *callable;
+	const struct callable_chain_t *outer;
+} CallableChain;
+
+static void rename_references(RZ_NULLABLE RzType *type, const char *from, const char *to, RZ_NULLABLE const CallableChain *outer);
+
+static void rename_callable_references(RzCallable *callable, const char *from, const char *to, RZ_NULLABLE const CallableChain *outer) {
+	for (const CallableChain *it = outer; it; it = it->outer) {
+		if (it->callable == callable) {
+			return;
+		}
+	}
+	const CallableChain chain = { callable, outer };
+	rename_references(callable->ret, from, to, &chain);
+	void **it;
+	rz_pvector_foreach (callable->args, it) {
+		RzCallableArg *arg = *it;
+		if (arg) {
+			rename_references(arg->type, from, to, &chain);
+		}
+	}
+}
+
+static void rename_references(RZ_NULLABLE RzType *type, const char *from, const char *to, RZ_NULLABLE const CallableChain *outer) {
 	if (!type) {
 		return;
 	}
@@ -324,25 +338,35 @@ RZ_API void rz_type_rename_references(RZ_NULLABLE RzType *type, RZ_NONNULL const
 		}
 		break;
 	case RZ_TYPE_KIND_POINTER:
-		rz_type_rename_references(type->pointer.type, from, to);
+		rename_references(type->pointer.type, from, to, outer);
 		break;
 	case RZ_TYPE_KIND_ARRAY:
-		rz_type_rename_references(type->array.type, from, to);
+		rename_references(type->array.type, from, to, outer);
 		break;
 	case RZ_TYPE_KIND_CALLABLE:
-		if (!type->callable) {
-			break;
-		}
-		rz_type_rename_references(type->callable->ret, from, to);
-		void **it;
-		rz_pvector_foreach (type->callable->args, it) {
-			RzCallableArg *arg = *it;
-			if (arg) {
-				rz_type_rename_references(arg->type, from, to);
-			}
+		if (type->callable) {
+			rename_callable_references(type->callable, from, to, outer);
 		}
 		break;
 	}
+}
+
+/**
+ * \brief Renames every reference to the type named \p from into \p to inside \p type
+ *
+ * Recurses through pointers, arrays and callables (return type and arguments),
+ * updating the identifier name wherever it matches \p from. This is used to keep
+ * type usages consistent after a base type has been renamed, both for the types
+ * stored in the database and for type usages living elsewhere (e.g. the types of
+ * analysis global variables).
+ *
+ * \param type Type expression to update in place (may be NULL)
+ * \param from Old type name to look for, must not belong to \p type
+ * \param to New type name to set, must not belong to \p type
+ */
+RZ_API void rz_type_rename_references(RZ_NULLABLE RzType *type, RZ_NONNULL const char *from, RZ_NONNULL const char *to) {
+	rz_return_if_fail(from && to);
+	rename_references(type, from, to, NULL);
 }
 
 struct base_type_rename_ctx {
@@ -379,15 +403,7 @@ static bool base_type_rename_refs_cb(void *user, RZ_UNUSED const char *k, const 
 
 static bool callable_rename_refs_cb(void *user, RZ_UNUSED const char *k, const void *v) {
 	struct base_type_rename_ctx *ctx = user;
-	RzCallable *callable = (RzCallable *)v;
-	rz_type_rename_references(callable->ret, ctx->from, ctx->to);
-	void **it;
-	rz_pvector_foreach (callable->args, it) {
-		RzCallableArg *arg = *it;
-		if (arg) {
-			rz_type_rename_references(arg->type, ctx->from, ctx->to);
-		}
-	}
+	rename_callable_references((RzCallable *)v, ctx->from, ctx->to, NULL);
 	return true;
 }
 
