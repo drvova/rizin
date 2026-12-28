@@ -789,7 +789,7 @@ RZ_API RZ_OWN char *rz_print_hexdump_str(RZ_NONNULL RzPrint *p, ut64 addr, RZ_NO
 	for (i = 0; i < len; i += distance) {
 		j = i;
 		distance = row_distance(stride, inc, inc);
-		if (p->cons && p->cons->context && rz_interrupt_is_breaked(p->cons->context->intr)) {
+		if (rz_print_is_interrupted()) {
 			break;
 		}
 		rowbytes = inc;

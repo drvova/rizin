@@ -753,7 +753,7 @@ rz_print_hexdump_str :: proc "c" (
 	rz_print_set_screenbounds(p, address)
 
 	for start := 0; start < size; {
-		if p.cons != nil && p.cons.ctx != nil && rz_interrupt_is_breaked(p.cons.ctx.intr) {
+		if rz_print_is_interrupted() {
 			break
 		}
 		start += print_row(&dump, start)

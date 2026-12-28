@@ -69,7 +69,7 @@ rz_cmd_disassemble_summarize_n_bytes_handler :: proc "c" (
 		return .Error
 	}
 	byte_count := util.rz_num_math_ut64(core.num, argv[1])
-	if byte_count > u64(core.blocksize_max) {
+	if byte_count > u64(print_length_max(core)) {
 		util.rz_log(
 			#procedure,
 			#file,
@@ -77,7 +77,7 @@ rz_cmd_disassemble_summarize_n_bytes_handler :: proc "c" (
 			.Error,
 			nil,
 			"core: cannot summarize more than %u bytes\n",
-			core.blocksize_max,
+			print_length_max(core),
 		)
 		return .Error
 	}

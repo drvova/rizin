@@ -42,10 +42,10 @@ reference_text :: proc "contextless" (p: ^util.Print, value: u64) -> cstring {
 	return text
 }
 
-// Visits the words which are completely in the range. The text is released with free().
+// Visits the words which are completely in the range, until an interrupt. The text is released with free().
 @(private = "file")
 next_word :: proc "contextless" (range: ^Word_Range) -> (word: Word, ok: bool) {
-	if len(range.bytes) < range.word_size {
+	if len(range.bytes) < range.word_size || bool(util.rz_interrupt_is_breaked(range.core.intr)) {
 		return
 	}
 	word.addr = range.addr
@@ -114,6 +114,8 @@ print_word_references :: proc "contextless" (
 		word_size     = word_size,
 		is_big_endian = bool(arch.rz_asm_is_big_endian_set(core.rasm)),
 	}
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	#partial switch state.mode {
 	case .Table:
 		fill_table(&range, state.d.t, query)
@@ -145,7 +147,7 @@ print_references :: proc "contextless" (
 ) -> Command_Status {
 	switch word_size {
 	case 1, 2, 4, 8:
-		length := c.int(length_argument(core, argc, argv))
+		length := signed_length(core, argc, argv)
 		return print_word_references(core, core.offset, length, state, word_size, argv[2] if argc > 2 else nil)
 	}
 	util.warn_if_reached()
@@ -205,7 +207,7 @@ rz_print_delta_pointer_table_handler :: proc "c" (
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	length := c.int(length_argument(core, argc, argv))
+	length := signed_length(core, argc, argv)
 	if length == 0 {
 		return .Ok
 	}

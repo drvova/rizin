@@ -12,20 +12,31 @@ import util "rz:util/odin"
 
 @(private = "file")
 print_raw :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring, stops_at_nil: bool) -> Command_Status {
-	length := c.int(length_argument(core, argc, argv))
-	if length < 0 {
+	length := length_argument(core, argc, argv)
+	if length < 0 || length > i64(max(c.int)) {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Error,
+			nil,
+			"core: the length %lld is not between 0 and %d\n",
+			length,
+			max(c.int),
+		)
 		return .Error
 	}
-	data := ([^]u8)(util.malloc(c.size_t(length)))
+	data := ([^]u8)(util.malloc(c.size_t(max(length, 1))))
 	if data == nil {
-		return .Ok
+		util.rz_log(#procedure, #file, #line, .Error, nil, "core: cannot allocate %lld byte(s)\n", length)
+		return .Error
 	}
 	defer util.free(data)
 	if io.rz_io_read_at_mapped(core.io, core.offset, data, c.size_t(length)) {
 		if stops_at_nil {
-			length = c.int(util.rz_str_nlen(data, c.size_t(length)))
+			length = i64(util.rz_str_nlen(data, c.size_t(length)))
 		}
-		util.rz_print_raw(core.print, core.offset, data, length)
+		util.rz_print_raw(core.print, core.offset, data, c.int(length))
 	}
 	core.cons.newline = !core.cmd_in_backticks
 	return .Ok
@@ -40,7 +51,7 @@ rz_cmd_print_raw_string_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]
 }
 
 rz_cmd_print_raw_colors_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	length := c.int(length_argument(core, argc, argv))
+	length := signed_length(core, argc, argv)
 	if length < 0 {
 		return .Error
 	}
