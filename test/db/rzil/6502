@@ -611,3 +611,39 @@ EXPECT=<<EOF
  C: true
 EOF
 RUN
+
+NAME=6502 arr in decimal mode
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=6502
+e asm.bits=8
+# sed; clc; lda #0xff; arr #0x59; lda #0xff; arr #0x37; sec; lda #0xff; arr #0x05
+wx f818a9ff6b59a9ff6b3738a9ff6b05
+aezi
+aezs 4
+aezv a
+aezv C
+aezv V
+aezs 2
+aezv a
+aezv C
+aezv N
+aezs 3
+aezv a
+aezv C
+aezv N
+aezv V
+EOF
+EXPECT=<<EOF
+ a: 0x82
+ C: true
+ V: true
+ a: 0x91
+ C: false
+ N: true
+ a: 0x88
+ C: false
+ N: true
+ V: false
+EOF
+RUN
