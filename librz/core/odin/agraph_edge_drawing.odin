@@ -37,6 +37,17 @@ Edge_Drawing :: struct {
 	lanes:       []Layer_Lanes,
 	// Of Drawn_Back_Edge
 	back_edges:  util.Vector,
+	// For all dummy nodes, by the number of the node in the graph
+	starts:      []Long_Edge_Start,
+}
+
+// Where the edge starts which a dummy node belongs to
+@(private = "file")
+Long_Edge_Start :: struct {
+	// The node in front of all dummy nodes of the edge, nil if there is none
+	source: ^Ascii_Node,
+	// The first dummy node
+	first:  ^Ascii_Node,
 }
 
 // The part of an edge between a node and a neighbor
@@ -93,20 +104,42 @@ collect_drawn_neighbors :: proc "contextless" (graph: ^Ascii_Graph, node: ^Ascii
 	return neighbors
 }
 
+// An edge has a dummy node in each layer which it passes, so to look for its start at each of them would
+// need the square of its length. The caller owns the result.
+@(private = "file")
+find_long_edge_starts :: proc "contextless" (graph: ^Ascii_Graph) -> []Long_Edge_Start {
+	starts := new_array(Long_Edge_Start, len(util.graph_nodes(graph.graph)))
+	index: int
+	for source in next_ascii_node(graph, &index) {
+		if source.is_dummy != 0 {
+			continue
+		}
+		cursor := edges_of(graph, source, .Out)
+		for edge in next_edge(&cursor) {
+			first := ascii_node(edge.to)
+			node := first
+			for node != nil && node.is_dummy != 0 && starts[node.gnode.vec_id].source == nil {
+				starts[node.gnode.vec_id] = {source, first}
+				node = first_neighbor(graph, node, .Out)
+			}
+		}
+	}
+	return starts
+}
+
 // The index at which the whole edge leaves its source, -1 for the only edge.
 @(private = "file")
-drawn_slot :: proc "contextless" (graph: ^Ascii_Graph, part: Edge_Part) -> c.int {
+drawn_slot :: proc "contextless" (graph: ^Ascii_Graph, starts: []Long_Edge_Start, part: Edge_Part) -> c.int {
 	if graph.is_callgraph {
 		return 0
 	}
 	if part.from.is_dummy == 0 {
 		return c.int(part.index) if part.sibling_count != 1 else -1
 	}
-	branch := part.from
-	source := first_neighbor(graph, branch, .In)
-	for source.is_dummy != 0 {
-		branch = source
-		source = first_neighbor(graph, branch, .In)
+	start := starts[part.from.gnode.vec_id]
+	source, branch := start.source, start.first
+	if source == nil {
+		return 0
 	}
 	if out_degree(graph, source) == 1 {
 		return -1
@@ -122,9 +155,13 @@ drawn_slot :: proc "contextless" (graph: ^Ascii_Graph, part: Edge_Part) -> c.int
 }
 
 @(private = "file")
-line_style :: proc "contextless" (graph: ^Ascii_Graph, part: Edge_Part) -> cons.Canvas_Line_Style {
-	source := skip_dummies(graph, part.from, .In)
-	if graph.is_il || part.sibling_count > 2 || out_degree(graph, source) > 2 {
+line_style :: proc "contextless" (
+	graph: ^Ascii_Graph,
+	starts: []Long_Edge_Start,
+	part: Edge_Part,
+) -> cons.Canvas_Line_Style {
+	source := part.from if part.from.is_dummy == 0 else starts[part.from.gnode.vec_id].source
+	if graph.is_il || part.sibling_count > 2 || (source != nil && out_degree(graph, source) > 2) {
 		return {color = cons.LINE_UNCJMP}
 	}
 	branch := part.out_slot
@@ -265,8 +302,8 @@ draw_edges_of_node :: proc "contextless" (drawing: ^Edge_Drawing, node: ^Ascii_N
 			in_slot       = in_slot(graph, node, neighbor),
 			sibling_count = c.int(neighbors.v.len),
 		}
-		part.out_slot = drawn_slot(graph, part)
-		part.style = line_style(graph, part)
+		part.out_slot = drawn_slot(graph, drawing.starts, part)
+		part.style = line_style(graph, drawing.starts, part)
 		if drawing.is_vertical {
 			draw_vertical_part(drawing, part)
 		} else {
@@ -369,8 +406,10 @@ draw_square_edges :: proc "contextless" (graph: ^Ascii_Graph) {
 		graph       = graph,
 		is_vertical = graph.layout != 1,
 		lanes       = new_array(Layer_Lanes, int(last_layer) + 2),
+		starts      = find_long_edge_starts(graph),
 	}
 	defer free_array(drawing.lanes)
+	defer free_array(drawing.starts)
 	util.rz_vector_init(&drawing.back_edges, size_of(Drawn_Back_Edge), nil, nil)
 	defer util.rz_vector_fini(&drawing.back_edges)
 	index = 0

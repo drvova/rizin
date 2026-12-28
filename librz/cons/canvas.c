@@ -87,6 +87,17 @@ static inline int character_columns(const char *s, int left) {
 	return (ut8)*s >= 0xe1 && rz_str_char_fullwidth(s, left - 1) ? 2 : 1;
 }
 
+// Check if s begins with 8 bytes which are characters of one column each: no
+// continuation bytes and no lead bytes of longer characters.
+static inline bool has_narrow_block(const char *s, int len) {
+	ut64 block;
+	if (len < (int)sizeof(block)) {
+		return false;
+	}
+	memcpy(&block, s, sizeof(block));
+	return !(block & (~(block << 1) | block << 2) & 0x8080808080808080ULL);
+}
+
 /**
  * \brief Finds the end of the characters which start in the first columns
  *
@@ -103,8 +114,13 @@ static int skip_columns(const char *s, int len, int *columns) {
 		i++;
 	}
 	while (i < len && *columns > 0) {
-		*columns -= character_columns(s + i, len - i);
-		i++;
+		if (*columns >= 8 && has_narrow_block(s + i, len - i)) {
+			*columns -= 8;
+			i += 8;
+		} else {
+			*columns -= character_columns(s + i, len - i);
+			i++;
+		}
 		while (i < len && is_continuation(s[i])) {
 			i++;
 		}
