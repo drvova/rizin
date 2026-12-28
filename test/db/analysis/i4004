@@ -45,3 +45,18 @@ PC2 = 0x0000000000000333
 PC3 = 0x0000000000000444
 EOF
 RUN
+
+NAME=i4004 isz jumps to its operand
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=i4004
+wx 7520 @ 0x110
+ao @ 0x110~^opcode,jump,fail,type
+EOF
+EXPECT=<<EOF
+opcode: isz r5, 0x20
+type: cjmp
+jump: 0x00000120
+fail: 0x00000112
+EOF
+RUN

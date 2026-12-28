@@ -162,8 +162,9 @@ int i4004_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, 
 		break;
 	case 7: // snprintf (basm, basz, "isz r%d, 0x%02x", low, buf[1]);
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		op->fail = (addr & (~0xFF)) + buf[1];
-		op->jump = addr + rlen;
+		// It jumps unless the incremented register is zero.
+		op->jump = (addr & (~0xFF)) + buf[1];
+		op->fail = addr + rlen;
 		break;
 	case 8:
 		op->type = RZ_ANALYSIS_OP_TYPE_ADD;

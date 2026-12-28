@@ -171,9 +171,9 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: 
 		op.jump = u64(address_operand(data))
 		op.fail = next
 	case 0x7:
-		// It skips the jump if the register is zero.
-		op.fail = address & ~u64(0xff) + u64(data[1])
-		op.jump = next
+		// It jumps unless the incremented register is zero.
+		op.jump = address & ~u64(0xff) + u64(data[1])
+		op.fail = next
 	}
 	op.size = size
 	return size
