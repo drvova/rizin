@@ -1112,12 +1112,19 @@ RZ_API void *rz_file_mmap_resize(RzMmap *m, ut64 newsize) {
 #endif
 }
 
+/**
+ * \brief Get a path for a temporary file, which is not created.
+ *
+ * The name is different for each call and process, but another program can create a file with it
+ * first, so prefer rz_file_mkstemp().
+ */
 RZ_API char *rz_file_temp(const char *prefix) {
 	if (!prefix) {
 		prefix = "";
 	}
 	char *path = rz_file_tmpdir();
-	char *res = rz_str_newf("%s" RZ_SYS_DIR "%s.%" PFMT64x, path, prefix, rz_time_now());
+	char *res = rz_str_newf("%s" RZ_SYS_DIR "%s.%" PFMT64x ".%x.%08x", path, prefix,
+		rz_time_now(), rz_sys_getpid(), rz_num_rand32(UT32_MAX));
 	free(path);
 	return res;
 }

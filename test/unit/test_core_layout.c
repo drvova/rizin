@@ -69,7 +69,8 @@ static bool test_core_layout(void) {
 	mu_assert_eq(offsetof(RzCore, seek_history), 1712, "RzCore.seek_history");
 	mu_assert_eq(offsetof(RzCore, vmarks), 1896, "RzCore.vmarks");
 	mu_assert_eq(offsetof(RzCore, offname_cache), 4008, "RzCore.offname_cache");
-	mu_assert_eq(sizeof(RzCore), 4016, "RzCore");
+	mu_assert_eq(offsetof(RzCore, temporary_profile), 4016, "RzCore.temporary_profile");
+	mu_assert_eq(sizeof(RzCore), 4024, "RzCore");
 	// Symbol_Names
 	mu_assert_eq(offsetof(RzBinSymNames, methflag), 80, "RzBinSymNames.methflag");
 	mu_assert_eq(sizeof(RzBinSymNames), 88, "RzBinSymNames");

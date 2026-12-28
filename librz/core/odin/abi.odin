@@ -349,6 +349,7 @@ Core :: struct {
 	rz_main_rz_asm:      Main,
 	rz_main_rz_ax:       Main,
 	offname_cache:       cstring,
+	temporary_profile:   cstring,
 }
 
 #assert(offset_of(Core, config) == 72)
@@ -361,8 +362,9 @@ Core :: struct {
 #assert(offset_of(Core, tasks) == 1488)
 #assert(offset_of(Core, seek_history) == 1712)
 #assert(offset_of(Core, vmarks) == 1896)
+#assert(offset_of(Core, temporary_profile) == 4016)
 #assert(offset_of(Core, offname_cache) == 4008)
-#assert(size_of(Core) == 4016)
+#assert(size_of(Core) == 4024)
 
 // Mirrors RzBinSymNames.
 Symbol_Names :: struct {

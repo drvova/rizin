@@ -15,6 +15,42 @@ RZ_API bool rz_core_is_debug(RzCore *core) {
 	return core->bin->is_debugger;
 }
 
+/**
+ * \brief Write the directives of rz-run to a new file, and make it the profile of the debugged programs.
+ *
+ * The file stays for the next starts of the program. rz_core_debug_remove_profile() removes it, as
+ * does the next call of this function.
+ */
+RZ_IPI bool rz_core_debug_new_profile(RzCore *core, RZ_NONNULL const char *directives) {
+	char *path = NULL;
+	int fd = rz_file_mkstemp("rz-run", &path);
+	if (fd != -1) {
+		close(fd);
+	}
+	char *text = rz_str_newf("%s\n", directives);
+	const bool ok = fd != -1 && text && rz_file_dump(path, (const ut8 *)text, strlen(text), false);
+	free(text);
+	if (!ok) {
+		RZ_LOG_ERROR("core: Cannot create a file for the rz-run directives\n");
+		if (path) {
+			rz_file_rm(path);
+			free(path);
+		}
+		return false;
+	}
+	rz_core_debug_remove_profile(core);
+	core->temporary_profile = path;
+	rz_config_set(core->config, "dbg.profile", path);
+	return true;
+}
+
+RZ_IPI void rz_core_debug_remove_profile(RzCore *core) {
+	if (core->temporary_profile) {
+		rz_file_rm(core->temporary_profile);
+		RZ_FREE(core->temporary_profile);
+	}
+}
+
 static bool is_x86_call(RzDebug *dbg, ut64 addr) {
 	ut8 buf[3];
 	ut8 *op = buf;

@@ -173,3 +173,33 @@ EXPECT=<<EOF
 1
 EOF
 RUN
+
+NAME=files of the rz-run directives of oodr and dor
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!mkdir -p .tmp/profiles
+echo "oodr setenv=RZ_DIRECTIVE=1st" > .tmp/profiles.rz
+echo "oodr setenv=RZ_DIRECTIVE=2nd" >> .tmp/profiles.rz
+echo "ood" >> .tmp/profiles.rz
+echo "dcu entry0" >> .tmp/profiles.rz
+echo "/z RZ_DIRECTIVE=2nd~?" >> .tmp/profiles.rz
+echo "!ls .tmp/profiles | grep -c rz-run" >> .tmp/profiles.rz
+echo "e dbg.profile=" >> .tmp/profiles.rz
+echo "dor setenv=RZ_DIRECTIVE=3rd" >> .tmp/profiles.rz
+echo "ood" >> .tmp/profiles.rz
+echo "dcu entry0" >> .tmp/profiles.rz
+echo "/z RZ_DIRECTIVE=3rd~?" >> .tmp/profiles.rz
+echo "!ls .tmp/profiles | grep -c rz-run" >> .tmp/profiles.rz
+!env TMPDIR=.tmp/profiles rizin -N -e scr.color=0 -e search.in=dbg.stack -d -qi .tmp/profiles.rz bins/elf/analysis/x86-helloworld-gcc 2>/dev/null
+!ls .tmp/profiles | grep -c rz-run
+!rm -r .tmp/profiles .tmp/profiles.rz
+EOF
+EXPECT=<<EOF
+1
+1
+1
+1
+0
+EOF
+RUN
