@@ -883,3 +883,21 @@ EXPECT=<<EOF
 68 / 68 (100.00%) bytes assigned to a function
 EOF
 RUN
+
+NAME=af follows the calls of a function which ends with a jump to a register
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx e80b000000ffe0 @ 0
+wx 5589e5b801000000c9c3 @ 0x10
+af @ 0
+afl
+axt @ 0x10
+EOF
+EXPECT=<<EOF
+0x00000000    1 7            fcn.00000000
+0x00000010    1 10           fcn.00000010
+fcn.00000000 0x0 [CALL] call 0x10
+EOF
+RUN

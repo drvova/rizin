@@ -1954,7 +1954,7 @@ RZ_API bool rz_analysis_task_item_new(RZ_NONNULL RzAnalysis *analysis, RZ_NONNUL
  * it must not hide that other blocks were analyzed.
  *
  * \return RZ_ANALYSIS_RET_END if at least one block was analyzed to its end or a branch,
- * otherwise the result of the last task.
+ * otherwise RZ_ANALYSIS_RET_ERROR.
  */
 static int run_analysis_tasks(RzVector /*<RzAnalysisTaskItem>*/ *tasks, bool keep_entry_nop) {
 	int ret = RZ_ANALYSIS_RET_ERROR;
@@ -1967,13 +1967,10 @@ static int run_analysis_tasks(RzVector /*<RzAnalysisTaskItem>*/ *tasks, bool kee
 		case RZ_ANALYSIS_RET_BRANCH:
 		case RZ_ANALYSIS_RET_COND:
 		case RZ_ANALYSIS_RET_END:
+		case RZ_ANALYSIS_RET_NOP: // the block ends with a jump to an address in a register
 			ret = RZ_ANALYSIS_RET_END;
 			break;
-		case RZ_ANALYSIS_RET_NOP:
 		case RZ_ANALYSIS_RET_ERROR:
-			if (ret != RZ_ANALYSIS_RET_END) {
-				ret = r;
-			}
 			break;
 		}
 		if (rz_interrupt_is_breaked(analysis->intr)) {

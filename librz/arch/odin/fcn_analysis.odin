@@ -46,8 +46,8 @@ rz_analysis_task_item_new :: proc "c" (
 	return util.rz_vector_push(tasks, &item) != nil
 }
 
-// Returns .End if at least one block was analyzed to its end or a branch, otherwise the
-// result of the last task. A jump to a block which was analyzed before is an error for
+// Returns .End if at least one block was analyzed to its end or a branch, otherwise
+// .Error. A jump to a block which was analyzed before is an error for
 // that task only, it must not hide that other blocks were analyzed.
 @(private = "file")
 run_tasks :: proc "contextless" (tasks: ^util.Vector, keeps_entry_nop: bool) -> c.int {
@@ -56,13 +56,11 @@ run_tasks :: proc "contextless" (tasks: ^util.Vector, keeps_entry_nop: bool) -> 
 		item: Analysis_Task_Item
 		util.rz_vector_pop(tasks, &item)
 		interrupt := item.fcn.analysis.intr
-		switch cause := analyze_block(&item, tasks, keeps_entry_nop); cause {
-		case .Branch, .Cond, .End:
+		switch analyze_block(&item, tasks, keeps_entry_nop) {
+		// .Nop is the end with a jump to an address in a register
+		case .Branch, .Cond, .End, .Nop:
 			result = .End
-		case .Nop, .Error:
-			if result != .End {
-				result = cause
-			}
+		case .Error:
 		}
 		if util.rz_interrupt_is_breaked(interrupt) {
 			break
