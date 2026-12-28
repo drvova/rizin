@@ -693,3 +693,34 @@ shell
 crackme0x00
 EOF
 RUN
+
+NAME=rz-find -r prints commands
+FILE==
+CMDS=<<EOF
+!mkdir -p .tmp/rz_find_r
+!cp bins/elf/ioli/crackme0x00 '.tmp/rz_find_r/a;b"c'
+!rz-find -V -r -s 250382 -s IOLI .tmp/rz_find_r bins/elf/ioli/crackme0x00
+!rz-find -r -e '/lib/[a-z.]*' bins/elf/ioli/crackme0x00
+!rz-find -r -m bins/elf/ioli/crackme0x00
+!rz-find -j -r -s 250382 bins/elf/ioli/crackme0x00
+.!rz-find -r -s 250382 -s ELF -s ELF .tmp/rz_find_r
+fl
+!rm -r .tmp/rz_find_r
+EOF
+EXPECT=<<EOF
+f+ hit0_0 6 @ 0x0000058f # .tmp/rz_find_r/a;b\"c
+f+ hit1_1 4 @ 0x00000568 # .tmp/rz_find_r/a;b\"c
+f+ hit0_2 6 @ 0x0000058f # bins/elf/ioli/crackme0x00
+f+ hit1_3 4 @ 0x00000568 # bins/elf/ioli/crackme0x00
+f+ hit0_0 7 @ 0x00000154 # bins/elf/ioli/crackme0x00
+f+ hit.magic.0 0 @ 0x00000000 # bins/elf/ioli/crackme0x00: ELF 32-bit LSB executable, Intel 80386, version 1
+[{"offset":1423,"type":"string","data":"250382"}]
+0x00000001 3 hit1_1
+0x00000001 3 hit2_2
+0x0000058f 6 hit0_0
+EOF
+EXPECT_ERR=<<EOF
+Scanning: .tmp/rz_find_r/a;b"c
+Scanning: bins/elf/ioli/crackme0x00
+EOF
+RUN

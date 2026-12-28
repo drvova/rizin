@@ -526,7 +526,7 @@ NAME=rz-find -h
 TOOL=rz-find
 ARGS=-h
 EXPECT=<<EOF
-[36mUsage: [0mrz-find [-mXnzZhqvCBV] [-a align] [-b sz] [-f/t from/to] [-[e|s|w|S|I] str] [-x hex] [-R cmd] -|file|dir ..
+[36mUsage: [0mrz-find [-mXnrzZhqvCBV] [-a align] [-b sz] [-f/t from/to] [-[e|s|w|S|I] str] [-x hex] [-R cmd] -|file|dir ..
  [32m-a[0m[33m align [0m[0mOnly accept aligned hits
  [32m-b[0m[33m size [0m [0mSet block size
  [32m-B[0m       [0mForce to load the files as raw buffers
@@ -542,7 +542,7 @@ EXPECT=<<EOF
  [32m-m[0m       [0mMagic search, file-type carver
  [32m-M[0m[33m str [0m  [0mSet a binary mask to be applied on keywords
  [32m-n[0m       [0mDo not stop on read errors
- [32m-r[0m       [0mPrint using rizin commands
+ [32m-r[0m       [0mPrint the hits of -e, -m, -s, -w and -x as rizin commands
  [32m-s[0m[33m str [0m  [0mSearch for a specific string (can be used multiple times)
  [32m-w[0m[33m str [0m  [0mSearch for a specific wide string (can be used multiple times). Assumes str is UTF-8.
  [32m-I[0m[33m str [0m  [0mSearch for an entry in import table.

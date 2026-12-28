@@ -1,4 +1,4 @@
-.Dd January 24, 2024
+.Dd December 28, 2026
 .Dt RZ_FIND 1
 .Os
 .Sh NAME
@@ -6,7 +6,7 @@
 .Nd Find byte patterns in files
 .Sh SYNOPSIS
 .Nm rz-find
-.Op Fl hijmnrqvxzZ
+.Op Fl hijmnqrvxzZ
 .Op Fl a Ar align
 .Op Fl b Ar size
 .Op Fl f/t Ar from/to
@@ -68,6 +68,18 @@ Set a binary mask to be applied on keywords
 .It Fl n
 Do not stop the search when a read error occurs.
 Continue to next block or file.
+.It Fl r
+Print each hit as a Rizin command which creates a flag.
+This is for the hits of
+.Fl e , m , s , w
+and
+.Fl x ,
+and
+.Fl j
+goes before it.
+The flags are at the offsets in the file,
+and the name of the file is the comment of the command.
+Verbose output is written to stderr.
 .It Fl s Ar str
 Search for a specific string (can be used multiple times)
 .It Fl w Ar str
