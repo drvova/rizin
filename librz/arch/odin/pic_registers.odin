@@ -34,6 +34,7 @@ gpr tosl .8 24 0
 gpr tosh .8 25 0
 gpr tris .8 26 0
 gpr _bank .8 27 0
+gpr _callers .240 28 0
 `
 
 PIC_HIGHEND_REGISTER_PROFILE :: `#pc lives in nowhere actually

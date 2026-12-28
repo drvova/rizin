@@ -197,6 +197,7 @@ char *pic_midrange_get_reg_profile(RzAnalysis *a) {
 		"gpr tosl .8 24 0\n"
 		"gpr tosh .8 25 0\n"
 		"gpr tris .8 26 0\n"
-		"gpr _bank .8 27 0\n";
+		"gpr _bank .8 27 0\n"
+		"gpr _callers .240 28 0\n";
 	return rz_str_dup(p);
 }
