@@ -393,3 +393,28 @@ EXPECT=<<EOF
 eip = 0x00200008
 EOF
 RUN
+
+NAME=dtc analyzes the instructions which are reached by a call
+FILE=bins/elf/analysis/x64-loop
+ARGS=-R unsetenv=LD_PRELOAD -d
+TIMEOUT=30
+CMDS=<<EOF
+dcu main
+wx ffd0ffd3ffd3ffd090 @ main
+wx e801000000c3c3 @ sym.called_in_loop
+wx c3 @ 0x400530
+dr rax=sym.called_in_loop
+dr rbx=0x400530
+dtc sym.called_in_loop 0x400530 main+8
+dr rip
+EOF
+EXPECT=<<EOF
+ 0x00400502 refs 1 main
+   0x004004ed refs 2 rax
+ 0x00400504 refs 1 main+2
+ 0x00400506 refs 1 main+4
+ 0x00400508 refs 1 main+6
+   0x004004ed refs 2 rax
+rip = 0x000000000040050a
+EOF
+RUN

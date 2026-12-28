@@ -624,6 +624,23 @@ t = 0x0000000000000000
 EOF
 RUN
 
+NAME=dmm. with an address in any map of a module of a core dump
+FILE=bins/elf/core/core-linux-x86_64
+CMDS=<<EOF
+dmm. @ 0x7f582fa60000
+dmm. @ 0x7f582fa30000
+dmm. @ 0x7f582fc7b000
+echo stack
+dmm. @ 0x7ffc8352d000
+EOF
+EXPECT=<<EOF
+0x7f582fa31000 0x7f582fa56000  /usr/lib/libc-2.33.so
+0x7f582fa31000 0x7f582fa56000  /usr/lib/libc-2.33.so
+0x7f582fc4c000 0x7f582fc4d000  /usr/lib/ld-2.33.so
+stack
+EOF
+RUN
+
 NAME=dm commands on x86-64 core dump
 FILE=bins/elf/core/core-linux-x86_64
 CMDS=<<EOF

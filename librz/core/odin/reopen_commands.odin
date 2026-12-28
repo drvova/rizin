@@ -5,7 +5,6 @@
 package rz_core
 
 import "core:c"
-import config "rz:config/odin"
 import io "rz:io/odin"
 import util "rz:util/odin"
 
@@ -101,13 +100,12 @@ rz_reopen_debug_file_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 
 // The lines of the profile are separated by ',' in the argument.
 rz_reopen_debug_rzrun_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	file := cstring(util.rz_file_temp("rz-run"))
-	defer util.free(rawptr(file))
-	profile := util.rz_str_newf("%s\n", argv[1])
-	defer util.free(rawptr(profile))
-	util.rz_str_replace_char(([^]u8)(profile), ',', '\n')
-	config.rz_config_set(core.config, "dbg.profile", file)
-	util.rz_file_dump(file, ([^]u8)(profile), c.int(len(profile)), false)
+	directives := util.rz_str_dup(argv[1])
+	defer util.free(rawptr(directives))
+	util.rz_str_replace_char(([^]u8)(directives), ',', '\n')
+	if !new_debug_profile(core, directives) {
+		return .Error
+	}
 	rz_core_file_reopen_debug(core, "")
 	return .Ok
 }

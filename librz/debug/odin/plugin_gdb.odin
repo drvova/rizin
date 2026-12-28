@@ -369,6 +369,7 @@ parse_maps :: proc "contextless" (text: [^]u8, path: cstring) -> ^util.List {
 		if dash == nil {
 			continue
 		}
+		dash[0] = 0 // or it is the operator of a subtraction
 		util.snprintf(raw_data(end[2:]), RANGE_SIZE + 1, "%s", cstring(dash[1:]))
 		if name[0] == 0 {
 			util.snprintf(raw_data(&name), size_of(name), "unk%d", unknown_count)

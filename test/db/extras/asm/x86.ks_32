@@ -701,7 +701,7 @@ a "pop gs" 0fa9
 aB "pop ss" 17 
 a "por mm0, qword [eax]" 0feb00 
 a "por xmm0, xmmword [eax]" 660feb00 
-a "prefetch byte [eax]" 0f0d00 br 
+a "prefetch byte [eax]" 0f0d00
 a "prefetchnta byte [eax]" 0f1800 
 a "prefetcht0 byte [eax]" 0f1808 
 a "prefetcht1 byte [eax]" 0f1810 

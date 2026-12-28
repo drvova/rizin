@@ -363,6 +363,46 @@ RZ_API bool rz_socket_spawn(RzSocket *s, const char *cmd, unsigned int timeout) 
 }
 
 /**
+ * \brief Get the address to try after \p current, or the first one if it is NULL.
+ *
+ * A connection with UDP succeeds without a peer, so only its first address counts. That is one of
+ * IPv4 if there is any, because rz_socket_listen() only knows IPv4.
+ */
+static struct addrinfo *next_address(struct addrinfo *addresses, struct addrinfo *current, int proto) {
+	struct addrinfo *next = current ? current->ai_next : addresses;
+	if (proto != RZ_SOCKET_PROTO_UDP) {
+		return next;
+	}
+	const bool is_ipv4 = !current || current->ai_family == AF_INET;
+	while (next && (next->ai_family == AF_INET) != is_ipv4) {
+		next = next->ai_next;
+	}
+	if (!next && is_ipv4) {
+		for (next = addresses; next && next->ai_family == AF_INET; next = next->ai_next) {
+		}
+	}
+	return next;
+}
+
+/**
+ * \brief Bind \p s to \p s->port of the loopback device or of all devices.
+ */
+static bool bind_local_port(RzSocket *s, int family) {
+	if (family == AF_INET6) {
+		struct sockaddr_in6 sa = { 0 };
+		sa.sin6_family = AF_INET6;
+		sa.sin6_addr = s->local ? in6addr_loopback : in6addr_any;
+		sa.sin6_port = htons(s->port);
+		return bind(s->fd, (struct sockaddr *)&sa, sizeof(sa)) == 0;
+	}
+	memset(&s->sa, 0, sizeof(s->sa));
+	s->sa.sin_family = AF_INET;
+	s->sa.sin_addr.s_addr = htonl(s->local ? INADDR_LOOPBACK : INADDR_ANY);
+	s->sa.sin_port = htons(s->port);
+	return bind(s->fd, (struct sockaddr *)&s->sa, sizeof(s->sa)) == 0;
+}
+
+/**
  * \brief Connect \p s, which is in blocking mode afterwards.
  * \param host Name or address of the host, or the path for RZ_SOCKET_PROTO_UNIX
  * \param port Number or name of the port, not used for RZ_SOCKET_PROTO_UNIX
@@ -400,9 +440,7 @@ RZ_API bool rz_socket_connect(RzSocket *s, const char *host, const char *port, i
 		}
 #endif
 	} else {
-		// Allow IPv4 or IPv6. A connection with UDP succeeds without a peer, so the first address
-		// is taken, and rz_socket_listen() only knows IPv4.
-		hints.ai_family = proto == RZ_SOCKET_PROTO_UDP ? AF_INET : AF_UNSPEC;
+		hints.ai_family = AF_UNSPEC; // Allow IPv4 or IPv6
 		hints.ai_protocol = proto;
 		int gai = getaddrinfo(host, port, &hints, &res);
 		if (gai != 0) {
@@ -410,7 +448,7 @@ RZ_API bool rz_socket_connect(RzSocket *s, const char *host, const char *port, i
 				gai_strerror(gai), host, port);
 			return false;
 		}
-		for (rp = res; rp != NULL; rp = rp->ai_next) {
+		for (rp = next_address(res, NULL, proto); rp; rp = next_address(res, rp, proto)) {
 			s->fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
 			if (s->fd == -1) {
 				perror("socket");
@@ -427,11 +465,7 @@ RZ_API bool rz_socket_connect(RzSocket *s, const char *host, const char *port, i
 				ret = connect(s->fd, rp->ai_addr, rp->ai_addrlen);
 				break;
 			case RZ_SOCKET_PROTO_UDP:
-				memset(&s->sa, 0, sizeof(s->sa));
-				s->sa.sin_family = AF_INET;
-				s->sa.sin_addr.s_addr = htonl(s->local ? INADDR_LOOPBACK : INADDR_ANY);
-				s->sa.sin_port = htons(s->port);
-				if (s->port && bind(s->fd, (struct sockaddr *)&s->sa, sizeof(s->sa)) < 0) {
+				if (s->port && !bind_local_port(s, rp->ai_family)) {
 					rz_sys_perror("bind");
 					rz_socket_close(s);
 					continue;

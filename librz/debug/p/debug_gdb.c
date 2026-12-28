@@ -265,6 +265,7 @@ static RzList /*<RzDebugMap *>*/ *rz_debug_gdb_map_get(RzDebug *dbg) { // TODO
 			ptr = strtok(NULL, "\n");
 			continue;
 		}
+		*pos_1 = '\0'; // or it is the operator of a subtraction
 		strncpy(&region2[2], pos_1 + 1, sizeof(region2) - 2 - 1);
 		if (!*name) {
 			snprintf(name, sizeof(name), "unk%d", unk++);

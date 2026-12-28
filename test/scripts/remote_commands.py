@@ -324,7 +324,7 @@ def test_visual():
 
 
 def test_gdb():
-    """The registers of the gdb server, for the second client which connects"""
+    """The registers and signals of the gdb server, for several clients"""
     port = free_port()
     popen = start_rizin("-c", f"Rg {port} bins/elf/analysis/x64-loop", "=")
 
@@ -353,6 +353,15 @@ def test_gdb():
         print(ask(sock, b"Hc" + thread.encode()))
         print(ask(sock, b"qXfer:exec-file:read::0,fffffffffffffffe")[-8:])
         print(ask(sock, b"qXfer:exec-file:read::ffff,1"))
+        # A load relative to rbp raises SIGBUS, SIGUSR2 is 12 for Linux but 31 in the protocol
+        ask(sock, b"P6=0000000000000080")
+        pc = int.from_bytes(bytes.fromhex(ask(sock, b"p10")), "little")
+        ask(sock, b"M%x,4:488b4500" % pc)
+        print([ask(sock, x).split("thread")[0] for x in (b"c", b"?", b"C1f;0", b"C8f")])
+        sock.sendall(b"$C1f#da")
+        while sock.recv(4096) == b"+":
+            pass
+    with connect(port, popen) as sock:
         sock.sendall(b"$k#6b")
         while sock.recv(4096):
             pass

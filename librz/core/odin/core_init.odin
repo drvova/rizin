@@ -424,6 +424,7 @@ fini_state :: proc "contextless" (core: ^Core) {
 	free_text(&core.lastcmd)
 	free_text(&core.stkcmd)
 	free_text(&core.offname_cache)
+	remove_debug_profile(core)
 	util.free(core.block)
 	core.block = nil
 	util.rz_num_free(core.num)

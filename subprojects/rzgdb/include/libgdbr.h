@@ -17,6 +17,10 @@
 #define MSG_NOT_SUPPORTED -1
 #define MSG_ERROR_1       -2
 
+/* Signals of the protocol, whose numbers differ from those of the system */
+#define GDBR_SIGNAL_TRAP    5
+#define GDBR_SIGNAL_UNKNOWN 143
+
 #define GDB_REMOTE_TYPE_GDB  0
 #define GDB_REMOTE_TYPE_LLDB 1
 #define GDB_MAX_PKTSZ        4
@@ -128,7 +132,7 @@ libgdbr_fstat_t;
  * Stores information from the stop-reply packet (why target stopped)
  */
 typedef struct libgdbr_stop_reason {
-	unsigned signum;
+	unsigned signum; // number of this system, 0 if there is no signal or the system does not have it
 	int core;
 	int reason;
 	bool syscall;
@@ -247,5 +251,10 @@ int gdbr_set_interrupt(libgdbr_t *g, RzInterrupt *intr);
  * \returns a failure code (currently -1) or 0 if call successfully
  */
 int gdbr_cleanup(libgdbr_t *g);
+
+int gdbr_signal_to_host(int protocol);
+int gdbr_signal_from_host(int host);
+int gdbr_signal_from_server(const libgdbr_t *g, int signal);
+int gdbr_signal_to_server(const libgdbr_t *g, int host);
 
 #endif

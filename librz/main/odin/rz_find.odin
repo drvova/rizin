@@ -47,11 +47,15 @@ Find_Options :: struct {
 	is_verbose:     bool,
 	is_quiet:       bool,
 	is_json:        bool,
+	// Prints a command for each hit, which creates a flag. JSON goes before it.
+	print_commands: bool,
 	no_colors:      bool,
 	force_raw:      bool,
 	ignore_errors:  bool,
 	// Whether the array of the JSON output has elements.
 	has_results:    bool,
+	// Number of flags in the commands, which makes their names unique for all files.
+	flag_count:     c.int,
 }
 
 Find_Input :: struct {
@@ -159,6 +163,8 @@ parse_option :: proc "contextless" (
 		options.ignore_errors = true
 	case 'q':
 		options.is_quiet = true
+	case 'r':
+		options.print_commands = true
 	case 'R':
 		options.is_quiet = true
 		options.rizin_command = argument
@@ -205,6 +211,18 @@ print_find_member :: proc "contextless" (key, text: cstring) {
 	escaped := util.rz_str_escape_utf8_for_json(text if text != nil else "", -1)
 	defer util.free(escaped)
 	libc.printf(",\"%s\":\"%s\"", key, escaped)
+}
+
+// Prints the command which creates a flag for a hit, also if there is one at the address. The detail says what was found, and is
+// nil if the user already knows it.
+print_hit_command :: proc "contextless" (path, name: cstring, size, address: u64, detail: cstring) {
+	// Escaped, because a new line would end the comment and start a command
+	escaped_path := util.rz_str_escape_utf8_for_json(path, -1)
+	defer util.free(escaped_path)
+	escaped_detail := util.rz_str_escape_utf8_for_json(detail if detail != nil else "", -1)
+	defer util.free(escaped_detail)
+	separator := cstring(": ") if detail != nil else ""
+	libc.printf("f+ %s %llu @ 0x%08llx # %s%s%s\n", name, size, address, escaped_path, separator, escaped_detail)
 }
 
 @(private = "file")
@@ -254,7 +272,7 @@ search_path :: proc "contextless" (options: ^Find_Options, path: cstring) -> boo
 @(private = "file")
 search_input :: proc "contextless" (options: ^Find_Options, input: Find_Input) -> bool {
 	if options.is_verbose {
-		stream := libc.stderr if options.is_json else libc.stdout
+		stream := libc.stderr if options.is_json || options.print_commands else libc.stdout
 		libc.fprintf(stream, "Scanning: %s\n", input.path)
 	}
 	switch {
@@ -279,7 +297,7 @@ rz_main_rz_find :: proc "c" (argc: c.int, argv: [^]cstring) -> c.int {
 	set_log_level()
 
 	getopt: util.Getopt
-	util.rz_getopt_init(&getopt, argc, argv, raw_data(string("a:ie:b:jmM:s:w:S:I:x:Xzf:F:t:E:R:qnChvVBZ")))
+	util.rz_getopt_init(&getopt, argc, argv, raw_data(string("a:ie:b:jmM:rs:w:S:I:x:Xzf:F:t:E:R:qnChvVBZ")))
 	for letter := util.rz_getopt_next(&getopt); letter != -1; letter = util.rz_getopt_next(&getopt) {
 		if exit_code, ok := parse_option(&options, letter, getopt.arg); !ok {
 			return exit_code

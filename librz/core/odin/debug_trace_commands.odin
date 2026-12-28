@@ -30,6 +30,8 @@ Call_Trace :: struct {
 	current:      ^util.Tree_Node,
 	// Where to continue without steps, max(u64) if there are none to skip
 	skip_until:   u64,
+	// Whether the instruction at PC was reached, but not looked at yet
+	has_arrived:  bool,
 }
 
 @(private = "file")
@@ -73,7 +75,7 @@ trace_instruction :: proc "contextless" (trace: ^Call_Trace, addr: u64, op: ^arc
 	switch c.int(op.type) {
 	case arch.OP_TYPE_UCALL, arch.OP_TYPE_ICALL, arch.OP_TYPE_RCALL, arch.OP_TYPE_IRCALL:
 		// Only the step into the function shows its address
-		debug.rz_debug_step(dbg, 1)
+		trace.has_arrived = bool(debug.rz_debug_step_advance(dbg, false))
 		debug.rz_debug_reg_sync(dbg, c.int(regs.Register_Type.Gpr), 0)
 		target := debug.rz_debug_reg_get(dbg, "PC")
 		trace_call(trace, addr, target, addr + u64(op.size))
@@ -92,26 +94,32 @@ trace_until_address :: proc "contextless" (trace: ^Call_Trace, final_addr: u64) 
 	core := trace.core
 	dbg := core.dbg
 	trace.skip_until = max(u64)
+	trace.has_arrived = true
 	// Only sets the root if there is none
 	util.rz_tree_add_node(dbg.tree, nil, nil)
 	trace.current = dbg.tree.root
 	for count: c.int = 0; !has_stepping_ended(core); count += 1 {
-		if trace.skip_until != max(u64) && debug.rz_debug_continue_until(dbg, trace.skip_until) == 0 {
-			break
+		if trace.skip_until != max(u64) {
+			if debug.rz_debug_continue_until(dbg, trace.skip_until) == 0 {
+				break
+			}
+			// Otherwise something else has stopped the program, maybe at the call itself
+			trace.has_arrived = debug.rz_debug_reg_get(dbg, "PC") == trace.skip_until
 		}
 		if count > 0 && debug.rz_debug_reg_get(dbg, "PC") == final_addr {
 			// It was reached by the call itself, inside of the skipped function or after it
 			break
 		}
-		if !debug.rz_debug_step_advance(dbg, false) {
+		if !trace.has_arrived && !debug.rz_debug_step_advance(dbg, false) {
 			break
 		}
+		trace.has_arrived = false
 		trace.skip_until = max(u64)
 		if !debug.rz_debug_reg_sync(dbg, c.int(regs.Register_Type.Gpr), 0) {
 			break
 		}
 		addr := debug.rz_debug_reg_get(dbg, "PC")
-		if addr == final_addr {
+		if count > 0 && addr == final_addr {
 			break
 		}
 		code: [32]u8

@@ -458,7 +458,9 @@ rz_file_tmpdir :: proc "c" () -> [^]u8 {
 	return path
 }
 
-// Returns a path for a temporary file, which is not created.
+// Returns a path for a temporary file, which is not created. The name is different for each
+// call and process, but another program can create a file with it first, so prefer
+// rz_file_mkstemp().
 @(export)
 rz_file_temp :: proc "c" (prefix: cstring) -> [^]u8 {
 	directory := rz_file_tmpdir()
@@ -466,10 +468,12 @@ rz_file_temp :: proc "c" (prefix: cstring) -> [^]u8 {
 	return(
 		([^]u8)(
 			rz_str_newf(
-				"%s/%s.%llx",
+				"%s/%s.%llx.%x.%08x",
 				directory,
 				prefix if prefix != nil else "",
 				c.ulonglong(rz_time_now()),
+				rz_sys_getpid(),
+				rz_num_rand32(max(u32)),
 			),
 		) \
 	)
