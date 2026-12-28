@@ -11,13 +11,33 @@ static const char *cmp_op[] = { "<", "<=", "==", "!=", ">", ">=", "in", "not in"
 static const char *parse_arg(const pyc_opcode_object *op, ut32 oparg, const pyc_code_object *cobj, RzList /*<pyc_arg_fmt *>*/ *opcode_arg_fmt);
 
 /**
- * \brief Check if the EXTENDED_ARG at \p prefix is an instruction and not in the argument of another one
+ * \brief Find an instruction at or before \p pc, to decode the code from there on
  *
- * Instructions of 1 or 3 bytes can only be found from the start of the code.
+ * Instructions of 1 or 3 bytes can only be found from the start of the code, or behind two bytes which are both no
+ * instruction with an argument, because no argument can reach over them. Such bytes are usually near, so that only
+ * the last ones before \p pc are searched.
+ */
+static ut64 find_instruction_start(const RzBin *bin, const pyc_code_object *cobj, ut64 pc, const pyc_opcodes *ops) {
+	const ut64 code_start = cobj->start_offset;
+	ut8 code[128];
+	const size_t size = RZ_MIN(pc - code_start, sizeof(code));
+	if (!size || !bin->iob.read_at(bin->iob.io, pc - size, code, size)) {
+		return code_start;
+	}
+	for (size_t i = size; i > 1; i--) {
+		if (code[i - 1] < ops->have_argument && code[i - 2] < ops->have_argument) {
+			return pc - size + i;
+		}
+	}
+	return code_start;
+}
+
+/**
+ * \brief Check if the EXTENDED_ARG at \p prefix is an instruction and not in the argument of another one
  */
 static bool is_instruction_start(const RzBin *bin, const pyc_code_object *cobj, ut64 prefix, const pyc_opcodes *ops) {
 	ut8 code[512];
-	ut64 pos = cobj->start_offset;
+	ut64 pos = find_instruction_start(bin, cobj, prefix, ops);
 	while (pos < prefix) {
 		const size_t size = RZ_MIN(prefix - pos, sizeof(code));
 		if (!bin->iob.read_at(bin->iob.io, pos, code, size)) {
