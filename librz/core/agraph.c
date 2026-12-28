@@ -2661,12 +2661,6 @@ static void agraph_edge_free(AEdge *e) {
 	free(e);
 }
 
-/* 1) trasform the graph into a DAG
- * 2) partition the nodes in layers
- * 3) split long edges that traverse multiple layers
- * 4) reorder nodes in each layer to reduce the number of edge crossing
- * 5) assign x and y coordinates to each node
- * 6) restore the original graph, with long edges and cycles */
 /* undo remove_cycles() */
 static void restore_back_edges(RzAGraph *g) {
 	const RzListIter *it;
@@ -2686,7 +2680,14 @@ static void restore_back_edges(RzAGraph *g) {
 }
 
 /**
- * Set the layer and the coordinates of all nodes.
+ * Set the layer and the coordinates of all nodes:
+ * 1) trasform the graph into a DAG
+ * 2) partition the nodes in layers
+ * 3) split long edges that traverse multiple layers
+ * 4) reorder nodes in each layer to reduce the number of edge crossing
+ * 5) assign x and y coordinates to each node
+ * 6) restore the original graph, with long edges and cycles
+ *
  * \return false if the graph needs too much memory for a layout. The graph is not changed then.
  */
 static bool set_layout(RzAGraph *g) {
