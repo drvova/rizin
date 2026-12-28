@@ -104,6 +104,15 @@ int i4004dis(RzAsmOp *op, const ut8 *buf, int len) {
 	return op->size = rlen;
 }
 
+/**
+ * \brief Get the target of jcn and isz, which have the lowest 8 bits of it
+ *
+ * The other bits are the ones of the next instruction, so a jump at the end of a page goes to the next page.
+ */
+static ut64 target_in_page(ut64 next, ut8 offset) {
+	return (next & ~(ut64)0xff) + offset;
+}
+
 int i4004_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, int len, RzAnalysisOpMask mask) {
 	char basm[128];
 	const size_t basz = sizeof(basm) - 1;
@@ -128,7 +137,7 @@ int i4004_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, 
 		break;
 	case 1: // snprintf (basm, basz, "jcn %d 0x%02x", low, buf[1]); break;
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
-		op->jump = (addr & (~0xFF)) + buf[1];
+		op->jump = target_in_page(addr + rlen, buf[1]);
 		op->fail = addr + rlen;
 		break;
 	case 2:
@@ -163,7 +172,7 @@ int i4004_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *buf, 
 	case 7: // snprintf (basm, basz, "isz r%d, 0x%02x", low, buf[1]);
 		op->type = RZ_ANALYSIS_OP_TYPE_CJMP;
 		// It jumps unless the incremented register is zero.
-		op->jump = (addr & (~0xFF)) + buf[1];
+		op->jump = target_in_page(addr + rlen, buf[1]);
 		op->fail = addr + rlen;
 		break;
 	case 8:

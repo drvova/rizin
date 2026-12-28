@@ -60,3 +60,21 @@ jump: 0x00000120
 fail: 0x00000112
 EOF
 RUN
+
+NAME=i4004 jcn and isz at the end of a page jump to the next page
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=i4004
+wx 1420 @ 0x0fd
+wx 1420 @ 0x1fe
+wx 7520 @ 0x2ff
+ao @ 0x0fd~^jump
+ao @ 0x1fe~^jump
+ao @ 0x2ff~^jump
+EOF
+EXPECT=<<EOF
+jump: 0x00000020
+jump: 0x00000220
+jump: 0x00000320
+EOF
+RUN
