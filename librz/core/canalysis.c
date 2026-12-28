@@ -857,6 +857,11 @@ static bool is_entry_flag(RzFlagItem *f) {
  * \return false if there is already a function at the address, then \p fcn still belongs to the caller
  */
 static bool add_decoded_function(RzCore *core, RzAnalysisFunction *fcn) {
+	RzAnalysisFunction *existing = rz_analysis_get_function_at(core->analysis, fcn->addr);
+	if (existing) {
+		RZ_LOG_WARN("Function '%s' already defined at specified address 0x%08" PFMT64x "\n", existing->name, fcn->addr);
+		return false;
+	}
 	rz_analysis_function_force_rename(fcn, fcn->name);
 	return rz_analysis_add_function(core->analysis, fcn);
 }
@@ -964,7 +969,7 @@ static int core_analysis_fcn(RzCore *core, ut64 at, ut64 from, int reftype, int 
 				}
 				free(fcn->name);
 				fcn->name = new_name;
-			} else {
+			} else if (!rz_analysis_get_function_at(core->analysis, fcn->addr)) { // skipped nops can lead to a known one
 				RZ_FREE(fcn->name);
 				const char *fcnpfx = rz_analysis_fcntype_tostring(fcn->type);
 				if (!fcnpfx || !*fcnpfx || !strcmp(fcnpfx, "fcn")) {
