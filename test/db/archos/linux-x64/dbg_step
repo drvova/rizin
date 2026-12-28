@@ -300,3 +300,37 @@ EXPECT=<<EOF
 0x400575
 EOF
 RUN
+
+NAME=repeated steps end at an instruction that raises a fault
+FILE=bins/elf/analysis/x64-loop
+ARGS=-R unsetenv=LD_PRELOAD -d
+TIMEOUT=30
+CMDS=<<EOF
+dcu main
+wx 0f0b @ rip
+dtc main main+0x40 > /dev/null
+dsu main+4 > /dev/null
+dsui ret > /dev/null
+dsuo ret > /dev/null
+dsuf none > /dev/null
+dsi rax==0x1234567 > /dev/null
+dcc > /dev/null
+dccu > /dev/null
+dcr > /dev/null
+%v rip-main
+wx c6042500000000 @ rip
+dtc main main+0x40 > /dev/null
+wx f3a4 @ rip
+dr rcx=8
+dr rdi=8
+dr rsi=rsp
+dsui ret > /dev/null
+dr rcx
+%v rip-main
+EOF
+EXPECT=<<EOF
+0x0
+rcx = 0x0000000000000008
+0x0
+EOF
+RUN

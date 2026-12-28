@@ -276,8 +276,7 @@ rz_debug_continue_until_optype :: proc "c" (debug: ^Debug, type, over: c.int) ->
 		if is_found {
 			break
 		}
-		taken := rz_debug_step_over(debug, 1) if over != 0 else rz_debug_step(debug, 1)
-		if taken == 0 {
+		if !rz_debug_step_advance(debug, over != 0) {
 			libc.fprintf(libc.stderr, "rz_debug_step: failed\n")
 			break
 		}

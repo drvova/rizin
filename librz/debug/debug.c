@@ -1161,6 +1161,38 @@ RZ_API int rz_debug_step_over(RzDebug *dbg, int steps) {
 	return steps_taken;
 }
 
+/**
+ * \brief Whether the last step ended with a fault of the instruction at \p pc
+ *
+ * Steps do not pass signals to the program, so another one would end there again.
+ */
+static bool has_faulted(RzDebug *dbg, ut64 pc) {
+	static const char *faults[] = { "SIGSEGV", "SIGBUS", "SIGILL", "SIGFPE" };
+	const char *name = rz_signal_to_string(dbg->reason.signum);
+	if (!name || rz_debug_reg_get_by_role(dbg, RZ_REG_NAME_PC) != pc) {
+		return false;
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(faults); i++) {
+		if (!strcmp(name, faults[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * \brief Make one step for a caller that repeats it until some condition
+ *
+ * \param over whether to step over calls and repeated instructions
+ * \return false if there is no use to go on, because the step has failed or the instruction has raised a fault
+ */
+RZ_API bool rz_debug_step_advance(RZ_NONNULL RzDebug *dbg, bool over) {
+	rz_return_val_if_fail(dbg, false);
+	const ut64 pc = rz_debug_reg_get_by_role(dbg, RZ_REG_NAME_PC);
+	const int steps = over ? rz_debug_step_over(dbg, 1) : rz_debug_step(dbg, 1);
+	return steps == 1 && !has_faulted(dbg, pc);
+}
+
 RZ_API bool rz_debug_goto_cnum(RzDebug *dbg, ut32 cnum) {
 	if (cnum > dbg->session->maxcnum) {
 		eprintf("Error: out of cnum range\n");
@@ -1491,7 +1523,7 @@ RZ_API int rz_debug_continue_until_nontraced(RzDebug *dbg) {
 }
 
 RZ_API int rz_debug_continue_until_optype(RzDebug *dbg, int type, int over) {
-	int ret, n = 0;
+	int n = 0;
 	ut64 pc, buf_pc = 0;
 	RzAnalysisOp op = { 0 };
 	ut8 buf[DBG_BUF_SIZE] = { 0 };
@@ -1537,11 +1569,7 @@ RZ_API int rz_debug_continue_until_optype(RzDebug *dbg, int type, int over) {
 		}
 		rz_analysis_op_fini(&op);
 		// Step over and repeat
-		ret = over
-			? rz_debug_step_over(dbg, 1)
-			: rz_debug_step(dbg, 1);
-
-		if (!ret) {
+		if (!rz_debug_step_advance(dbg, over)) {
 			eprintf("rz_debug_step: failed\n");
 			break;
 		}

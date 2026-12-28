@@ -202,7 +202,7 @@ rz_cmd_debug_continue_mapped_io_handler :: proc "c" (core: ^Core, argc: c.int, a
 	push_debug_stop(core)
 	defer util.rz_interrupt_break_pop(core.intr)
 	steps: c.int
-	for debug.rz_debug_step(core.dbg, 1) != 0 && !debug.rz_debug_is_dead(core.dbg) {
+	for debug.rz_debug_step_advance(core.dbg, false) && !debug.rz_debug_is_dead(core.dbg) {
 		debug.rz_debug_reg_sync(core.dbg, c.int(regs.Register_Type.Gpr), 0)
 		pc := debug.rz_debug_reg_get(core.dbg, "PC")
 		cons.rz_cons_printf(core.cons, " %d %llx\r", steps, pc)

@@ -47,7 +47,10 @@ step_until_address :: proc "contextless" (core: ^Core, addr: u64) {
 	util.rz_interrupt_break_push(core.intr, nil, nil)
 	defer util.rz_interrupt_break_pop(core.intr)
 	for !is_interrupted(core) {
-		debug.rz_debug_step(core.dbg, 1)
+		if !debug.rz_debug_step_advance(core.dbg, false) {
+			core.break_loop = true
+			break
+		}
 		if debug.rz_debug_reg_get(core.dbg, "PC") == addr {
 			break
 		}
@@ -66,7 +69,10 @@ step_until_esil :: proc "contextless" (core: ^Core, expression: cstring) {
 	util.rz_interrupt_break_push(core.intr, nil, nil)
 	defer util.rz_interrupt_break_pop(core.intr)
 	for !is_interrupted(core) {
-		debug.rz_debug_step(core.dbg, 1)
+		if !debug.rz_debug_step_advance(core.dbg, false) {
+			core.break_loop = true
+			break
+		}
 		debug.rz_debug_reg_sync(core.dbg, REGISTER_TYPE_ANY, 0)
 		if arch.rz_analysis_esil_condition(esil, expression) != 0 {
 			util.rz_log(#procedure, #file, #line, .Warn, nil, "core: esil condition breakpoint!\n")
@@ -111,10 +117,9 @@ step_until_instruction :: proc "contextless" (core: ^Core, argument: cstring, is
 	util.rz_interrupt_break_push(core.intr, nil, nil)
 	defer util.rz_interrupt_break_pop(core.intr)
 	for !has_stepping_ended(core) {
-		if is_x86 && is_repeated_instruction(core, debug.rz_debug_reg_get(core.dbg, "PC")) {
-			debug.rz_debug_step_over(core.dbg, 1)
-		} else {
-			debug.rz_debug_step(core.dbg, 1)
+		is_repeated := is_x86 && is_repeated_instruction(core, debug.rz_debug_reg_get(core.dbg, "PC"))
+		if !debug.rz_debug_step_advance(core.dbg, c.bool(is_repeated)) {
+			break
 		}
 		pc := debug.rz_debug_reg_get(core.dbg, "PC")
 		debug.rz_debug_reg_sync(core.dbg, REGISTER_TYPE_ANY, 0)
@@ -125,11 +130,11 @@ step_until_instruction :: proc "contextless" (core: ^Core, argument: cstring, is
 	rz_core_reg_update_flags(core)
 }
 
-// Steps the debugged program, or the emulation without one, and reads the code there.
+// Reads the code at the program counter of the debugged program, or of the emulation after a
+// step without one.
 @(private = "file")
-step_and_read :: proc "contextless" (core: ^Core, is_debugged: bool, code: []u8) -> (pc: u64, ok: bool) {
+read_next :: proc "contextless" (core: ^Core, is_debugged: bool, code: []u8) -> (pc: u64, ok: bool) {
 	if is_debugged {
-		debug.rz_debug_step(core.dbg, 1)
 		pc = debug.rz_debug_reg_get_by_role(core.dbg, debug.ROLE_PC)
 		memory := &core.dbg.iob
 		if memory.read_at == nil || !memory.read_at(memory.io, pc, raw_data(code), c.size_t(len(code))) {
@@ -189,7 +194,11 @@ rz_core_debug_step_until_optype :: proc "c" (core: ^Core, types: ^util.List) -> 
 			return true
 		}
 		code: [CODE_SIZE]u8
-		pc := step_and_read(core, is_debugged, code[:]) or_return
+		if is_debugged && !debug.rz_debug_step_advance(core.dbg, false) {
+			core.break_loop = true
+			return true
+		}
+		pc := read_next(core, is_debugged, code[:]) or_return
 		type := instruction_type_name(core, pc, code[:])
 		if type == nil {
 			return false
@@ -221,7 +230,9 @@ step_until_flag :: proc "contextless" (core: ^Core, text: cstring) {
 	util.rz_interrupt_break_push(core.intr, nil, nil)
 	defer util.rz_interrupt_break_pop(core.intr)
 	for !has_stepping_ended(core) {
-		debug.rz_debug_step(core.dbg, 1)
+		if !debug.rz_debug_step_advance(core.dbg, false) {
+			break
+		}
 		debug.rz_debug_reg_sync(core.dbg, REGISTER_TYPE_ANY, 0)
 		if item := find_flag(core, debug.rz_debug_reg_get(core.dbg, "PC"), text); item != nil {
 			cons.rz_cons_printf(core.cons, "[ 0x%08llx ] %s\n", item.offset, item.realname)
@@ -282,7 +293,7 @@ step_line :: proc "contextless" (core: ^Core) -> bool {
 	}
 	found := false
 	for !found && !util.rz_interrupt_is_breaked(core.intr) {
-		if debug.rz_debug_step(core.dbg, 1) == 0 || debug.rz_debug_is_dead(core.dbg) {
+		if !debug.rz_debug_step_advance(core.dbg, false) || debug.rz_debug_is_dead(core.dbg) {
 			break
 		}
 		addr = debug.rz_debug_reg_get(core.dbg, "PC")
@@ -334,8 +345,7 @@ rz_cmd_debug_step_cond_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 	push_debug_stop(core)
 	count: c.int
 	for !util.rz_interrupt_is_breaked(core.intr) {
-		debug.rz_debug_step(core.dbg, 1)
-		if debug.rz_debug_is_dead(core.dbg) {
+		if !debug.rz_debug_step_advance(core.dbg, false) || debug.rz_debug_is_dead(core.dbg) {
 			core.break_loop = true
 			break
 		}

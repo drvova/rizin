@@ -245,7 +245,10 @@ static int step_until(RzCore *core, ut64 addr) {
 			core->break_loop = true;
 			break;
 		}
-		rz_debug_step(core->dbg, 1);
+		if (!rz_debug_step_advance(core->dbg, false)) {
+			core->break_loop = true;
+			break;
+		}
 		off = rz_debug_reg_get(core->dbg, "PC");
 		// check breakpoint here
 	} while (off != addr);
@@ -270,7 +273,10 @@ static int step_until_esil(RzCore *core, const char *esilstr) {
 			core->break_loop = true;
 			break;
 		}
-		rz_debug_step(core->dbg, 1);
+		if (!rz_debug_step_advance(core->dbg, false)) {
+			core->break_loop = true;
+			break;
+		}
 		rz_debug_reg_sync(core->dbg, RZ_REG_TYPE_ANY, false);
 		if (rz_analysis_esil_condition(esil, esilstr)) {
 			RZ_LOG_WARN("core: esil condition breakpoint!\n");
@@ -310,10 +316,8 @@ static bool step_until_inst(RzCore *core, const char *instr, bool regex) {
 			break;
 		}
 		pc = rz_debug_reg_get(core->dbg, "PC");
-		if (is_x86 && is_repeatable_inst(core, pc)) {
-			rz_debug_step_over(core->dbg, 1);
-		} else {
-			rz_debug_step(core->dbg, 1);
+		if (!rz_debug_step_advance(core->dbg, is_x86 && is_repeatable_inst(core, pc))) {
+			break;
 		}
 		pc = rz_debug_reg_get(core->dbg, "PC");
 		rz_debug_reg_sync(core->dbg, RZ_REG_TYPE_ANY, false);
@@ -378,7 +382,10 @@ RZ_IPI bool rz_core_debug_step_until_optype(RzCore *core, RzList /*<char *>*/ *o
 				core->break_loop = true;
 				break;
 			}
-			rz_debug_step(core->dbg, 1);
+			if (!rz_debug_step_advance(core->dbg, false)) {
+				core->break_loop = true;
+				break;
+			}
 			pc = rz_debug_reg_get_by_role(core->dbg, RZ_REG_NAME_PC);
 			// 'Copy' from rz_debug_step_soft
 			if (!core->dbg->iob.read_at) {
@@ -442,7 +449,9 @@ static int step_until_flag(RzCore *core, const char *flagstr) {
 		if (rz_debug_is_dead(core->dbg)) {
 			break;
 		}
-		rz_debug_step(core->dbg, 1);
+		if (!rz_debug_step_advance(core->dbg, false)) {
+			break;
+		}
 		rz_debug_reg_sync(core->dbg, RZ_REG_TYPE_ANY, false);
 		pc = rz_debug_reg_get(core->dbg, "PC");
 		list = rz_flag_get_list(core->flags, pc);
@@ -494,7 +503,7 @@ static bool step_line(RzCore *core) {
 	}
 	bool found = false;
 	while (!found && !rz_interrupt_is_breaked(core->intr)) {
-		if (!rz_debug_step(core->dbg, 1) || rz_debug_is_dead(core->dbg)) {
+		if (!rz_debug_step_advance(core->dbg, false) || rz_debug_is_dead(core->dbg)) {
 			break;
 		}
 		off = rz_debug_reg_get(core->dbg, "PC");
@@ -1707,7 +1716,7 @@ static void do_debug_trace_calls(RzCore *core, ut64 from, ut64 to, ut64 final_ad
 		if (debug_to != UT64_MAX && !rz_debug_continue_until(dbg, debug_to)) {
 			break;
 		}
-		if (!rz_debug_step(dbg, 1)) {
+		if (!rz_debug_step_advance(dbg, false)) {
 			break;
 		}
 		debug_to = UT64_MAX;
@@ -2756,7 +2765,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_continue_mapped_io_handler(RzCore *core, int arg
 	core->dbg->trace->enabled = false;
 	rz_interrupt_break_push(core->intr, rz_core_static_debug_stop, core->dbg);
 	do {
-		if (!rz_debug_step(core->dbg, 1) || rz_debug_is_dead(core->dbg)) {
+		if (!rz_debug_step_advance(core->dbg, false) || rz_debug_is_dead(core->dbg)) {
 			break;
 		}
 		rz_debug_reg_sync(core->dbg, RZ_REG_TYPE_GPR, false);
@@ -2924,8 +2933,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_step_cond_handler(RzCore *core, int argc, const 
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
 		}
-		rz_debug_step(core->dbg, 1);
-		if (rz_debug_is_dead(core->dbg)) {
+		if (!rz_debug_step_advance(core->dbg, false) || rz_debug_is_dead(core->dbg)) {
 			core->break_loop = true;
 			break;
 		}
