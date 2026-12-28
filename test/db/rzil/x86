@@ -1519,3 +1519,21 @@ swd = 0x200
  swd: 0x0000
 EOF
 RUN
+
+NAME=x86-64 xmm8 to xmm15
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+# addsd xmm8, xmm15
+wx f2450f58c7
+ar xmm8l=0x3ff8000000000000
+ar xmm8h=0x1122334455667788
+ar xmm15l=0x4002000000000000
+aezi
+aezs 1
+ar xmm8
+EOF
+EXPECT=<<EOF
+xmm8 = 0x1122334455667788400e000000000000
+EOF
+RUN
