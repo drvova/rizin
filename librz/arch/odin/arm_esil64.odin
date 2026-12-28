@@ -496,7 +496,15 @@ access_size :: proc "contextless" (w: ^Writer, index: int) -> u32 {
 	     cs.AARCH64_INS_LDURSB,
 	     cs.AARCH64_INS_STRB,
 	     cs.AARCH64_INS_STURB,
-	     cs.AARCH64_INS_STXRB:
+	     cs.AARCH64_INS_STXRB,
+	     cs.AARCH64_INS_STLRB,
+	     cs.AARCH64_INS_STLXRB,
+	     cs.AARCH64_INS_LDAPRB,
+	     cs.AARCH64_INS_LDAPURB,
+	     cs.AARCH64_INS_LDAPURSB,
+	     cs.AARCH64_INS_LDLARB,
+	     cs.AARCH64_INS_STLURB,
+	     cs.AARCH64_INS_STLLRB:
 		return 1
 	case cs.AARCH64_INS_LDRH,
 	     cs.AARCH64_INS_LDARH,
@@ -507,9 +515,17 @@ access_size :: proc "contextless" (w: ^Writer, index: int) -> u32 {
 	     cs.AARCH64_INS_LDURSH,
 	     cs.AARCH64_INS_STRH,
 	     cs.AARCH64_INS_STURH,
-	     cs.AARCH64_INS_STXRH:
+	     cs.AARCH64_INS_STXRH,
+	     cs.AARCH64_INS_STLRH,
+	     cs.AARCH64_INS_STLXRH,
+	     cs.AARCH64_INS_LDAPRH,
+	     cs.AARCH64_INS_LDAPURH,
+	     cs.AARCH64_INS_LDAPURSH,
+	     cs.AARCH64_INS_LDLARH,
+	     cs.AARCH64_INS_STLURH,
+	     cs.AARCH64_INS_STLLRH:
 		return 2
-	case cs.AARCH64_INS_LDRSW, cs.AARCH64_INS_LDURSW:
+	case cs.AARCH64_INS_LDRSW, cs.AARCH64_INS_LDURSW, cs.AARCH64_INS_LDAPURSW:
 		return 4
 	}
 	return bits_of(w, index) / 8
@@ -595,7 +611,7 @@ store :: proc "contextless" (w: ^Writer) {
 	write_post_index(w)
 }
 
-// LDP and STP, whose operands are two registers and the memory
+// LDP, STP and similar instructions, whose operands are two registers and the memory
 @(private = "file")
 access_pair :: proc "contextless" (w: ^Writer, is_load: bool) {
 	size := access_size(w, 0)
@@ -819,23 +835,49 @@ write_instruction :: proc "contextless" (w: ^Writer) {
 	     cs.AARCH64_INS_LDAXRH,
 	     cs.AARCH64_INS_LDAR,
 	     cs.AARCH64_INS_LDARB,
-	     cs.AARCH64_INS_LDARH:
+	     cs.AARCH64_INS_LDARH,
+	     cs.AARCH64_INS_LDAPR,
+	     cs.AARCH64_INS_LDAPRB,
+	     cs.AARCH64_INS_LDAPRH,
+	     cs.AARCH64_INS_LDAPUR,
+	     cs.AARCH64_INS_LDAPURB,
+	     cs.AARCH64_INS_LDAPURH,
+	     cs.AARCH64_INS_LDLAR,
+	     cs.AARCH64_INS_LDLARB,
+	     cs.AARCH64_INS_LDLARH:
 		load(w, false)
 	case cs.AARCH64_INS_LDRSB,
 	     cs.AARCH64_INS_LDRSH,
 	     cs.AARCH64_INS_LDRSW,
 	     cs.AARCH64_INS_LDURSB,
 	     cs.AARCH64_INS_LDURSH,
-	     cs.AARCH64_INS_LDURSW:
+	     cs.AARCH64_INS_LDURSW,
+	     cs.AARCH64_INS_LDAPURSB,
+	     cs.AARCH64_INS_LDAPURSH,
+	     cs.AARCH64_INS_LDAPURSW:
 		load(w, true)
 	case cs.AARCH64_INS_STR,
 	     cs.AARCH64_INS_STRB,
 	     cs.AARCH64_INS_STRH,
 	     cs.AARCH64_INS_STUR,
 	     cs.AARCH64_INS_STURB,
-	     cs.AARCH64_INS_STURH:
+	     cs.AARCH64_INS_STURH,
+	     cs.AARCH64_INS_STLR,
+	     cs.AARCH64_INS_STLRB,
+	     cs.AARCH64_INS_STLRH,
+	     cs.AARCH64_INS_STLUR,
+	     cs.AARCH64_INS_STLURB,
+	     cs.AARCH64_INS_STLURH,
+	     cs.AARCH64_INS_STLLR,
+	     cs.AARCH64_INS_STLLRB,
+	     cs.AARCH64_INS_STLLRH:
 		store(w)
-	case cs.AARCH64_INS_STXR, cs.AARCH64_INS_STXRB, cs.AARCH64_INS_STXRH:
+	case cs.AARCH64_INS_STXR,
+	     cs.AARCH64_INS_STXRB,
+	     cs.AARCH64_INS_STXRH,
+	     cs.AARCH64_INS_STLXR,
+	     cs.AARCH64_INS_STLXRB,
+	     cs.AARCH64_INS_STLXRH:
 		// The store always succeeds.
 		util.rz_strbuf_appendf(
 			w.output,
@@ -846,9 +888,9 @@ write_instruction :: proc "contextless" (w: ^Writer) {
 			access_size(w, 1),
 		)
 		set(w)
-	case cs.AARCH64_INS_LDP:
+	case cs.AARCH64_INS_LDP, cs.AARCH64_INS_LDNP, cs.AARCH64_INS_LDIAPP:
 		access_pair(w, true)
-	case cs.AARCH64_INS_STNP, cs.AARCH64_INS_STP:
+	case cs.AARCH64_INS_STNP, cs.AARCH64_INS_STP, cs.AARCH64_INS_STILP:
 		access_pair(w, false)
 	case cs.AARCH64_INS_SUBS:
 		compare(w, 1)
