@@ -21,32 +21,20 @@ Reference_Direction :: enum {
 	To,
 }
 
-// The references from or to an address. The functions of the analysis return all references for max(u64).
-// The list is released with rz_list_free().
+// The references from or to an address, or nil. The list is released with rz_list_free().
 @(private)
 references_at :: proc "contextless" (
 	analysis: ^arch.Analysis,
 	addr: u64,
 	direction: Reference_Direction,
 ) -> ^util.List {
-	references: ^util.List
 	switch direction {
 	case .From:
-		references = arch.rz_analysis_xrefs_get_from(analysis, addr)
+		return arch.rz_analysis_xrefs_get_from(analysis, addr)
 	case .To:
-		references = arch.rz_analysis_xrefs_get_to(analysis, addr)
+		return arch.rz_analysis_xrefs_get_to(analysis, addr)
 	}
-	if addr != max(u64) || references == nil {
-		return references
-	}
-	for node := references.head; node != nil; {
-		next, reference := node.next, xref_of(node)
-		if (reference.to if direction == .To else reference.from) != addr {
-			util.rz_list_delete(references, node)
-		}
-		node = next
-	}
-	return references
+	return nil
 }
 
 // Consecutive references from the same function or flag.

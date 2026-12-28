@@ -64,7 +64,7 @@ rz_analyze_all_data_references_to_code_handler :: proc "c" (
 	argc: c.int,
 	argv: [^]cstring,
 ) -> Command_Status {
-	list := arch.rz_analysis_xrefs_get_from(core.analysis, max(u64))
+	list := arch.rz_analysis_xrefs_list(core.analysis)
 	for node := first_node(list); node != nil; node = node.next {
 		xref := xref_of(node)
 		if xref.type == .Data && io.rz_io_is_valid_offset(core.io, xref.to, 0) {
