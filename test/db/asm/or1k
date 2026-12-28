@@ -113,6 +113,8 @@ d "lf.div.d r21, r21, r21" cab5a813
 d "lf.madd.d r21, r21, r21" cab5a817
 d "l.swa r21, r21, 0xaaaa" ceb5aaaa
 d "l.swa r21, r21, 0x5555" cd55ad55
+d "l.sd r21, r21, 0xaaaa" d2b5aaaa
+d "l.sd r21, r21, 0x5555" d155ad55
 d "l.sw r21, r21, 0xaaaa" d6b5aaaa
 d "l.sw r21, r21, 0x5555" d555ad55
 d "l.sb r21, r21, 0xaaaa" dab5aaaa
