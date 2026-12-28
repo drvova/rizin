@@ -110,8 +110,7 @@ static int rz_debug_gdb_reg_read(RzDebug *dbg, int type, ut8 *buf, int size) {
 	if (!desc) {
 		return -1;
 	}
-	gdbr_read_registers(desc);
-	if (!desc->data) {
+	if (gdbr_read_registers(desc) < 0 || !desc->data) {
 		return -1;
 	}
 	// read the len of the current area
@@ -460,9 +459,10 @@ static int rz_debug_gdb_detach(RzDebug *dbg, int pid) {
 	}
 
 	if (pid <= 0 || !desc->stub_features.multiprocess) {
-		gdbr_detach(desc);
+		ret = gdbr_detach(desc);
+	} else {
+		ret = gdbr_detach_pid(desc, pid);
 	}
-	ret = gdbr_detach_pid(desc, pid);
 
 	if (dbg->pid == pid) {
 		ctx->desc = NULL;
