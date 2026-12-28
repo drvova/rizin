@@ -200,6 +200,13 @@ print_find_separator :: proc "contextless" (options: ^Find_Options) {
 	options.has_results = true
 }
 
+// Prints a member of a JSON object, which is not the first one. The text can be nil.
+print_find_member :: proc "contextless" (key, text: cstring) {
+	escaped := util.rz_str_escape_utf8_for_json(text if text != nil else "", -1)
+	defer util.free(escaped)
+	libc.printf(",\"%s\":\"%s\"", key, escaped)
+}
+
 @(private = "file")
 search_directory :: proc "contextless" (options: ^Find_Options, directory: cstring) -> bool {
 	names := util.rz_sys_dir(directory)

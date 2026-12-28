@@ -40,8 +40,16 @@ Set block size
 Search for regex matches (can be used multiple times)
 .It Fl E Ar cmd
 Execute shell command for each file found.
+When combined with
+.Fl j ,
+its output is written to stderr to preserve stdout for JSON results.
 .It Fl R Ar cmd
 Execute Rizin command for each search hit.
+When combined with
+.Fl j ,
+its output is the member
+.Dq output
+of the hit.
 .It Fl f Ar from
 Start searching from address 'from'
 .It Fl F Ar file

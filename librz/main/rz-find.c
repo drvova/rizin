@@ -155,6 +155,15 @@ static void hit_dump(RzfindContext *ctx, ut64 addr) {
 	free(dump);
 }
 
+/**
+ * \brief Print a member of a JSON object whose value is a string.
+ */
+static void print_json_member(const char *key, const char *value) {
+	char *escaped = rz_str_escape_utf8_for_json(rz_str_get(value), -1);
+	printf(",\"%s\":\"%s\"", key, rz_str_get(escaped));
+	free(escaped);
+}
+
 static int hit(RzSearchKeyword *kw, void *user, ut64 addr) {
 	RzfindContext *ctx = (RzfindContext *)user;
 	RzfindOptions *ro = ctx->opt;
@@ -173,7 +182,7 @@ static int hit(RzSearchKeyword *kw, void *user, ut64 addr) {
 	char *str = rz_strbuf_get(&sb);
 	if (ro->json) {
 		const char *type = "string";
-		printf("%s{\"offset\":%" PFMT64d ",\"type\":\"%s\",\"data\":\"%s\"}",
+		printf("%s{\"offset\":%" PFMT64d ",\"type\":\"%s\",\"data\":\"%s\"",
 			rz_str_get(ro->comma), addr, type, str);
 		ro->comma = ",";
 	} else if (ro->rad) {
@@ -188,9 +197,23 @@ static int hit(RzSearchKeyword *kw, void *user, ut64 addr) {
 			}
 		}
 	}
+	if (!ro->exec_command && ro->rizin_command && ctx->core) {
+		rz_core_seek(ctx->core, addr, true);
+		char *output = rz_core_cmd_str(ctx->core, ro->rizin_command);
+		if (ro->json) {
+			print_json_member("output", output);
+		} else if (output) {
+			printf("%s", output);
+		}
+		free(output);
+	}
+	if (ro->json) {
+		printf("}");
+	}
 	if (ro->exec_command) {
 		char *escaped = rz_str_escape_sh(ro->curfile);
-		char *command = rz_str_newf("%s \"%s\"", ro->exec_command, rz_str_get(escaped));
+		// The output of the command must not get between the JSON objects
+		char *command = rz_str_newf(ro->json ? "(%s \"%s\") 1>&2" : "%s \"%s\"", ro->exec_command, rz_str_get(escaped));
 		free(escaped);
 		// Flush buffered output before spawning the command
 		fflush(stdout);
@@ -199,18 +222,6 @@ static int hit(RzSearchKeyword *kw, void *user, ut64 addr) {
 			RZ_LOG_ERROR("Failed to execute command: %s\n", command);
 		}
 		free(command);
-		rz_strbuf_fini(&sb);
-		return 1;
-	}
-	if (ro->rizin_command && ctx->core) {
-		rz_core_seek(ctx->core, addr, true);
-		char *output = rz_core_cmd_str(ctx->core, ro->rizin_command);
-		if (output) {
-			printf("%s", output);
-			free(output);
-		}
-		rz_strbuf_fini(&sb);
-		return 1;
 	}
 	rz_strbuf_fini(&sb);
 	return 1;
@@ -255,6 +266,35 @@ static void print_bin_string(RzBinFile *bf, RzBinString *string, RzfindOptions *
 		}
 		printf("%s\n", rz_str_get(string->string));
 	}
+}
+
+static void print_import(const char *file, const RzBinImport *import, RzfindOptions *ro) {
+	if (ro->json) {
+		printf("%s{\"ordinal\":%d", rz_str_get(ro->comma), import->ordinal);
+		print_json_member("name", import->name);
+		printf("}");
+		ro->comma = ",";
+		return;
+	}
+	if (!ro->quiet) {
+		printf("File: %s\n", file);
+	}
+	printf("ordinal: %d %s\n", import->ordinal, import->name);
+}
+
+static void print_symbol(const char *file, const RzBinSymbol *symbol, RzfindOptions *ro) {
+	if (ro->json) {
+		printf("%s{\"vaddr\":%" PFMT64u ",\"paddr\":%" PFMT64u, rz_str_get(ro->comma), symbol->vaddr, symbol->paddr);
+		print_json_member("type", symbol->type);
+		print_json_member("name", symbol->name);
+		printf("}");
+		ro->comma = ",";
+		return;
+	}
+	if (!ro->quiet) {
+		printf("File: %s\n", file);
+	}
+	printf("paddr: 0x%08" PFMT64x " vaddr: 0x%08" PFMT64x " type: %s %s\n", symbol->paddr, symbol->vaddr, symbol->type, symbol->name);
 }
 
 static int show_help(const char *argv0, bool line) {
@@ -514,10 +554,7 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 				rz_pvector_foreach (imports, vec_it) {
 					import = *vec_it;
 					if (!strcmp(import->name, kw)) {
-						if (!ro->quiet && !ro->json) {
-							printf("File: %s\n", file);
-						}
-						printf("ordinal: %d %s\n", import->ordinal, kw);
+						print_import(file, import, ro);
 					}
 				}
 			}
@@ -536,10 +573,7 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 					}
 
 					if (!strcmp(symbol->name, kw)) {
-						if (!ro->quiet && !ro->json) {
-							printf("File: %s\n", file);
-						}
-						printf("paddr: 0x%08" PFMT64x " vaddr: 0x%08" PFMT64x " type: %s %s\n", symbol->paddr, symbol->vaddr, symbol->type, symbol->name);
+						print_symbol(file, symbol, ro);
 					}
 				}
 			}
