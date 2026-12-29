@@ -406,12 +406,29 @@ end:
 	return ret;
 }
 
+/**
+ * \brief Read the reply that tells why the program has stopped, and print the output that comes before it
+ * \param running Whether to wait until the program stops
+ * \return -1 on failure or if the user interrupts the running program
+ */
+static int read_stop_reply(libgdbr_t *g, bool running) {
+	do {
+		if (read_packet(g, running) < 0) {
+			return -1;
+		}
+		if (!handle_output(g)) {
+			return 0;
+		}
+	} while (!running || !g->isbreaked);
+	return -1;
+}
+
 int gdbr_stop_reason(libgdbr_t *g) {
 	int ret = -1;
 	if (!gdbr_lock_enter(g)) {
 		goto end;
 	}
-	if (!g || send_msg(g, "?") < 0 || read_packet(g, false) < 0) {
+	if (!g || send_msg(g, "?") < 0 || read_stop_reply(g, false) < 0) {
 		ret = -1;
 		goto end;
 	}
@@ -1301,17 +1318,20 @@ int send_vcont(libgdbr_t *g, const char *command, const char *thread_id) {
 	}
 
 	bed = rz_interrupt_sleep_begin(g->intr);
-	while (read_packet(g, true) < 0 && !g->isbreaked && rz_socket_is_connected(g->sock))
-		;
+	do {
+		ret = read_stop_reply(g, true);
+	} while (ret < 0 && !g->isbreaked && rz_socket_is_connected(g->sock));
 	if (g->isbreaked) {
 		g->isbreaked = false;
-		// Stop target
-		rz_socket_write(g->sock, "\x03", 1);
-		// Read the stop reason
-		if (read_packet(g, false) < 0) {
-			ret = -1;
-			goto end;
+		if (ret < 0) {
+			// Stop target
+			rz_socket_write(g->sock, "\x03", 1);
+			// Read the stop reason
+			ret = read_stop_reply(g, false);
 		}
+	}
+	if (ret < 0) {
+		goto end;
 	}
 
 	ret = handle_cont(g);

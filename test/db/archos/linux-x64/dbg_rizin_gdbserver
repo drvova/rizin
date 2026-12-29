@@ -81,3 +81,21 @@ ERROR: No such register or register type: "nosuch"
 ERROR: Failed to write registers.
 EOF
 RUN
+
+NAME=gdb client: output of the program
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py gdb-output
+EOF
+EXPECT=<<EOF
+True
+rax = 0x1122334455667788
+rip = 0x0000000000000011
+rip = 0x0000000000000011
+rax = 0x1122334455667788
+eax = 0x55667788
+[+] signal 11 aka SIGSEGV received 0
+signal=SIGSEGV
+EOF
+RUN
