@@ -4337,12 +4337,45 @@ static bool is_part_of_address(const RzAnalysisOp *op) {
 	return strstr(op->mnemonic, "immext(");
 }
 
-/** \brief Check if the number in the instruction \p op can not be an address, because the file is loaded anywhere. */
-static bool is_number_in_pie(RzCore *core, RzBinObject *bo, const RzAnalysisOp *op) {
+/// IMAGE_REL_BASED_ABSOLUTE
+#define PE_RELOC_PADDING 0
+
+/**
+ * \brief Check if the file has a relocation for each address in the code, because it can be loaded anywhere
+ *
+ * The relocations of a PE file are complete if it has any, also without ASLR. In Mach-O files the code of
+ * position independent executables and of 64 bit libraries has no absolute addresses.
+ */
+static bool has_relocs_of_addresses(RzBinObject *bo, const RzBinInfo *info) {
+	if (!info || !info->rclass) {
+		return false;
+	}
+	if (rz_str_startswith(info->rclass, "elf")) {
+		return info->has_pie;
+	}
+	if (!strcmp(info->rclass, "mach0")) {
+		return info->has_pie || (info->bits == 64 && info->type && rz_str_startswith(info->type, "Dynamically bound"));
+	}
+	if (strcmp(info->rclass, "pe") || !bo->relocs) {
+		return false;
+	}
+	for (size_t i = 0; i < bo->relocs->relocs_count; i++) {
+		if (bo->relocs->relocs[i]->type != PE_RELOC_PADDING) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/** \brief Check if the number in the instruction \p op can not be an address, because it is not relocated */
+static bool is_unrelocated_number(RzCore *core, RzBinObject *bo, const RzAnalysisOp *op) {
 	const RzBinInfo *info = bo ? rz_bin_object_get_info(bo) : NULL;
-	// PE files have relocations for such addresses
-	return info && info->has_pie && info->rclass && rz_str_startswith(info->rclass, "elf") &&
-		!rz_core_getreloc(core, op->addr, op->size);
+	if (!has_relocs_of_addresses(bo, info)) {
+		return false;
+	}
+	// The addresses of the relocations in a PE file are relative to its base
+	const ut64 base = strcmp(info->rclass, "pe") ? 0 : rz_bin_get_baddr(core->bin);
+	return !rz_core_getreloc(core, op->addr - base, op->size);
 }
 
 /** \brief Find out how \p xref uses its target. \p bo is NULL for a file without sections. */
@@ -4389,7 +4422,7 @@ static DataRefUse data_ref_use(RzCore *core, RzBinObject *bo, const RzAnalysisXR
 		case RZ_ANALYSIS_OP_TYPE_MOV:
 		case RZ_ANALYSIS_OP_TYPE_PUSH:
 		case RZ_ANALYSIS_OP_TYPE_UPUSH:
-			use = is_number && is_number_in_pie(core, bo, op) ? DATA_REF_NUMBER : DATA_REF_ADDRESS;
+			use = is_number && is_unrelocated_number(core, bo, op) ? DATA_REF_NUMBER : DATA_REF_ADDRESS;
 			break;
 		default:
 			break;
