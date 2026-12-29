@@ -22,6 +22,11 @@ typedef struct {
 	RzBinSection *_data;
 	RzBinSection *_methtype;
 	RzBinSection *_methlist;
+	RzBinSection *_classlist;
+	RzBinSection *_nlclslist;
+	RzBinSection *_catlist;
+	RzBinSection *_nlcatlist;
+	RzVector /*<ObjcMethod>*/ methods; ///< methods of all classes and categories
 } RzCoreObjc;
 
 // class_t: isa, superclass, cache, vtable, data
@@ -30,6 +35,9 @@ typedef struct {
 // Swift and the runtime have flags in the lowest bits of class_t.data
 #define OBJC2_CLASS_DATA_MASK_32 0xfffffffcULL
 #define OBJC2_CLASS_DATA_MASK_64 0x00007ffffffffff8ULL
+// category_t: name, cls, instanceMethods, classMethods
+#define OBJC2_CATEGORY_INSTANCE_METHODS_WORD 2
+#define OBJC2_CATEGORY_CLASS_METHODS_WORD    3
 // class_ro_t: three numbers, one more for the alignment of 64 bit pointers, ivarLayout, name, baseMethods
 #define OBJC2_CLASS_RO_METHODS_OFFSET_32 0x14
 #define OBJC2_CLASS_RO_METHODS_OFFSET_64 0x20
@@ -330,13 +338,22 @@ static RzCoreObjc *core_objc_new(RzCore *core) {
 			o->_methtype = s;
 		} else if (strstr(name, "__objc_methlist")) {
 			o->_methlist = s;
+		} else if (strstr(name, "__objc_classlist")) {
+			o->_classlist = s;
+		} else if (strstr(name, "__objc_nlclslist")) {
+			o->_nlclslist = s;
+		} else if (strstr(name, "__objc_catlist")) {
+			o->_catlist = s;
+		} else if (strstr(name, "__objc_nlcatlist")) {
+			o->_nlcatlist = s;
 		}
 	}
-	if (!o->_const || !o->_selrefs || ((o->_selrefs || o->_msgrefs) && !(o->_data && o->_const))) {
+	if (!o->_const || !o->_selrefs || !(o->_data || o->_classlist || o->_catlist)) {
 		free(o);
 		return NULL;
 	}
 	o->up = ht_up_new(NULL, (HtUPFreeValue)rz_vector_free);
+	rz_vector_init(&o->methods, sizeof(ObjcMethod), NULL, NULL);
 
 	return o;
 }
@@ -344,8 +361,145 @@ static RzCoreObjc *core_objc_new(RzCore *core) {
 static void core_objc_free(RzCoreObjc *o) {
 	if (o) {
 		ht_up_free(o->up);
+		rz_vector_fini(&o->methods);
 		free(o);
 	}
+}
+
+static void collect_method_list(RzCoreObjc *o, ut64 addr) {
+	ObjcMethodList list;
+	if (isInvalid(addr) || !read_method_list(o, addr, &list)) {
+		return;
+	}
+	for (ut64 at = list.first; at < list.end && !rz_interrupt_is_breaked(o->core->intr); at += list.entsize) {
+		ObjcMethod method;
+		if (!read_method(o, at, list.relative, &method)) {
+			break;
+		}
+		rz_vector_push(&o->methods, &method);
+	}
+}
+
+/** \brief Collect the methods of the class at \p addr, false if it cannot be read */
+static bool collect_class(RzCoreObjc *o, ut64 addr) {
+	const ut64 data_mask = o->word_size == 4 ? OBJC2_CLASS_DATA_MASK_32 : OBJC2_CLASS_DATA_MASK_64;
+	const ut64 methods_offset = o->word_size == 4 ? OBJC2_CLASS_RO_METHODS_OFFSET_32 : OBJC2_CLASS_RO_METHODS_OFFSET_64;
+	bool ok;
+	ut64 class_ro = readPointer(o, addr + OBJC2_CLASS_DATA_WORD * o->word_size, &ok);
+	if (!ok) {
+		return false;
+	}
+	if (isInvalid(class_ro)) {
+		return true;
+	}
+	ut64 methods = readPointer(o, (class_ro & data_mask) + methods_offset, &ok);
+	if (ok) {
+		collect_method_list(o, methods);
+	}
+	return ok;
+}
+
+/** \brief Collect the methods of the classes in a list of pointers, and of their metaclasses */
+static void collect_class_list(RzCoreObjc *o, RZ_NULLABLE const RzBinSection *list, RzSetU *visited) {
+	const ut64 size = list ? list->vsize : 0;
+	bool ok = true;
+	for (ut64 off = 0; off + o->word_size <= size && ok && !rz_interrupt_is_breaked(o->core->intr); off += o->word_size) {
+		ut64 cls = readPointer(o, list->vaddr + off, &ok);
+		if (!ok || isInvalid(cls) || rz_set_u_contains(visited, cls)) {
+			continue;
+		}
+		rz_set_u_add(visited, cls);
+		collect_class(o, cls);
+		bool is_read;
+		ut64 metaclass = readPointer(o, cls, &is_read);
+		if (is_read && isValid(metaclass)) {
+			collect_class(o, metaclass);
+		}
+	}
+}
+
+static void collect_category_list(RzCoreObjc *o, RZ_NULLABLE const RzBinSection *list, RzSetU *visited) {
+	const ut64 size = list ? list->vsize : 0;
+	bool ok = true;
+	for (ut64 off = 0; off + o->word_size <= size && ok && !rz_interrupt_is_breaked(o->core->intr); off += o->word_size) {
+		ut64 category = readPointer(o, list->vaddr + off, &ok);
+		if (!ok || isInvalid(category) || rz_set_u_contains(visited, category)) {
+			continue;
+		}
+		rz_set_u_add(visited, category);
+		static const int words[] = { OBJC2_CATEGORY_INSTANCE_METHODS_WORD, OBJC2_CATEGORY_CLASS_METHODS_WORD };
+		for (size_t i = 0; i < RZ_ARRAY_SIZE(words); i++) {
+			bool is_read;
+			ut64 methods = readPointer(o, category + words[i] * o->word_size, &is_read);
+			if (is_read) {
+				collect_method_list(o, methods);
+			}
+		}
+	}
+}
+
+/**
+ * \brief Collect the methods of all classes and categories
+ *
+ * The lists have every class, wherever it is and whatever its size is: Swift classes are longer. Without
+ * the list of classes, __objc_data is taken for an array of classes and metaclasses.
+ */
+static void collect_methods(RzCoreObjc *o) {
+	RzSetU *visited = rz_set_u_new();
+	if (!visited) {
+		return;
+	}
+	if (o->_classlist) {
+		collect_class_list(o, o->_classlist, visited);
+		collect_class_list(o, o->_nlclslist, visited);
+	} else if (o->_data) {
+		const size_t class_size = OBJC2_CLASS_WORDS * o->word_size;
+		for (ut64 off = 0; off < o->_data->vsize && !rz_interrupt_is_breaked(o->core->intr); off += class_size) {
+			if (!collect_class(o, o->_data->vaddr + off)) {
+				break;
+			}
+		}
+	}
+	collect_category_list(o, o->_catlist, visited);
+	collect_category_list(o, o->_nlcatlist, visited);
+	rz_set_u_free(visited);
+}
+
+/**
+ * \brief Add references from the users of the selectors of the methods to their code
+ * \return Number of references
+ */
+static size_t add_method_xrefs(RzCoreObjc *o) {
+	HtUU *counts = ht_uu_new();
+	if (!counts) {
+		return 0;
+	}
+	ObjcMethod *method;
+	rz_vector_foreach (&o->methods, method) {
+		ht_uu_update(counts, method->name, ht_uu_find(counts, method->name, NULL) + 1);
+	}
+	size_t total = 0;
+	rz_vector_foreach (&o->methods, method) {
+		if (rz_interrupt_is_breaked(o->core->intr)) {
+			break;
+		}
+		bool found = false;
+		ut64 selRefVA = getRefPtr(o, method->name, &found);
+		// The class is unknown at a call if more than one has a method with the name
+		if (!found || ht_uu_find(counts, method->name, NULL) > 1) {
+			continue;
+		}
+		RzList *xrefs = rz_analysis_xrefs_get_to(o->core->analysis, selRefVA);
+		RzListIter *iter;
+		RzAnalysisXRef *xref;
+		rz_list_foreach (xrefs, iter, xref) {
+			rz_analysis_xrefs_set(o->core->analysis, xref->from, method->imp, RZ_ANALYSIS_XREF_TYPE_CODE);
+			total++;
+		}
+		rz_list_free(xrefs);
+	}
+	ht_uu_free(counts);
+	return total;
 }
 
 static bool objc_find_refs(RzCore *core) {
@@ -362,52 +516,8 @@ static bool objc_find_refs(RzCore *core) {
 	const char *notify = "Parsing metadata in ObjC to find hidden xrefs";
 	rz_core_notify_begin(core, "%s", notify);
 
-	size_t total_xrefs = 0;
-	const size_t class_size = OBJC2_CLASS_WORDS * objc->word_size;
-	const ut64 data_mask = objc->word_size == 4 ? OBJC2_CLASS_DATA_MASK_32 : OBJC2_CLASS_DATA_MASK_64;
-	const ut64 methods_offset = objc->word_size == 4 ? OBJC2_CLASS_RO_METHODS_OFFSET_32 : OBJC2_CLASS_RO_METHODS_OFFSET_64;
-	bool readSuccess = true;
-	for (ut64 off = 0; off < objc->_data->vsize && readSuccess; off += class_size) {
-		if (rz_interrupt_is_breaked(core->intr)) {
-			break;
-		}
-
-		ut64 va = objc->_data->vaddr + off;
-		ut64 classRoVA = readPointer(objc, va + OBJC2_CLASS_DATA_WORD * objc->word_size, &readSuccess);
-		if (!readSuccess || isInvalid(classRoVA)) {
-			continue;
-		}
-		ut64 classMethodsVA = readPointer(objc, (classRoVA & data_mask) + methods_offset, &readSuccess);
-		if (!readSuccess || isInvalid(classMethodsVA)) {
-			continue;
-		}
-		ObjcMethodList list;
-		if (!read_method_list(objc, classMethodsVA, &list)) {
-			continue;
-		}
-		for (va = list.first; va < list.end; va += list.entsize) {
-			if (rz_interrupt_is_breaked(core->intr)) {
-				break;
-			}
-			ObjcMethod method;
-			if (!read_method(objc, va, list.relative, &method)) {
-				break;
-			}
-			bool found = false;
-			ut64 selRefVA = getRefPtr(objc, method.name, &found);
-			if (!found) {
-				continue;
-			}
-			RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, selRefVA);
-			RzListIter *iter;
-			RzAnalysisXRef *xref;
-			rz_list_foreach (xrefs, iter, xref) {
-				rz_analysis_xrefs_set(core->analysis, xref->from, method.imp, RZ_ANALYSIS_XREF_TYPE_CODE);
-				total_xrefs++;
-			}
-			rz_list_free(xrefs);
-		}
-	}
+	collect_methods(objc);
+	const size_t total_xrefs = add_method_xrefs(objc);
 	rz_core_notify_done(core, "%s", notify);
 
 	const ut64 va_selrefs = objc->_selrefs->vaddr;
