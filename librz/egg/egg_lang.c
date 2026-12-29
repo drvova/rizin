@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_egg.h>
+#include "egg_private.h"
 
 #define CTX                  egg->context
 #define EGG_LANG_DSTVAL_SIZE 4096
@@ -85,6 +86,11 @@ static void elem_append(RzEgg *egg, char c) {
 
 static void elem_terminate(RzEgg *egg) {
 	egg->lang.elem[RZ_MIN(egg->lang.elem_n, (int)sizeof(egg->lang.elem) - 1)] = '\0';
+}
+
+static void elem_clear(RzEgg *egg) {
+	egg->lang.elem[0] = '\0';
+	egg->lang.elem_n = 0;
 }
 
 static void rcc_pushstr(RzEgg *egg, char *str, int filter);
@@ -177,6 +183,7 @@ static char *find_include(const char *prefix, const char *file) {
 
 RZ_API void rz_egg_lang_init(RzEgg *egg) {
 	egg->lang.varsize = 'l';
+	egg->lang.failed = 0;
 	/* do call or inline it ? */ // BOOL
 	egg->lang.docall = 1;
 	egg->lang.line = 1;
@@ -230,6 +237,16 @@ RZ_API void rz_egg_lang_free(RzEgg *egg) {
 	}
 	RZ_FREE(egg->lang.syscallbody);
 	ZERO_FILL(egg->lang);
+}
+
+/**
+ * \brief Check if an emitter must load \p operand, which rz_egg_lang_mkvar() only gives the address of, before it can use its value
+ *
+ * This is the case for `*.var0`, `&.var0` and a size as in `.var0:1`.
+ */
+RZ_IPI bool rz_egg_lang_must_load(const char *operand) {
+	operand = skipspaces(operand);
+	return *operand == '*' || *operand == '&' || (*operand == '.' && strchr(operand, ':'));
 }
 
 RZ_API void rz_egg_lang_include_path(RzEgg *egg, const char *path) {
@@ -443,6 +460,7 @@ static void rcc_element(RzEgg *egg, char *str) {
 				}
 			}
 			egg->lang.nargs = 0;
+			egg->lang.strings_end = 0;
 			if (egg->lang.mode == GOTO) {
 				egg->lang.mode = NORMAL; // XXX
 			}
@@ -710,12 +728,14 @@ RZ_API char *rz_egg_lang_mkvar(RzEgg *egg, char *out, const char *_str, int delt
 		str++;
 		size_t slen = strlen(str);
 		len = slen > 0 ? (int)(slen - 1) : 0;
-		if (!egg->lang.stackfixed || egg->lang.stackfixed < len) {
+		// each string has 16 bytes, or more if the emitter puts a longer one on the stack
+		const int offset = RZ_MAX(egg->lang.nargs * 16, egg->lang.strings_end);
+		if (!egg->lang.stackfixed || egg->lang.stackfixed < offset + len) {
 			eprintf("WARNING: No room in the static stackframe! (%d must be %d)\n",
-				egg->lang.stackfixed, len);
+				egg->lang.stackfixed, offset + len);
 		}
 		str[len] = '\0';
-		snprintf(foo, sizeof(foo) - 1, ".fix%d", egg->lang.nargs * 16); /* XXX FIX DELTA !!!1 */
+		snprintf(foo, sizeof(foo) - 1, ".fix%d", offset);
 		char *saved_dstvar = egg->lang.dstvar;
 		egg->lang.dstvar = rz_str_dup(skipspaces(foo));
 		rcc_pushstr(egg, str, mustfilter);
@@ -1248,7 +1268,6 @@ static bool rcc_next(RzEgg *egg, int depth) {
 		if (*ptr) {
 			eq = strchr(ptr, '=');
 			if (eq) {
-				vs = egg->lang.varsize;
 				*buf = *eq = '\x00';
 				e->mathop(egg, '=', vs, '$', "0", e->regs(egg, 1));
 				// avoid situation that egg->lang.mathline starts with a single '-'
@@ -1273,6 +1292,7 @@ static bool rcc_next(RzEgg *egg, int depth) {
 				} else {
 					type = '$';
 				}
+				vs = egg->lang.varsize;
 				e->mathop(egg, '=', vs, type, e->regs(egg, 1), p);
 				free(p);
 				/*
@@ -1409,6 +1429,8 @@ static int parse_char(RzEgg *egg, char c, int depth) {
 			if (!rcc_next(egg, depth)) {
 				return EGG_LANG_ABORTED;
 			}
+			// the next statement can be on the same line
+			elem_clear(egg);
 			break;
 		case '"':
 			egg->lang.slurp = '"';
@@ -1441,6 +1463,7 @@ static int parse_char(RzEgg *egg, char c, int depth) {
 					egg->lang.nfunctions, CTX, egg->lang.nestedi[CTX]); // %s:\n", get_frame_label (0));
 			}
 			rcc_context(egg, 1);
+			elem_clear(egg);
 			break;
 		case '}':
 			if (CTX <= 0 || CTX >= (int)RZ_ARRAY_SIZE(egg->lang.nested)) {
@@ -1478,6 +1501,7 @@ static int parse_char(RzEgg *egg, char c, int depth) {
 				egg->lang.nbrackets++;
 			}
 			rcc_context(egg, -1);
+			elem_clear(egg);
 			if (CTX == 0) {
 				rz_egg_printf(egg, "\n");
 				// snprintf(str, 64, "__end_%d", egg->lang.nfunctions);

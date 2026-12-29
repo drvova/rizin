@@ -64,6 +64,8 @@ Lang :: struct {
 	pushargs:        c.int,
 	nalias:          c.int,
 	nsyscalls:       c.int,
+	// The program can't be compiled.
+	failed:          c.int,
 	conditionstr:    cstring,
 	// May be the same string as dstval.
 	syscallbody:     cstring,
@@ -102,6 +104,8 @@ Lang :: struct {
 	oc:              c.int,
 	mode:            c.int,
 	inlinectr:       c.int,
+	// End of the strings of the current call in the fixed part of the frame
+	strings_end:     c.int,
 	inlines:         [256]Inline,
 	ninlines:        c.int,
 	syscalls:        [256]Syscall_Definition,

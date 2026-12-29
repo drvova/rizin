@@ -90,7 +90,8 @@ static void emit_restore_stack(RzEgg *egg, int size) {
 }
 
 static void emit_get_while_end(RzEgg *egg, char *str, const char *ctxpush, const char *label) {
-	snprintf(str, RZ_EGG_WHILE_END_SIZE, "get_while_end (%s, %s)\n", ctxpush ? ctxpush : "", label);
+	const char xs[] = { egg->lang.varxs, '\0' };
+	snprintf(str, RZ_EGG_WHILE_END_SIZE, "get_while_end (%s%s, %s)\n", xs, ctxpush ? ctxpush : "", label);
 }
 
 static void emit_while_end(RzEgg *egg, const char *labelback) {
@@ -113,6 +114,11 @@ static void emit_trap(RzEgg *egg) {
 // TODO atoi here?
 static void emit_load_ptr(RzEgg *egg, const char *dst) {
 	rz_egg_printf(egg, "loadptr (%s)\n", dst);
+}
+
+// XXX: sz must be char
+static void emit_load(RzEgg *egg, const char *dst, int sz) {
+	rz_egg_printf(egg, "load (\"%s\", %c)\n", dst, sz);
 }
 
 static void emit_branch(RzEgg *egg, char *b, char *g, char *e, char *n, int sz, const char *dst) {
@@ -144,13 +150,17 @@ static void emit_branch(RzEgg *egg, char *b, char *g, char *e, char *n, int sz, 
 		arg++; /* for <=, >=, ... */
 	}
 	p = rz_egg_lang_mkvar(egg, str, arg, 0);
+	if (p && egg->lang.varxs) {
+		if (egg->lang.varxs == '*') {
+			emit_load(egg, p, egg->lang.varsize);
+		} else {
+			emit_load_ptr(egg, p);
+		}
+		free(p);
+		p = rz_str_dup(RZ_AX);
+	}
 	rz_egg_printf(egg, "%s (%s) => (%s)\n", op, p, dst);
 	free(p);
-}
-
-// XXX: sz must be char
-static void emit_load(RzEgg *egg, const char *dst, int sz) {
-	rz_egg_printf(egg, "load (\"%s\", %c)\n", dst, sz);
 }
 
 static void emit_mathop(RzEgg *egg, int ch, int vs, int type, const char *eq, const char *p) {

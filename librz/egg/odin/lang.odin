@@ -132,6 +132,7 @@ drop_last_of_element :: proc "contextless" (lang: ^Lang) {
 rz_egg_lang_init :: proc "c" (egg: ^Egg) {
 	lang := &egg.lang
 	lang.varsize = 'l'
+	lang.failed = 0
 	lang.docall = 1
 	lang.line = 1
 	lang.file = "stdin"
@@ -301,6 +302,8 @@ parse_code :: proc "contextless" (egg: ^Egg, character: u8, depth: int) -> Resul
 		if !finish_statement(egg, depth) {
 			return .Aborted
 		}
+		// The next statement can be on the same line.
+		clear_element(lang)
 	case '"':
 		lang.slurp = '"'
 	case '(':
@@ -308,8 +311,10 @@ parse_code :: proc "contextless" (egg: ^Egg, character: u8, depth: int) -> Resul
 		lang.slurp = ')'
 	case '{':
 		open_block(egg)
+		clear_element(lang)
 	case '}':
 		close_block(egg)
+		clear_element(lang)
 	case ':':
 		if lang.oc == '\n' || lang.oc == '}' {
 			lang.quoteline = '\n'

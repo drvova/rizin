@@ -13,6 +13,13 @@ is_variable :: proc "contextless" (text: [^]u8) -> bool {
 	return text[0] == '.' || ((text[0] == '*' || text[0] == '&') && text[1] == '.')
 }
 
+// Tells if an emitter must load an operand, which rz_egg_lang_mkvar() only gives the
+// address of, before it can use its value: `*.var0`, `&.var0` and a size as in `.var0:1`.
+must_load_operand :: proc "contextless" (operand: cstring) -> bool {
+	text := skip_spaces(([^]u8)(operand))
+	return text[0] == '*' || text[0] == '&' || (text[0] == '.' && find_character(text, ':') != nil)
+}
+
 // Returns the level of an operator, a higher one binds more tightly, or 0.
 @(private = "file")
 operator_level :: proc "contextless" (text: [^]u8) -> int {
@@ -245,19 +252,21 @@ string_operand :: proc "contextless" (egg: ^Egg, output: [^]u8, quoted: [^]u8) -
 	text := quoted[1:]
 	// The last character is the closing quote.
 	length := max(int(util.strlen(cstring(text))) - 1, 0)
-	if lang.stackfixed == 0 || int(lang.stackfixed) < length {
+	// Each string has 16 bytes, or more if the emitter puts a longer one on the stack.
+	offset := max(lang.nargs * 16, lang.strings_end)
+	if lang.stackfixed == 0 || int(lang.stackfixed) < int(offset) + length {
 		libc.fprintf(
 			libc.stderr,
 			"WARNING: No room in the static stackframe! (%d must be %d)\n",
 			lang.stackfixed,
-			c.int(length),
+			offset + c.int(length),
 		)
 	}
 	text[length] = 0
 
 	name_buffer: [32]u8 = ---
 	name := cstring(raw_data(&name_buffer))
-	util.snprintf(raw_data(&name_buffer), size_of(name_buffer), ".fix%d", lang.nargs * 16)
+	util.snprintf(raw_data(&name_buffer), size_of(name_buffer), ".fix%d", offset)
 	destination := lang.dstvar
 	lang.dstvar = util.rz_str_dup(name)
 	push_string(egg, text, quoted[0] == '"')

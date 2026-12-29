@@ -212,3 +212,109 @@ EXPECT=<<EOF
 eax = 0x00000005
 EOF
 RUN
+
+NAME=rz-gg pointers on both sides of a condition on x86, x86-64 and ARM
+FILE==
+CMDS=<<EOF
+!printf 'main@global(64) {\n  .var0 = 5;\n  .var8 = &.var0;\n  .var16 = 0;\n  .var24 = 2;\n  .var32 = &.var24;\n  while (*.var8 > *.var32) {\n    .var0 = .var0 - 1;\n    .var16 = .var16 + 1;\n    if (.var16 > 20) {\n      .var0 = 0;\n    }\n  }\n  if (.var32 == &.var24) {\n    .var16 = .var16 + 100;\n  }\n  .ret = .var16;\n}\n' | rz-gg -k linux -a x86 -b 32 - | xargs -I CODE rizin -N -q -a x86 -b 32 -c "wx CODE; aei; aeim; aeip; wv4 0x8000 @ esp; aecu 0x8000; ar eax" malloc://0x10000
+!printf 'main@global(64) {\n  .var0 = 5;\n  .var8 = &.var0;\n  .var16 = 0;\n  .var24 = 2;\n  .var32 = &.var24;\n  while (*.var8 > *.var32) {\n    .var0 = .var0 - 1;\n    .var16 = .var16 + 1;\n    if (.var16 > 20) {\n      .var0 = 0;\n    }\n  }\n  if (.var32 == &.var24) {\n    .var16 = .var16 + 100;\n  }\n  .ret = .var16;\n}\n' | rz-gg -k linux -a x86 -b 64 - | xargs -I CODE rizin -N -q -a x86 -b 64 -c "wx CODE; aei; aeim; aeip; wv8 0x8000 @ rsp; aecu 0x8000; ar rax" malloc://0x10000
+!printf 'main@global(64) {\n  .var0 = 5;\n  .var8 = &.var0;\n  .var16 = 0;\n  .var24 = 2;\n  .var32 = &.var24;\n  while (*.var8 > *.var32) {\n    .var0 = .var0 - 1;\n    .var16 = .var16 + 1;\n    if (.var16 > 20) {\n      .var0 = 0;\n    }\n  }\n  if (.var32 == &.var24) {\n    .var16 = .var16 + 100;\n  }\n  .ret = .var16;\n}\n' | rz-gg -k linux -a arm -b 32 - | xargs -I CODE rizin -N -q -a arm -b 32 -c "wx CODE; aezi; ar lr=0x8000; ar sp=0x9000; aezsu 0x8000; ar r0" malloc://0x10000
+EOF
+EXPECT=<<EOF
+eax = 0x00000067
+rax = 0x0000000000000067
+r0 = 0x00000067
+EOF
+RUN
+
+NAME=rz-gg several statements and else on one line on x86, x86-64 and ARM
+FILE==
+CMDS=<<EOF
+!printf 'main@global(64) {\n  .var0 = 5; .var8 = 6;\n  if (.var0 == 5) { .var0 = 1; .var8 = 2; } else { .var0 = 3; .var8 = 4; }\n  if (.var0 == 4) { .var16 = 10; } else { .var16 = 20; }\n  .ret = .var0 + .var8 + .var16; }\n' | rz-gg -k linux -a x86 -b 32 - | xargs -I CODE rizin -N -q -a x86 -b 32 -c "wx CODE; aei; aeim; aeip; wv4 0x8000 @ esp; aecu 0x8000; ar eax" malloc://0x10000
+!printf 'main@global(64) {\n  .var0 = 5; .var8 = 6;\n  if (.var0 == 5) { .var0 = 1; .var8 = 2; } else { .var0 = 3; .var8 = 4; }\n  if (.var0 == 4) { .var16 = 10; } else { .var16 = 20; }\n  .ret = .var0 + .var8 + .var16; }\n' | rz-gg -k linux -a x86 -b 64 - | xargs -I CODE rizin -N -q -a x86 -b 64 -c "wx CODE; aei; aeim; aeip; wv8 0x8000 @ rsp; aecu 0x8000; ar rax" malloc://0x10000
+!printf 'main@global(64) {\n  .var0 = 5; .var8 = 6;\n  if (.var0 == 5) { .var0 = 1; .var8 = 2; } else { .var0 = 3; .var8 = 4; }\n  if (.var0 == 4) { .var16 = 10; } else { .var16 = 20; }\n  .ret = .var0 + .var8 + .var16; }\n' | rz-gg -k linux -a arm -b 32 - | xargs -I CODE rizin -N -q -a arm -b 32 -c "wx CODE; aezi; ar lr=0x8000; ar sp=0x9000; aezsu 0x8000; ar r0" malloc://0x10000
+EOF
+EXPECT=<<EOF
+eax = 0x00000017
+rax = 0x0000000000000017
+r0 = 0x00000017
+EOF
+RUN
+
+NAME=rz-gg variables with a size of one byte on x86, x86-64 and ARM
+FILE==
+CMDS=<<EOF
+!printf 'main@global(64) {\n  .var0 = 0x11223344;\n  .var0:1 = 0x155;\n  .var8 = .var0:1 + 0x100;\n  if (.var0:1 == 0x55) {\n    .ret = f(.var0, .var0:1, .var8);\n  }\n}\nf@global(16) {\n  .ret = .arg0 + .arg4 + .arg8;\n}\n' | rz-gg -k linux -a x86 -b 32 - | xargs -I CODE rizin -N -q -a x86 -b 32 -c "wx CODE; aei; aeim; aeip; wv4 0x8000 @ esp; aecu 0x8000; ar eax" malloc://0x10000
+!printf 'main@global(64) {\n  .var0 = 0x11223344;\n  .var0:1 = 0x155;\n  .var8 = .var0:1 + 0x100;\n  if (.var0:1 == 0x55) {\n    .ret = f(.var0, .var0:1, .var8);\n  }\n}\nf@global(16) {\n  .ret = .arg0 + .arg8 + .arg16;\n}\n' | rz-gg -k linux -a x86 -b 64 - | xargs -I CODE rizin -N -q -a x86 -b 64 -c "wx CODE; aei; aeim; aeip; wv8 0x8000 @ rsp; aecu 0x8000; ar rax" malloc://0x10000
+!printf 'main@global(64) {\n  .var0 = 0x11223344;\n  .var0:1 = 0x155;\n  .var8 = .var0:1 + 0x100;\n  if (.var0:1 == 0x55) {\n    .ret = f(.var0, .var0:1, .var8);\n  }\n}\nf@global(16) {\n  .ret = .arg0 + .arg4 + .arg8;\n}\n' | rz-gg -k linux -a arm -b 32 - | xargs -I CODE rizin -N -q -a arm -b 32 -c "wx CODE; aezi; ar lr=0x8000; ar sp=0x9000; aezsu 0x8000; ar r0" malloc://0x10000
+EOF
+EXPECT=<<EOF
+eax = 0x112234ff
+rax = 0x00000000112234ff
+r0 = 0x112234ff
+EOF
+RUN
+
+NAME=rz-gg long strings as arguments on x86, x86-64 and ARM
+FILE==
+CMDS=<<EOF
+!printf 'main@global(64,128) {\n  .ret = f("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "12345678901234567890");\n}\nf@global(16) {\n  .var0 = .arg4 + 20;\n  .ret = *.var0;\n}\n' | rz-gg -k linux -a x86 -b 32 - | xargs -I CODE rizin -N -q -a x86 -b 32 -c "wx CODE; aei; aeim; aeip; wv4 0x8000 @ esp; aecu 0x8000; ar eax" malloc://0x10000
+!printf 'main@global(64,128) {\n  .ret = f("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "12345678901234567890");\n}\nf@global(16) {\n  .var0 = .arg8 + 20;\n  .ret = *.var0;\n}\n' | rz-gg -k linux -a x86 -b 64 - | xargs -I CODE rizin -N -q -a x86 -b 64 -c "wx CODE; aei; aeim; aeip; wv8 0x8000 @ rsp; aecu 0x8000; ar rax" malloc://0x10000
+!printf 'main@global(64,128) {\n  .ret = f("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "12345678901234567890");\n}\nf@global(16) {\n  .var0 = .arg4 + 20;\n  .ret = *.var0;\n}\n' | rz-gg -k linux -a arm -b 32 - | xargs -I CODE rizin -N -q -a arm -b 32 -c "wx CODE; aezi; ar lr=0x8000; ar sp=0x9000; aezsu 0x8000; ar r0" malloc://0x10000
+EOF
+EXPECT=<<EOF
+eax = 0x58575655
+rax = 0x31305a5958575655
+r0 = 0x58575655
+EOF
+RUN
+
+NAME=rz-gg strings which are larger than the frame
+FILE==
+CMDS=<<EOF
+!printf 'main@global(16,16) {\n  f("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");\n}\n' | rz-gg -k linux -a x86 -b 32 -
+EOF
+EXPECT=
+EXPECT_ERR=<<EOF
+WARNING: No room in the static stackframe! (16 must be 36)
+WARNING: No room in the static stackframe! (16 must be 70)
+ERROR: egg: no room for the string "abcdefghijklmnopqrstuvwxyz" in the stack frame, which needs 80 bytes
+ERROR: rz-gg: rz_egg_compile: fail
+EOF
+RUN
+
+NAME=rz-gg pointers on both sides of a condition with the trace emitter
+FILE==
+CMDS=<<EOF
+!printf 'main@global(64) {\n  while (*.var8 > *.var32) {\n    .var0:1 = 1;\n  }\n  if (.var32 == &.var24) {\n    .ret = 1;\n  }\n}\n' | rz-gg -k linux -a trace -b 64 -s - | grep -v "^#"
+EOF
+EXPECT=<<EOF
+
+.global main
+main:
+frame (64)
+arg.42.1=fp,$-16
+  __begin_0_1_0:
+load ("fp,$-40", l)
+ble (a0) => (__end_0_1_0)
+mov (a1, 0)
+mov (a1, 1)
+mov (fp,$-8, a1)
+get_while_end (*fp,$-16, __begin_0_1_0)
+  __end_0_1_0:
+arg.0.1=fp,$-40
+  __begin_0_1_1:
+loadptr (fp,$-32)
+bne (a0) => (__end_0_1_1)
+mov (a1, 0)
+mov (a1, 1)
+mov (a0, a1)
+goto (__ifelse_1_1)
+  __end_0_1_1:
+frame_end (64, 3)
+
+  __ifelse_1_1:
+goto (__end_0_1_1)
+
+EOF
+RUN
