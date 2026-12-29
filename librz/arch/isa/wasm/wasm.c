@@ -25,8 +25,11 @@ static WasmOpDef opcodes[256] = {
 	[WASM_OP_RETURN] = { "return", 1, 1 },
 	[WASM_OP_CALL] = { "call", 2, 2 },
 	[WASM_OP_CALLINDIRECT] = { "call_indirect", 3, 3 },
+	[WASM_OP_RETURNCALL] = { "return_call", 2, 2 },
+	[WASM_OP_RETURNCALLINDIRECT] = { "return_call_indirect", 3, 3 },
 	[WASM_OP_DROP] = { "drop", 1, 1 },
 	[WASM_OP_SELECT] = { "select", 1, 1 },
+	[WASM_OP_SELECTTYPED] = { "select", 3, 0 },
 	[WASM_OP_GETLOCAL] = { "get_local", 2, 2 },
 	[WASM_OP_SETLOCAL] = { "set_local", 2, 2 },
 	[WASM_OP_TEELOCAL] = { "tee_local", 2, 2 },
@@ -192,7 +195,10 @@ static WasmOpDef opcodes[256] = {
 	[WASM_OP_I32EXTEND16S] = { "i32.extend16_s", 1, 1 },
 	[WASM_OP_I64EXTEND8S] = { "i64.extend8_s", 1, 1 },
 	[WASM_OP_I64EXTEND16S] = { "i64.extend16_s", 1, 1 },
-	[WASM_OP_I64EXTEND32S] = { "i64.extend32_s", 1, 1 }
+	[WASM_OP_I64EXTEND32S] = { "i64.extend32_s", 1, 1 },
+	[WASM_OP_REFNULL] = { "ref.null", 2, 2 },
+	[WASM_OP_REFISNULL] = { "ref.is_null", 1, 1 },
+	[WASM_OP_REFFUNC] = { "ref.func", 2, 2 },
 };
 
 static WasmOpDef opcodes_threads[256] = {
@@ -607,6 +613,12 @@ RZ_IPI int wasm_asm(const char *str, unsigned char *buf, int buf_len) {
 			}
 		}
 	}
+	for (i = 0; !len && i < RZ_ARRAY_SIZE(opcodes_misc); i++) {
+		if (!strcmp(opcodes_misc[i].txt, tmp)) {
+			buf[len++] = 0xfc;
+			buf[len++] = i;
+		}
+	}
 	// Abort
 	if (len == 0) {
 		goto err;
@@ -617,6 +629,113 @@ err:
 }
 #endif
 
+typedef struct {
+	bool has_memory; ///< the index of the memory is encoded, it is 0 otherwise
+	ut32 memory;
+	ut32 align;
+	ut64 offset;
+} MemoryArgument;
+
+/**
+ * \brief Read the memory argument behind the first op->len bytes of an instruction and add its size to op->len
+ *
+ * The bit 6 of the alignment tells that the index of the memory follows. Values from 128 on are not valid.
+ */
+static bool read_memory_argument(WasmOp *op, const ut8 *buf, int buf_len, MemoryArgument *argument) {
+	*argument = (MemoryArgument){ 0 };
+	const ut8 *end = buf + buf_len;
+	size_t n = read_u32_leb128(buf + op->len, end, &argument->align);
+	if (!n) {
+		return false;
+	}
+	op->len += n;
+	argument->has_memory = argument->align >= 0x40 && argument->align < 0x80;
+	if (argument->has_memory) {
+		argument->align -= 0x40;
+		n = read_u32_leb128(buf + op->len, end, &argument->memory);
+		if (!n) {
+			return false;
+		}
+		op->len += n;
+	}
+	n = read_u64_leb128(buf + op->len, end, &argument->offset);
+	op->len += n;
+	return n;
+}
+
+static void append_memory_index(RzStrBuf *sb, const MemoryArgument *argument) {
+	if (argument->has_memory) {
+		rz_strbuf_appendf(sb, " %u", argument->memory);
+	}
+}
+
+/**
+ * \brief Tells if a number in the encoding of a value type or heap type stands for an abstract heap type
+ */
+static bool is_abstract_heap_type(st64 type) {
+	return type >= -0x17 && type <= -0xc;
+}
+
+/**
+ * \brief Append a heap type, which is the index of a type or an abstract type
+ *
+ * \return Number of read bytes or 0
+ */
+static size_t append_heap_type(RzStrBuf *sb, const ut8 *buf, const ut8 *end) {
+	st64 type;
+	const size_t n = read_i64_leb128(buf, end, &type);
+	if (!n || (type < 0 && !is_abstract_heap_type(type))) {
+		return 0;
+	}
+	if (type >= 0) {
+		rz_strbuf_appendf(sb, "%" PFMT64d, type);
+	} else if (type == -0x10) {
+		rz_strbuf_append(sb, "func");
+	} else if (type == -0x11) {
+		rz_strbuf_append(sb, "extern");
+	} else {
+		rz_strbuf_append(sb, "?");
+	}
+	return n;
+}
+
+/**
+ * \brief Append a value type: a number, vector or reference
+ *
+ * \return Number of read bytes or 0 if it is no value type
+ */
+static size_t append_value_type(RzStrBuf *sb, const ut8 *buf, const ut8 *end) {
+	if (buf >= end) {
+		return 0;
+	}
+	size_t n = 0;
+	switch (*buf) {
+	case 0x7f: rz_strbuf_append(sb, "i32"); break;
+	case 0x7e: rz_strbuf_append(sb, "i64"); break;
+	case 0x7d: rz_strbuf_append(sb, "f32"); break;
+	case 0x7c: rz_strbuf_append(sb, "f64"); break;
+	case 0x7b: rz_strbuf_append(sb, "v128"); break;
+	case 0x70: rz_strbuf_append(sb, "funcref"); break;
+	case 0x6f: rz_strbuf_append(sb, "externref"); break;
+	case 0x63: // may be null
+	case 0x64:
+		rz_strbuf_append(sb, *buf == 0x63 ? "(ref null " : "(ref ");
+		n = append_heap_type(sb, buf + 1, end);
+		if (!n) {
+			return 0;
+		}
+		rz_strbuf_append(sb, ")");
+		break;
+	default:
+		if (!is_abstract_heap_type(*buf - 0x80)) {
+			return 0;
+		}
+		rz_strbuf_append(sb, "?");
+		break;
+	}
+	return 1 + n;
+}
+
 // disassemble an instruction from the given buffer.
 RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 	RzStrBuf *sb = rz_strbuf_new("");
@@ -625,7 +744,7 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		goto err;
 	}
 	int id = buf[0];
-	if (id <= WASM_OP_I64EXTEND32S) {
+	if (id <= WASM_OP_REFFUNC) {
 		op->type = WASM_TYPE_OP_CORE;
 		op->op.core = id;
 		op->len = 1;
@@ -765,6 +884,7 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		case WASM_OP_I64EXTEND8S:
 		case WASM_OP_I64EXTEND16S:
 		case WASM_OP_I64EXTEND32S:
+		case WASM_OP_REFISNULL:
 		case WASM_OP_END: {
 			rz_strbuf_set(sb, opdef->txt);
 		} break;
@@ -776,34 +896,49 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 			if (!(n > 0 && n < buf_len)) {
 				goto err;
 			}
-			// The value types are negative numbers, others are the index of a function type.
-			switch (-(st64)val) {
-			case RZ_BIN_WASM_VALUETYPE_EMPTY:
-				rz_strbuf_set(sb, opdef->txt);
-				break;
-			case RZ_BIN_WASM_VALUETYPE_i32:
-				rz_strbuf_setf(sb, "%s (result i32)", opdef->txt);
-				break;
-			case RZ_BIN_WASM_VALUETYPE_i64:
-				rz_strbuf_setf(sb, "%s (result i64)", opdef->txt);
-				break;
-			case RZ_BIN_WASM_VALUETYPE_f32:
-				rz_strbuf_setf(sb, "%s (result f32)", opdef->txt);
-				break;
-			case RZ_BIN_WASM_VALUETYPE_f64:
-				rz_strbuf_setf(sb, "%s (result f64)", opdef->txt);
-				break;
-			case RZ_BIN_WASM_VALUETYPE_v128:
-				rz_strbuf_setf(sb, "%s (result v128)", opdef->txt);
-				break;
-			default:
-				rz_strbuf_setf(sb, "%s (result ?)", opdef->txt);
-				break;
+			// The value types are negative numbers with one byte, others are the index of a function type.
+			rz_strbuf_set(sb, opdef->txt);
+			if (val != -RZ_BIN_WASM_VALUETYPE_EMPTY) {
+				rz_strbuf_append(sb, " (result ");
+				if (val >= 0 || n > 1) {
+					rz_strbuf_append(sb, "?");
+				} else if (!(n = append_value_type(sb, buf + 1, buf + buf_len))) {
+					goto err;
+				}
+				rz_strbuf_append(sb, ")");
+			}
+			op->len += n;
+		} break;
+		case WASM_OP_SELECTTYPED: {
+			ut32 count;
+			size_t n = read_u32_leb128(buf + 1, buf + buf_len, &count);
+			if (!n) {
+				goto err;
+			}
+			op->len += n;
+			rz_strbuf_setf(sb, "%s (result", opdef->txt);
+			for (ut32 i = 0; i < count; i++) {
+				rz_strbuf_append(sb, " ");
+				n = append_value_type(sb, buf + op->len, buf + buf_len);
+				if (!n) {
+					goto err;
+				}
+				op->len += n;
+			}
+			rz_strbuf_append(sb, ")");
+		} break;
+		case WASM_OP_REFNULL: {
+			rz_strbuf_setf(sb, "%s ", opdef->txt);
+			size_t n = append_heap_type(sb, buf + 1, buf + buf_len);
+			if (!n) {
+				goto err;
 			}
 			op->len += n;
 		} break;
 		case WASM_OP_BR:
 		case WASM_OP_BRIF:
+		case WASM_OP_RETURNCALL:
+		case WASM_OP_REFFUNC:
 		case WASM_OP_CALL: {
 			ut32 val = 0;
 			size_t n = read_u32_leb128(buf + 1, buf + buf_len, &val);
@@ -847,19 +982,19 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 			}
 			break;
 		}
+		case WASM_OP_RETURNCALLINDIRECT:
 		case WASM_OP_CALLINDIRECT: {
-			ut32 val = 0, reserved = 0;
+			ut32 val = 0, table = 0;
 			size_t n = read_u32_leb128(buf + 1, buf + buf_len, &val);
 			if (!(n > 0 && n < buf_len)) {
 				goto err;
 			}
 			op->len += n;
-			n = read_u32_leb128(buf + op->len, buf + buf_len, &reserved);
-			if (!(n == 1 && op->len + n <= buf_len)) {
+			n = read_u32_leb128(buf + op->len, buf + buf_len, &table);
+			if (!n) {
 				goto err;
 			}
-			reserved &= 0x1;
-			rz_strbuf_setf(sb, "%s %u %u", opdef->txt, val, reserved);
+			rz_strbuf_setf(sb, "%s %u %u", opdef->txt, val, table);
 			op->len += n;
 		} break;
 		case WASM_OP_GETLOCAL:
@@ -900,28 +1035,22 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		case WASM_OP_I64STORE8:
 		case WASM_OP_I64STORE16:
 		case WASM_OP_I64STORE32: {
-			ut32 flag = 0, offset = 0;
-			size_t n = read_u32_leb128(buf + 1, buf + buf_len, &flag);
-			if (!(n > 0 && n < buf_len)) {
+			MemoryArgument memory;
+			if (!read_memory_argument(op, buf, buf_len, &memory)) {
 				goto err;
 			}
-			op->len += n;
-			n = read_u32_leb128(buf + op->len, buf + buf_len, &offset);
-			if (!(n > 0 && op->len + n <= buf_len)) {
-				goto err;
-			}
-			rz_strbuf_setf(sb, "%s %u %u", opdef->txt, flag, offset);
-			op->len += n;
+			rz_strbuf_set(sb, opdef->txt);
+			append_memory_index(sb, &memory);
+			rz_strbuf_appendf(sb, " %u %" PFMT64u, memory.align, memory.offset);
 		} break;
 		case WASM_OP_CURRENTMEMORY:
 		case WASM_OP_GROWMEMORY: {
-			ut32 reserved = 0;
-			size_t n = read_u32_leb128(buf + 1, buf + buf_len, &reserved);
-			if (!(n == 1 && n < buf_len)) {
+			ut32 memory = 0;
+			size_t n = read_u32_leb128(buf + 1, buf + buf_len, &memory);
+			if (!n) {
 				goto err;
 			}
-			reserved &= 0x1;
-			rz_strbuf_setf(sb, "%s %d", opdef->txt, reserved);
+			rz_strbuf_setf(sb, "%s %u", opdef->txt, memory);
 			op->len += n;
 		} break;
 		case WASM_OP_I32CONST: {
@@ -1046,18 +1175,13 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		case WASM_OP_I64ATOMICRMW8UCMPXCHG:
 		case WASM_OP_I64ATOMICRMW16UCMPXCHG:
 		case WASM_OP_I64ATOMICRMW32UCMPXCHG: {
-			ut32 flag = 0, offset = 0;
-			size_t n = read_u32_leb128(buf + 2, buf + buf_len, &flag);
-			if (!(n > 0 && n < buf_len)) {
+			MemoryArgument memory;
+			if (!read_memory_argument(op, buf, buf_len, &memory)) {
 				goto err;
 			}
-			op->len += n;
-			n = read_u32_leb128(buf + op->len, buf + buf_len, &offset);
-			if (!(n > 0 && op->len + n <= buf_len)) {
-				goto err;
-			}
-			rz_strbuf_setf(sb, "%s %u %u", opdef->txt, flag, offset);
-			op->len += n;
+			rz_strbuf_set(sb, opdef->txt);
+			append_memory_index(sb, &memory);
+			rz_strbuf_appendf(sb, " %u %" PFMT64u, memory.align, memory.offset);
 		} break;
 		case WASM_OP_ATOMICFENCE:
 			// The byte is reserved for the memory order.
@@ -1124,18 +1248,12 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		const SimdOpDef *opdef = &opcodes_simd[simdop];
 		rz_strbuf_set(sb, opdef->txt);
 		if (opdef->operands == SIMD_MEMORY || opdef->operands == SIMD_MEMORY_AND_LANE) {
-			ut32 align = 0, offset = 0;
-			n = read_u32_leb128(buf + op->len, buf + buf_len, &align);
-			if (!n) {
+			MemoryArgument memory;
+			if (!read_memory_argument(op, buf, buf_len, &memory)) {
 				goto err;
 			}
-			op->len += n;
-			n = read_u32_leb128(buf + op->len, buf + buf_len, &offset);
-			if (!n) {
-				goto err;
-			}
-			op->len += n;
-			rz_strbuf_appendf(sb, " o:%u a:2^%u", offset, align);
+			append_memory_index(sb, &memory);
+			rz_strbuf_appendf(sb, " o:%" PFMT64u " a:2^%u", memory.offset, memory.align);
 		}
 		if (opdef->operands == SIMD_LANE || opdef->operands == SIMD_MEMORY_AND_LANE) {
 			if (buf_len <= op->len) {

@@ -182,3 +182,76 @@ jump: 0x0000000c
 fail: 0x00000002
 EOF
 RUN
+
+NAME=wasm tail calls and references of functions
+FILE=bins/wasm/callindirect.wasm
+CMDS=<<EOF
+e io.cache=true
+wx 120301 @ 0xa3
+ao 1 @ 0xa3~type
+ao 1 @ 0xa3~jump
+ao 1 @ 0xa3~fail
+wx 130000 @ 0xa3
+ao 1 @ 0xa3~type
+ao 1 @ 0xa3~jump
+ao 1 @ 0xa3~fail
+wx d20301 @ 0xa3
+ao 1 @ 0xa3~type
+ao 1 @ 0xa3~ptr
+wx d07001 @ 0xa3
+ao 1 @ 0xa3~type
+wx d1 @ 0xa3
+ao 1 @ 0xa3~type
+wx 1c017f @ 0xa3
+ao 1 @ 0xa3~type
+ao 1 @ 0xa3~size
+EOF
+EXPECT=<<EOF
+type: call
+jump: 0x000000a9
+fail: 0x000000a5
+type: ucall
+fail: 0x000000a6
+type: lea
+ptr: 0x000000a9
+refptr: 0
+type: mov
+type: cmp
+type: unk
+size: 3
+EOF
+RUN
+
+NAME=wasm br over a typed select and a tail call
+FILE=malloc://128
+CMDS=<<EOF
+e asm.arch=wasm
+wx 0c001c01640b120b0b0b
+ao 1 @ 0~jump
+wx 0c00d00b0b0b @ 0x20
+ao 1 @ 0x20~jump
+EOF
+EXPECT=<<EOF
+jump: 0x00000008
+jump: 0x00000024
+EOF
+RUN
+
+NAME=wasm tail call with the name of the function
+FILE=bins/wasm/callindirect.wasm
+CMDS=<<EOF
+e io.cache=true
+e scr.color=0
+wx 120301 @ 0xa3
+pd 1 @ 0xa3
+afl~0x000000a1
+af @ 0xa1
+afl~0x000000a1
+axl~0xa3
+EOF
+EXPECT=<<EOF
+            0x000000a3      return_call sym.fcn.3                      ; 0xa9 ; " "
+0x000000a1    1 6            sym.fcn.2
+                             sym.fcn.2+2 0xa3 ->      CALL -> 0xa9 sym.fcn.3
+EOF
+RUN

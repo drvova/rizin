@@ -26,10 +26,13 @@ typedef enum {
 	// Call operators
 	WASM_OP_CALL = 0x10,
 	WASM_OP_CALLINDIRECT,
+	WASM_OP_RETURNCALL,
+	WASM_OP_RETURNCALLINDIRECT,
 
 	// Parametric operators
 	WASM_OP_DROP = 0x1a,
 	WASM_OP_SELECT,
+	WASM_OP_SELECTTYPED,
 
 	// Variable access
 	WASM_OP_GETLOCAL = 0x20,
@@ -210,6 +213,11 @@ typedef enum {
 	WASM_OP_I64EXTEND8S,
 	WASM_OP_I64EXTEND16S,
 	WASM_OP_I64EXTEND32S,
+
+	// Reference operators
+	WASM_OP_REFNULL = 0xd0,
+	WASM_OP_REFISNULL,
+	WASM_OP_REFFUNC,
 
 } WasmOpCodes;
 

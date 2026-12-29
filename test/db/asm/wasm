@@ -338,3 +338,36 @@ d "table.size 1" fc1001
 d "table.fill 1" fc1101
 d "memory.fill 0" fc8b0000
 d "atomic.fence" fe0300
+d "select (result i32)" 1c017f
+d "select (result funcref)" 1c0170
+d "select (result (ref null extern))" 1c01636f
+d "select (result (ref 5))" 1c016405
+d "select (result ?)" 1c016e
+d "block (result funcref)" 0270
+d "block (result externref)" 026f
+d "block (result (ref null func))" 026370
+d "ref.null func" d070
+d "ref.null extern" d06f
+d "ref.null 5" d005
+d "ref.null ?" d06e
+d "ref.is_null" d1
+d "ref.func 5" d205
+d "return_call 3" 1203
+d "return_call_indirect 1 2" 130102
+d "call_indirect 0 2" 110002
+d "call_indirect 0 128" 11008001
+d "i32.load 1 1 4" 28410104
+d "i64.store32 128 2 4" 3e42800104
+d "i32.load 1 4294967296" 28018080808010
+d "i32.load 1 1 0" 28c1000100
+d "current_memory 1" 3f01
+d "grow_memory 2" 4002
+d "current_memory 128" 3f8001
+d "v128.load 2 o:4 a:2^1" fd00410204
+d "v128.load8_lane 1 o:8 a:2^3 2" fd5443010802
+d "i32.atomic.load 1 2 4" fe10420104
+a "memory.copy" fc0a
+a "i32.trunc_sat_f32_s" fc00
+a "table.fill" fc11
+a "return_call" 12
+a "ref.is_null" d1

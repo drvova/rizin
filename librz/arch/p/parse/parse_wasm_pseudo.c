@@ -28,12 +28,14 @@ static char *get_fcn_name(RzAnalysis *analysis, ut32 fcn_id) {
 static bool subvar(RzParse *p, RzAnalysisFunction *f, RzAnalysisOp *op, char *data, char *str, int len) {
 	char *fcn_name = NULL;
 	str[0] = 0;
-	if (!strncmp(data, "call ", 5)) {
-		ut32 fcn_id = (ut32)rz_num_get(NULL, data + 5);
+	const char *name = rz_str_startswith(data, "return_call ") ? "return_call" : "call";
+	const size_t name_len = strlen(name);
+	if (!strncmp(data, name, name_len) && data[name_len] == ' ') {
+		ut32 fcn_id = (ut32)rz_num_get(NULL, data + name_len + 1);
 		if (!(fcn_name = get_fcn_name(p->analb.analysis, fcn_id))) {
 			return false;
 		}
-		snprintf(str, len, "call sym.%s", fcn_name);
+		snprintf(str, len, "%s sym.%s", name, fcn_name);
 		free(fcn_name);
 		return true;
 	}
