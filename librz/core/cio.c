@@ -281,6 +281,15 @@ RZ_IPI RZ_BORROW ut8 *rz_core_block_get(RZ_NONNULL RzCore *core) {
 	return core->block;
 }
 
+/**
+ * \brief Reads like rz_io_read_at_mapped(), but fills the bytes which are not mapped also without io.ff
+ */
+RZ_IPI bool rz_core_read_filled(RZ_NONNULL RzCore *core, ut64 addr, RZ_OUT RZ_NONNULL ut8 *buf, size_t len) {
+	rz_return_val_if_fail(core && buf, false);
+	memset(buf, core->io->Oxff, len);
+	return rz_io_read_at_mapped(core->io, addr, buf, len);
+}
+
 RZ_API int rz_core_is_valid_offset(RZ_NONNULL RzCore *core, ut64 offset) {
 	rz_return_val_if_fail(core, -1);
 	return rz_io_is_valid_offset(core->io, offset, 0);

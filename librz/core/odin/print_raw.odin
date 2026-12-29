@@ -7,7 +7,6 @@ package rz_core
 import "core:c"
 import config "rz:config/odin"
 import cons "rz:cons/odin"
-import io "rz:io/odin"
 import util "rz:util/odin"
 
 @(private = "file")
@@ -32,7 +31,7 @@ print_raw :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring, sto
 		return .Error
 	}
 	defer util.free(data)
-	if io.rz_io_read_at_mapped(core.io, core.offset, data, c.size_t(length)) {
+	if read_filled(core, core.offset, data, c.size_t(length)) {
 		if stops_at_nil {
 			length = i64(util.rz_str_nlen(data, c.size_t(length)))
 		}

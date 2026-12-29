@@ -315,7 +315,7 @@ static RZ_OWN ut8 *copy_bytes(RzCore *core, ut64 addr, st64 len, bool use_block)
 	if (use_block && addr == core->offset && len <= core->blocksize) {
 		memcpy(bytes, rz_core_block_get(core), len);
 	} else {
-		rz_io_read_at_mapped(core->io, addr, bytes, len);
+		rz_core_read_filled(core, addr, bytes, len);
 	}
 	return bytes;
 }
@@ -1489,7 +1489,7 @@ static void func_walk_blocks(RzCore *core, RzAnalysisFunction *f, bool fromHere,
 				RZ_LOG_ERROR("core: cannot allocate %" PFMT64u " byte(s)\n", b->size);
 				break;
 			}
-			rz_io_read_at_mapped(core->io, b->addr, buf, b->size);
+			rz_core_read_filled(core, b->addr, buf, b->size);
 			rz_core_print_disasm_json(core, b->addr, buf, b->size, 0, state->d.pj);
 			free(buf);
 		}
@@ -2480,7 +2480,7 @@ RZ_IPI RzCmdStatus rz_print_hexdump_function_handler(RzCore *core, int argc, con
 			core->print->flags = old_flags;
 			return RZ_CMD_STATUS_ERROR;
 		}
-		rz_io_read_at_mapped(core->io, b->addr, buf, b->size);
+		rz_core_read_filled(core, b->addr, buf, b->size);
 		rz_core_print_hexdump(core, b->addr, buf, b->size, 0, 16, 0);
 		free(buf);
 	}
@@ -2771,7 +2771,7 @@ static void disassembly_as_table(RzTable *t, RzCore *core, ut64 addr, int n_inst
 			rz_analysis_op_free(op);
 			break;
 		}
-		rz_io_read_at_mapped(core->io, offset, buffer, op->size);
+		rz_core_read_filled(core, offset, buffer, op->size);
 		char *bytes = rz_hex_bin2strdup(buffer, op->size);
 		free(buffer);
 		RzFlagItem *flag = rz_flag_get_i(core->flags, offset);
@@ -2950,7 +2950,7 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_all_possible_opcodes_treeview_handler(RzCo
 	ut8 buffer[TREEVIEW_N_BYTES];
 	RzPVector *vec = NULL;
 	RzCmdStatus res = RZ_CMD_STATUS_OK;
-	if (!rz_io_read_at_mapped(core->io, core->offset, buffer, TREEVIEW_N_BYTES)) {
+	if (!rz_core_read_filled(core, core->offset, buffer, TREEVIEW_N_BYTES)) {
 		goto fail;
 	}
 	vec = rz_core_disasm_all_possible_opcodes(core, buffer, core->offset, TREEVIEW_N_BYTES);
@@ -2993,7 +2993,7 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_basic_block_handler(RzCore *core, int argc
 		RZ_LOG_ERROR("Cannot allocate buffer\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_io_read_at_mapped(core->io, b->addr, block, b->size);
+	rz_core_read_filled(core, b->addr, block, b->size);
 	RzCoreDisasmOptions disasm_options = {
 		.cbytes = 2,
 	};
@@ -3029,7 +3029,7 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_basic_block_as_text_json_handler(RzCore *c
 		RZ_LOG_ERROR("Cannot allocate buffer\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	rz_io_read_at_mapped(core->io, b->addr, block, b->size);
+	rz_core_read_filled(core, b->addr, block, b->size);
 	RzCoreDisasmOptions disasm_options = {
 		.cbytes = 2,
 	};
@@ -3100,7 +3100,7 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_function_handler(RzCore *core, int argc, c
 		return RZ_CMD_STATUS_ERROR;
 	}
 
-	(void)rz_io_read_at_mapped(core->io, start, bytes, size);
+	(void)rz_core_read_filled(core, start, bytes, size);
 	RzCoreDisasmOptions disasm_options = {
 		.cbytes = 1,
 		.function = function,
@@ -3525,7 +3525,7 @@ static bool core_walk_function_blocks(RzCore *core, RzAnalysisFunction *f, RzCmd
 				ok = false;
 				break;
 			}
-			(void)rz_io_read_at_mapped(core->io, b->addr, buf, b->size);
+			(void)rz_core_read_filled(core, b->addr, buf, b->size);
 			rz_core_print_disasm_json_il(core, b->addr, buf, b->size, 0, state->d.pj);
 			free(buf);
 		}
@@ -4805,7 +4805,7 @@ static void analysis_stats_entropy_info(RzCore *core, RzCoreAnalysisStats *as, u
 	if (!blockptr) {
 		return;
 	}
-	if (rz_io_read_at_mapped(core->io, at, blockptr, (ate - at))) {
+	if (rz_core_read_filled(core, at, blockptr, (ate - at))) {
 		ut8 entropy = (ut8)(rz_hash_entropy_fraction(blockptr, (ate - at)) * 255);
 		entropy = 9 * entropy / 200; // normalize entropy from 0 to 9
 		if (use_color) {
@@ -5799,7 +5799,7 @@ static RzCmdStatus print_histogram_metric(RzCore *core, int argc, const char **a
 	rz_interrupt_break_push(core->intr, NULL, NULL);
 	for (size_t i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
-		rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize);
+		rz_core_read_filled(core, off, tmp, brange->blocksize);
 		fdata[i] = spec->fn(tmp, brange->blocksize);
 	}
 	free(tmp);
@@ -5898,7 +5898,7 @@ static bool print_rising_and_falling_entropy_table(RzCore *core, RzCmdStateOutpu
 	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_NUMBER, "entropy_value");
 	for (int i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 off = brange->from + (brange->blocksize * (i));
-		if (!rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize))
+		if (!rz_core_read_filled(core, off, tmp, brange->blocksize))
 			return false;
 		double data = rz_hash_entropy_fraction(tmp, brange->blocksize);
 		// reseting flag if goes above falling threshold and below rising threshold
@@ -5932,7 +5932,7 @@ static bool print_rising_and_falling_entropy_JSON(RzCore *core, RzCmdStateOutput
 	pj_a(pj);
 	for (int i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 off = brange->from + (brange->blocksize * (i));
-		if (!rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize))
+		if (!rz_core_read_filled(core, off, tmp, brange->blocksize))
 			return false;
 		double data = rz_hash_entropy_fraction(tmp, brange->blocksize);
 		// reseting flag if goes above falling threshold and below rising threshold
@@ -5980,7 +5980,7 @@ static bool print_rising_and_falling_entropy_quiet(RzCore *core, CoreBlockRange 
 	st8 lastEdge = 0;
 	for (int i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 off = brange->from + (brange->blocksize * (i));
-		if (!rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize)) {
+		if (!rz_core_read_filled(core, off, tmp, brange->blocksize)) {
 			rz_strbuf_free(buf);
 			return false;
 		}
@@ -6022,7 +6022,7 @@ static bool print_rising_and_falling_entropy_standard(RzCore *core, CoreBlockRan
 	st8 lastEdge = 0;
 	for (int i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 off = brange->from + (brange->blocksize * (i));
-		if (!rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize)) {
+		if (!rz_core_read_filled(core, off, tmp, brange->blocksize)) {
 			rz_strbuf_free(buf);
 			return false;
 		}
@@ -6064,7 +6064,7 @@ static bool print_rising_and_falling_entropy_long(RzCore *core, CoreBlockRange *
 	st8 lastEdge = 0;
 	for (int i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 off = brange->from + (brange->blocksize * (i));
-		if (!rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize)) {
+		if (!rz_core_read_filled(core, off, tmp, brange->blocksize)) {
 			rz_strbuf_free(buf);
 			return false;
 		}
@@ -6314,7 +6314,7 @@ static RzCmdStatus print_histogram_0x00(RzCore *core, int argc, const char **arg
 	for (size_t i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		int k = 0;
 		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
-		rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize);
+		rz_core_read_filled(core, off, tmp, brange->blocksize);
 		for (size_t j = k = 0; j < brange->blocksize; j++) {
 			if (!tmp[j]) {
 				k++;
@@ -6387,7 +6387,7 @@ static RzCmdStatus print_histogram_0xff(RzCore *core, int argc, const char **arg
 	for (size_t i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		int k = 0;
 		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
-		rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize);
+		rz_core_read_filled(core, off, tmp, brange->blocksize);
 		for (size_t j = k = 0; j < brange->blocksize; j++) {
 			if (tmp[j] == 0xff) {
 				k++;
@@ -6460,7 +6460,7 @@ static RzCmdStatus print_histogram_printable(RzCore *core, int argc, const char 
 	for (size_t i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		int k = 0;
 		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
-		rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize);
+		rz_core_read_filled(core, off, tmp, brange->blocksize);
 		for (size_t j = k = 0; j < brange->blocksize; j++) {
 			if (IS_PRINTABLE(tmp[j])) {
 				k++;
@@ -6534,7 +6534,7 @@ static RzCmdStatus print_histogram_z(RzCore *core, int argc, const char **argv, 
 	for (size_t i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		int k = 0;
 		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
-		rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize);
+		rz_core_read_filled(core, off, tmp, brange->blocksize);
 		for (size_t j = k = 0; j < brange->blocksize; j++) {
 			if (IS_PRINTABLE(tmp[j])) {
 				if ((j + 1) < brange->blocksize && tmp[j + 1] == 0) {
@@ -6802,7 +6802,7 @@ static RzCmdStatus printraw(RzCore *core, int argc, const char **argv, bool stop
 		RZ_LOG_ERROR("core: cannot allocate %" PFMT64d " byte(s)\n", len);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	if (rz_io_read_at_mapped(core->io, core->offset, data, len)) {
+	if (rz_core_read_filled(core, core->offset, data, len)) {
 		if (stop_at_null) {
 			len = rz_str_nlen((const char *)data, len);
 		}

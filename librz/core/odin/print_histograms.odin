@@ -224,7 +224,7 @@ measure_parts :: proc "contextless" (core: ^Core, data: []u8, range: Block_Range
 		if util.rz_interrupt_is_breaked(core.intr) {
 			break
 		}
-		io.rz_io_read_at_mapped(core.io, block_start(range, i), block, c.size_t(range.size))
+		read_filled(core, block_start(range, i), block, c.size_t(range.size))
 		bytes := block[:range.size]
 		count := count_string_bytes(bytes, &run) if measure == .Strings else count_bytes(bytes, measure)
 		value = u8(min(256 * i64(count) / i64(range.size), 255))
@@ -417,7 +417,7 @@ metric_values :: proc "contextless" (core: ^Core, range: Block_Range, metric: ^M
 		if util.rz_interrupt_is_breaked(core.intr) {
 			break
 		}
-		io.rz_io_read_at_mapped(core.io, block_start(range, i), block, c.size_t(range.size))
+		read_filled(core, block_start(range, i), block, c.size_t(range.size))
 		value = metric.measure(block, u64(range.size))
 	}
 	return values

@@ -141,3 +141,36 @@ EXPECT=<<EOF
 [255,255,255,255,255,255,255,255]
 EOF
 RUN
+
+NAME=print commands show the fill byte for unmapped memory without io.ff
+FILE=malloc://0x10
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e io.ff=false
+b 4
+p8 @ 0x20
+pxj 4 @ 0xe
+pxwj 8 @ 0xc
+px 4 @ 0xe~?
+pxr 8 @ 0x20~[1]
+pi 2 @ 0xf
+pI 2 @ 0x20
+pie 2 @ 0x20
+e io.va=false
+p8 @ 0x20
+EOF
+EXPECT=<<EOF
+ffffffff
+[0,0,255,255]
+[0,4294967295]
+2
+0xffffffffffffffff
+add bh, bh
+invalid
+invalid
+invalid
+0x00000020 
+0x00000021 
+ffffffff
+EOF
+RUN

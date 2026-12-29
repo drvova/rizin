@@ -8,7 +8,6 @@ import "core:c"
 import arch "rz:arch/odin"
 import config "rz:config/odin"
 import cons "rz:cons/odin"
-import io "rz:io/odin"
 import util "rz:util/odin"
 
 @(private)
@@ -127,7 +126,7 @@ add_blocks :: proc "contextless" (
 			return false
 		}
 		defer util.free(bytes)
-		io.rz_io_read_at_mapped(core.io, block.addr, bytes, c.size_t(block.size))
+		read_filled(core, block.addr, bytes, c.size_t(block.size))
 		if listing == .Full {
 			rz_core_print_disasm_json_il(core, block.addr, bytes, c.int(block.size), 0, pj)
 		} else {

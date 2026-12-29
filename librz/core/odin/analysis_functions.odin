@@ -44,7 +44,7 @@ rz_core_analysis_op :: proc "c" (core: ^Core, addr: u64, mask: c.int) -> ^arch.A
 		addr + 16 < core.offset + u64(core.blocksize)
 	if is_in_block {
 		data = loaded_block(core)[delta:core.blocksize]
-	} else if !io.rz_io_read_at_mapped(core.io, addr, &buffer[0], len(buffer)) {
+	} else if !read_filled(core, addr, &buffer[0], len(buffer)) {
 		arch.rz_analysis_op_free(op)
 		return nil
 	}

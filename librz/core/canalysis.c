@@ -1096,7 +1096,7 @@ RZ_API RzAnalysisOp *rz_core_analysis_op(RzCore *core, ut64 addr, int mask) {
 			goto err_op;
 		}
 	} else {
-		if (!rz_io_read_at_mapped(core->io, addr, buf, sizeof(buf))) {
+		if (!rz_core_read_filled(core, addr, buf, sizeof(buf))) {
 			goto err_op;
 		}
 		ptr = buf;

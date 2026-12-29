@@ -72,6 +72,7 @@ read_instructions :: proc "contextless" (core: ^Core, addr: u64, size: int) -> [
 		report_error("Failed to alloc memory.\n")
 		return nil
 	}
+	util.memset(data, core.io.overflow_byte, uint(size + 1))
 	if io.rz_io_nread_at(core.io, addr, data, uint(size + 1)) == -1 {
 		util.free(data)
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Failed to read from 0x%llx.\n", addr)
@@ -313,7 +314,7 @@ rz_core_print_disasm_all :: proc "contextless" (core: ^Core, addr: u64, length, 
 		if data == nil {
 			return 0
 		}
-		io.rz_io_read_at_mapped(core.io, addr, data, uint(length))
+		read_filled(core, addr, data, uint(length))
 	}
 	defer if is_read {
 		util.free(data)

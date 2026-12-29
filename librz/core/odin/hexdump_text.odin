@@ -9,7 +9,6 @@ package rz_core
 import "core:c"
 import arch "rz:arch/odin"
 import config "rz:config/odin"
-import io "rz:io/odin"
 import util "rz:util/odin"
 
 // The first number of columns of the terminal in which two dumps are side by side.
@@ -50,7 +49,7 @@ read_dump :: proc "contextless" (core: ^Core, addr: u64, length: c.int) -> (byte
 	size = c.int(distance)
 	bytes = ([^]u8)(util.malloc(c.size_t(size)))
 	if bytes != nil {
-		io.rz_io_read_at_mapped(core.io, start, bytes, c.size_t(size))
+		read_filled(core, start, bytes, c.size_t(size))
 	}
 	return
 }
@@ -118,8 +117,8 @@ rz_core_print_hexdump_diff_str :: proc "c" (core: ^Core, addr1, addr2, length: u
 		i64(length),
 	)
 	// The dump has an int as length
-	io.rz_io_read_at_mapped(core.io, addr1, data1, c.size_t(c.int(length)))
-	io.rz_io_read_at_mapped(core.io, addr2, data2, c.size_t(c.int(length)))
+	read_filled(core, addr1, data1, c.size_t(c.int(length)))
+	read_filled(core, addr2, data2, c.size_t(c.int(length)))
 	is_wide := c.int(core.cons.columns >= DIFF_COLUMNS_MIN)
 	return util.rz_print_hexdiff_str(core.print, addr1, data1, addr2, data2, c.int(length), is_wide)
 }
@@ -336,7 +335,7 @@ rz_core_print_hexdump_refs :: proc "c" (core: ^Core, addr: u64, length: c.size_t
 	}
 	util.rz_interrupt_break_push(core.intr, nil, nil)
 	defer util.rz_interrupt_break_pop(core.intr)
-	io.rz_io_read_at_mapped(core.io, addr, bytes, length)
+	read_filled(core, addr, bytes, length)
 	print := core.print
 	columns := print.cols
 	print.cols = 1

@@ -12,7 +12,6 @@ import arch "rz:arch/odin"
 import config "rz:config/odin"
 import flag "rz:flag/odin"
 import il "rz:il/odin"
-import io "rz:io/odin"
 import util "rz:util/odin"
 
 @(private = "file")
@@ -232,7 +231,7 @@ rz_core_print_function_disasm_json :: proc "c" (
 			)
 			return false
 		}
-		io.rz_io_read_at_mapped(core.io, block.addr, data, uint(block.size))
+		read_filled(core, block.addr, data, uint(block.size))
 		rz_core_print_disasm_json(core, block.addr, data, c.int(block.size), 0, pj)
 		util.free(data)
 	}

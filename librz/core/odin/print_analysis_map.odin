@@ -226,7 +226,7 @@ print_entropy :: proc "contextless" (core: ^Core, start, size: u64, has_color: b
 		return
 	}
 	defer util.free(bytes)
-	if io.rz_io_read_at_mapped(core.io, start, bytes, c.size_t(size)) {
+	if read_filled(core, start, bytes, c.size_t(size)) {
 		digit := 9 * int(u8(hash.rz_hash_entropy_fraction(bytes, size) * 255)) / 200
 		color: cstring = ""
 		if has_color {

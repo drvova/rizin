@@ -6,7 +6,6 @@ package rz_core
 
 import "core:c"
 import hash "rz:hash/odin"
-import io "rz:io/odin"
 import util "rz:util/odin"
 
 @(private = "file")
@@ -49,7 +48,7 @@ next_edge :: proc "contextless" (scan: ^Edge_Scan) -> (edge: Edge, ok: bool) {
 		index := scan.index
 		scan.index += 1
 		addr := scan.range.start + u64(index * size)
-		if !io.rz_io_read_at_mapped(scan.core.io, addr, scan.block, c.size_t(size)) {
+		if !read_filled(scan.core, addr, scan.block, c.size_t(size)) {
 			scan.is_failed = true
 			return
 		}

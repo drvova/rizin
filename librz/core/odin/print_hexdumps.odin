@@ -7,7 +7,6 @@ package rz_core
 import "core:c"
 import arch "rz:arch/odin"
 import config "rz:config/odin"
-import io "rz:io/odin"
 import util "rz:util/odin"
 
 @(private = "file")
@@ -141,7 +140,7 @@ rz_print_hexdump_function_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 			return .Error
 		}
 		defer util.free(bytes)
-		io.rz_io_read_at_mapped(core.io, block.addr, bytes, c.size_t(block.size))
+		read_filled(core, block.addr, bytes, c.size_t(block.size))
 		rz_core_print_hexdump(core, block.addr, bytes, c.int(block.size), 0, 16, 0)
 	}
 	return .Ok
