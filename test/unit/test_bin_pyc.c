@@ -201,7 +201,7 @@ static RzBinFile *open_constants(RzBin *bin, ut32 magic, ut32 count, const void 
 	return bf;
 }
 
-static const RzList *constants(RzBinFile *bf) {
+static const RzPVector *constants(RzBinFile *bf) {
 	const pyc_code_object *cobj = rz_list_get_n(code_objects(bf), 0);
 	return cobj ? cobj->consts->data : NULL;
 }
@@ -236,13 +236,13 @@ static bool test_pyc_layout(void) {
 }
 
 static bool check_names(const pyc_object *object, const char *first, const char *second) {
-	const RzList *names = object->data;
-	mu_assert_eq(rz_list_length(names), !!first + !!second, "number of names");
+	const RzPVector *names = object->data;
+	mu_assert_eq(rz_pvector_len(names), !!first + !!second, "number of names");
 	if (first) {
-		mu_assert_streq(((pyc_object *)rz_list_get_n(names, 0))->data, first, "name");
+		mu_assert_streq(((pyc_object *)rz_pvector_at(names, 0))->data, first, "name");
 	}
 	if (second) {
-		mu_assert_streq(((pyc_object *)rz_list_get_n(names, 1))->data, second, "name");
+		mu_assert_streq(((pyc_object *)rz_pvector_at(names, 1))->data, second, "name");
 	}
 	return true;
 }
@@ -302,7 +302,7 @@ static bool check_version(ut32 magic, ut8 fill) {
 		mu_assert_true(check_names(cobj->freevars, has_cells ? "b" : NULL, NULL), "free variables");
 		mu_assert_true(check_names(cobj->cellvars, NULL, NULL), "cells");
 	}
-	mu_assert_eq(rz_list_length(cobj->consts->data), 3, "constants");
+	mu_assert_eq(rz_pvector_len(cobj->consts->data), 3, "constants");
 	mu_assert_eq(cobj->argcount, is_old ? 0 : 1, "arguments");
 	mu_assert_eq(cobj->posonlyargcount, magic == PYC_3_8 || magic == PYC_3_14 ? 2 : 0, "positional arguments");
 	mu_assert_eq(cobj->kwonlyargcount, magic == PYC_3_8 || magic == PYC_3_14 ? 3 : magic == PYC_3_6 ? 2
@@ -363,8 +363,8 @@ static bool test_pyc_header_size(void) {
 	mu_end;
 }
 
-static bool check_constant(const RzList *list, ut32 index, pyc_marshal_type type, const char *text) {
-	const pyc_object *object = rz_list_get_n(list, index);
+static bool check_constant(const RzPVector *list, ut32 index, pyc_marshal_type type, const char *text) {
+	const pyc_object *object = rz_pvector_at(list, index);
 	mu_assert_notnull(object, "constant");
 	mu_assert_eq(object->type, type, "type of the constant");
 	if (text) {
@@ -427,9 +427,9 @@ static bool test_pyc_constants(void) {
 
 	RzBinFile *bf = open_constants(bin, PYC_3_14, count, w.data, w.len);
 	mu_assert_notnull(bf, "valid file");
-	const RzList *list = constants(bf);
+	const RzPVector *list = constants(bf);
 	mu_assert_notnull(list, "constants");
-	mu_assert_eq(rz_list_length(list), count, "number of constants");
+	mu_assert_eq(rz_pvector_len(list), count, "number of constants");
 	mu_assert_true(check_constant(list, 0, TYPE_NONE, "None"), "none");
 	mu_assert_true(check_constant(list, 1, TYPE_TRUE, "True"), "true");
 	mu_assert_true(check_constant(list, 2, TYPE_FALSE, "False"), "false");
@@ -452,8 +452,8 @@ static bool test_pyc_constants(void) {
 	mu_assert_true(check_constant(list, 22, TYPE_LIST, NULL), "list");
 	mu_assert_true(check_constant(list, 23, TYPE_SET, NULL), "set");
 	mu_assert_true(check_constant(list, 25, TYPE_DICT, NULL), "dictionary");
-	const pyc_object *dict = rz_list_get_n(list, 25);
-	mu_assert_eq(rz_list_length(dict->data), 2, "key and value");
+	const pyc_object *dict = rz_pvector_at(list, 25);
+	mu_assert_eq(rz_pvector_len(dict->data), 2, "key and value");
 	mu_assert_true(check_constant(list, 27, TYPE_SLICE, NULL), "slice");
 	mu_assert_true(check_constant(list, 28, TYPE_SMALL_TUPLE, NULL), "tuple");
 
@@ -499,13 +499,13 @@ static bool test_pyc_references(void) {
 			    "r\x04\x00\x00\x00";
 	RzBinFile *bf = open_constants(bin, PYC_3_14, 8, data, sizeof(data) - 1);
 	mu_assert_notnull(bf, "valid file");
-	const RzList *list = constants(bf);
+	const RzPVector *list = constants(bf);
 	mu_assert_notnull(list, "constants");
 	mu_assert_true(check_constant(list, 1, TYPE_LIST, NULL), "reference to a list");
-	mu_assert_eq(rz_list_length(((pyc_object *)rz_list_get_n(list, 1))->data), 2, "elements");
+	mu_assert_eq(rz_pvector_len(((pyc_object *)rz_pvector_at(list, 1))->data), 2, "elements");
 	mu_assert_true(check_constant(list, 2, TYPE_DICT, NULL), "reference to a dictionary");
 	mu_assert_true(check_constant(list, 4, TYPE_LONG, "0x005"), "reference to a long");
-	const pyc_object *tuple = rz_list_get_n(list, 5);
+	const pyc_object *tuple = rz_pvector_at(list, 5);
 	mu_assert_true(check_constant(tuple->data, 0, TYPE_NONE, "None"), "reference to the object around it");
 	mu_assert_true(check_constant(list, 7, TYPE_NONE, "None"), "reference to none");
 	rz_bin_file_delete(bin, bf);
@@ -584,10 +584,10 @@ static bool test_pyc_bad_members(void) {
 					const pyc_code_object *cobj;
 					rz_list_foreach (code_objects(bf), iter, cobj) {
 						mu_assert_notnull(cobj->consts->data, "constants");
-						mu_assert_true(rz_list_length(cobj->names->data) <= 2, "names");
-						mu_assert_true(rz_list_length(cobj->varnames->data) <= 2, "variables");
-						mu_assert_true(rz_list_length(cobj->freevars->data) <= 2, "free variables");
-						mu_assert_true(rz_list_length(cobj->cellvars->data) <= 2, "cells");
+						mu_assert_true(rz_pvector_len(cobj->names->data) <= 2, "names");
+						mu_assert_true(rz_pvector_len(cobj->varnames->data) <= 2, "variables");
+						mu_assert_true(rz_pvector_len(cobj->freevars->data) <= 2, "free variables");
+						mu_assert_true(rz_pvector_len(cobj->cellvars->data) <= 2, "cells");
 						mu_assert_true(strlen(cobj->filename->data) <= 2, "file");
 						mu_assert_true(strlen(cobj->name->data) <= 2, "name");
 					}
@@ -780,7 +780,7 @@ static bool test_pyc_shared_lists(void) {
 			mu_assert_eq(rz_list_length(code_objects(bf)), is_valid ? functions + 1 : 0, "functions within the limit");
 			if (is_valid) {
 				const pyc_code_object *cobj = rz_list_get_n(code_objects(bf), functions);
-				mu_assert_eq(rz_list_length(cobj->varnames->data), names, "variables");
+				mu_assert_eq(rz_pvector_len(cobj->varnames->data), names, "variables");
 			}
 			rz_bin_file_delete(bin, bf);
 			free(w.data);

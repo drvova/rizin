@@ -296,14 +296,14 @@ read_listed_string :: proc "contextless" (r: ^Reader, type: Pyc_Type, size: u32)
 
 @(private = "file")
 read_list :: proc "contextless" (r: ^Reader, type: Pyc_Type, size: u32) -> ^Pyc_Object {
-	list := util.rz_list_new()
+	list := util.rz_pvector_new(nil)
 	object := new_object(r, type, list)
 	if object == nil {
 		return nil
 	}
 	for _ in 0 ..< size {
 		element, ok := read_object(r)
-		if !ok || element == nil || util.rz_list_append(list, element) == nil {
+		if !ok || element == nil || !append_pointer(list, element) {
 			return nil
 		}
 	}
@@ -313,7 +313,7 @@ read_list :: proc "contextless" (r: ^Reader, type: Pyc_Type, size: u32) -> ^Pyc_
 // Read keys and values up to a null object.
 @(private = "file")
 read_dict :: proc "contextless" (r: ^Reader) -> ^Pyc_Object {
-	list := util.rz_list_new()
+	list := util.rz_pvector_new(nil)
 	dict := new_object(r, .Dict, list)
 	if dict == nil {
 		return nil
@@ -326,7 +326,7 @@ read_dict :: proc "contextless" (r: ^Reader) -> ^Pyc_Object {
 		if object == nil {
 			return dict
 		}
-		if util.rz_list_append(list, object) == nil {
+		if !append_pointer(list, object) {
 			return nil
 		}
 	}
@@ -349,12 +349,12 @@ read_ref :: proc "contextless" (r: ^Reader) -> ^Pyc_Object {
 // Count the elements of a list which is read for a function. Many functions can
 // refer to the same list, only such files reach the limit.
 @(private = "file")
-take_list :: proc "contextless" (r: ^Reader, list: ^util.List) -> bool {
-	if u64(list.length) > r.lists_budget {
+take_list :: proc "contextless" (r: ^Reader, list: []^Pyc_Object) -> bool {
+	if u64(len(list)) > r.lists_budget {
 		log_error("Lists of the code objects are too long\n", "take_list")
 		return false
 	}
-	r.lists_budget -= u64(list.length)
+	r.lists_budget -= u64(len(list))
 	return true
 }
 
@@ -366,31 +366,27 @@ split_variables :: proc "contextless" (r: ^Reader, code: ^Pyc_Code_Object) -> bo
 	if names == nil || !pyc_is_list(names.type) || kinds == nil || kinds.type != .String {
 		return false
 	}
-	take_list(r, (^util.List)(names.data)) or_return
-	varnames := util.rz_list_new()
-	freevars := util.rz_list_new()
-	cellvars := util.rz_list_new()
+	all_names := pyc_elements(names)
+	take_list(r, all_names) or_return
+	varnames := util.rz_pvector_new(nil)
+	freevars := util.rz_pvector_new(nil)
+	cellvars := util.rz_pvector_new(nil)
 	code.varnames = new_object(r, names.type, varnames)
 	code.freevars = new_object(r, names.type, freevars)
 	code.cellvars = new_object(r, names.type, cellvars)
 	if code.varnames == nil || code.freevars == nil || code.cellvars == nil {
 		return false
 	}
-	node := (^util.List)(names.data).head
-	for kind in ([^]u8)(kinds.data)[:kinds.size] {
-		if node == nil {
-			break
-		}
+	for kind, i in ([^]u8)(kinds.data)[:min(int(kinds.size), len(all_names))] {
 		if kind & KIND_LOCAL != 0 {
-			util.rz_list_append(varnames, node.val)
+			append_pointer(varnames, all_names[i])
 		}
 		if kind & KIND_CELL != 0 {
-			util.rz_list_append(cellvars, node.val)
+			append_pointer(cellvars, all_names[i])
 		}
 		if kind & KIND_FREE != 0 {
-			util.rz_list_append(freevars, node.val)
+			append_pointer(freevars, all_names[i])
 		}
-		node = node.next
 	}
 	return true
 }
@@ -403,12 +399,12 @@ checked_names :: proc "contextless" (r: ^Reader, object: ^Pyc_Object) -> ^Pyc_Ob
 	if object == nil || !pyc_is_list(object.type) {
 		return r.empty_tuple
 	}
-	names := (^util.List)(object.data)
+	names := pyc_elements(object)
 	if !take_list(r, names) {
 		return nil
 	}
-	for node := names.head; node != nil; node = node.next {
-		if !pyc_is_string((^Pyc_Object)(node.val).type) {
+	for name in names {
+		if !pyc_is_string(name.type) {
 			return r.empty_tuple
 		}
 	}
@@ -776,12 +772,12 @@ list_code :: proc "contextless" (r: ^Reader, object: ^Pyc_Object, codes: ^util.L
 	size := u64(max(code.end_offset - code.start_offset, 0))
 	add_section(r.pyc, name, u64(code.start_offset), size)
 	add_symbol(r.pyc, name, u64(code.start_offset), size)
-	constants := (^util.List)(code.consts.data)
+	constants := pyc_elements(code.consts)
 	if !take_list(r, constants) {
 		return true
 	}
-	for node := constants.head; node != nil; node = node.next {
-		list_code(r, (^Pyc_Object)(node.val), codes, name)
+	for constant in constants {
+		list_code(r, constant, codes, name)
 	}
 	return true
 }
@@ -791,7 +787,7 @@ list_code :: proc "contextless" (r: ^Reader, object: ^Pyc_Object, codes: ^util.L
 pyc_parse :: proc "contextless" (pyc: ^Pyc_Context, buffer: ^util.Buffer, codes: ^util.List) -> (ok: bool) {
 	reader := new_reader(pyc, buffer) or_return
 	reader.none = new_text(&reader, .None, util.rz_str_dup("None"))
-	reader.empty_tuple = new_object(&reader, .Tuple, util.rz_list_new())
+	reader.empty_tuple = new_object(&reader, .Tuple, util.rz_pvector_new(nil))
 	if reader.none == nil || reader.empty_tuple == nil {
 		return false
 	}

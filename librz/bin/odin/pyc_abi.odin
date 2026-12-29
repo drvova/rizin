@@ -55,8 +55,8 @@ Pyc_Object :: struct {
 	type: Pyc_Type,
 	// Bytes of a string, 0 for other types.
 	size: u32,
-	// Depends on the type: a list of ^Pyc_Object, a ^Pyc_Code_Object, or text. A
-	// Slice is a list too, and so is a Dict with alternating keys and values.
+	// Depends on the type: a Pointer_Vector of ^Pyc_Object, a ^Pyc_Code_Object, or text. A
+	// Slice is a vector too, and so is a Dict with alternating keys and values.
 	data: rawptr,
 }
 
@@ -169,9 +169,14 @@ pyc_is_string :: proc "contextless" (type: Pyc_Type) -> bool {
 	return false
 }
 
+// The elements of an object with a type of pyc_is_list().
+pyc_elements :: proc "contextless" (object: ^Pyc_Object) -> []^Pyc_Object {
+	return elements((^util.Pointer_Vector)(object.data), Pyc_Object)
+}
+
 pyc_free_data :: proc "contextless" (type: Pyc_Type, data: rawptr) {
 	if pyc_is_list(type) {
-		util.rz_list_free((^util.List)(data))
+		util.rz_pvector_free((^util.Pointer_Vector)(data))
 	} else if type != .String_Ref {
 		// Such an object shares the text of the interned string.
 		util.free(data)

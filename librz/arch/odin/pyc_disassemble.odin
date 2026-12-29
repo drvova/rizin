@@ -105,9 +105,8 @@ print_argument :: proc "contextless" (text: ^util.String_Buffer, instruction: ^P
 	case .Number:
 		print_number(text, argument)
 	case .Constant:
-		constant := (^binary.Pyc_Object)(util.rz_list_get_n((^util.List)(code.consts.data), argument))
-		if constant != nil {
-			print_constant(text, constant)
+		if constants := binary.pyc_elements(code.consts); int(argument) < len(constants) {
+			print_constant(text, constants[argument])
 		}
 	case .Name:
 		print_text(text, name_at(code.names, argument))
@@ -188,9 +187,12 @@ print_argument :: proc "contextless" (text: ^util.String_Buffer, instruction: ^P
 
 // Returns nil if there is no such name.
 @(private = "file")
-name_at :: proc "contextless" (names: ^binary.Pyc_Object, index: u32) -> cstring {
-	name := (^binary.Pyc_Object)(util.rz_list_get_n((^util.List)(names.data), index))
-	return cstring(name.data) if name != nil && binary.pyc_is_string(name.type) else nil
+name_at :: proc "contextless" (object: ^binary.Pyc_Object, index: u32) -> cstring {
+	names := binary.pyc_elements(object)
+	if int(index) >= len(names) || !binary.pyc_is_string(names[index].type) {
+		return nil
+	}
+	return cstring(names[index].data)
 }
 
 // One list has the names of all variables since 3.11.
@@ -205,7 +207,7 @@ cell_name :: proc "contextless" (code: ^binary.Pyc_Code_Object, index: u32) -> c
 	if code.localsplusnames != nil {
 		return name_at(code.localsplusnames, index)
 	}
-	cells := (^util.List)(code.cellvars.data).length
+	cells := u32(len(binary.pyc_elements(code.cellvars)))
 	return name_at(code.cellvars, index) if index < cells else name_at(code.freevars, index - cells)
 }
 
@@ -230,13 +232,14 @@ append_constant :: proc "contextless" (text: ^util.String_Buffer, constant: ^bin
 		util.rz_strbuf_appendf(text, "CodeObject(%s) from %s", cstring(code.name.data), cstring(code.filename.data))
 	} else if binary.pyc_is_list(constant.type) {
 		util.rz_strbuf_append(text, "(")
-		for node := (^util.List)(constant.data).head; node != nil; node = node.next {
+		elements := binary.pyc_elements(constant)
+		for element, i in elements {
 			if util.rz_strbuf_length(text) > limit {
 				util.rz_strbuf_append(text, "...")
 				break
 			}
-			append_constant(text, (^binary.Pyc_Object)(node.val), limit)
-			if node.next != nil {
+			append_constant(text, element, limit)
+			if i + 1 < len(elements) {
 				util.rz_strbuf_append(text, ",")
 			}
 		}
