@@ -1032,8 +1032,8 @@ end:
 
 int gdbr_write_register(libgdbr_t *g, int index, char *value, int len) {
 	int ret = -1;
-	char command[255] = { 0 };
-	if (!g || !g->stub_features.P) {
+	char *command = NULL;
+	if (!g || !g->stub_features.P || len < 1) {
 		return -1;
 	}
 	if (!gdbr_lock_enter(g)) {
@@ -1041,15 +1041,14 @@ int gdbr_write_register(libgdbr_t *g, int index, char *value, int len) {
 	}
 
 	reg_cache.valid = false;
-	ret = snprintf(command, sizeof(command) - 1, "%s%x=", CMD_WRITEREG, index);
-	if (len + ret >= sizeof(command)) {
-		eprintf("command is too small\n");
+	const size_t command_size = 32 + (size_t)len * 2;
+	command = calloc(command_size, 1);
+	if (!command) {
 		ret = -1;
 		goto end;
 	}
-	// Pad with zeroes
-	memset(command + ret, atoi("0"), len);
-	pack_hex(value, len, (command + ret));
+	ret = snprintf(command, command_size, "%s%x=", CMD_WRITEREG, index);
+	pack_hex(value, len, command + ret);
 	if (send_msg(g, command) < 0) {
 		ret = -1;
 		goto end;
@@ -1068,6 +1067,7 @@ int gdbr_write_register(libgdbr_t *g, int index, char *value, int len) {
 
 	ret = 0;
 end:
+	free(command);
 	gdbr_lock_leave(g);
 	return ret;
 }

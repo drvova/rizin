@@ -176,6 +176,7 @@ role_name :: proc "contextless" (reg: ^regs.Reg, item: ^regs.Item) -> cstring {
 	return ""
 }
 
+// Errors are reported to the user.
 @(export)
 rz_core_reg_assign_sync :: proc "c" (
 	core: ^Core,
@@ -188,12 +189,15 @@ rz_core_reg_assign_sync :: proc "c" (
 		return false
 	}
 	item := regs.rz_reg_get(reg, name, REGISTER_TYPE_ANY)
-	if item == nil || !read_registers(core, sync, item.type) {
+	if item == nil {
+		report_unknown_register(name)
+		return false
+	}
+	if !read_registers(core, sync, item.type) {
 		return false
 	}
 	regs.rz_reg_set_value(reg, item, value)
-	write_registers(core, sync, item.type)
-	return true
+	return c.bool(write_registers(core, sync, item.type))
 }
 
 // Executes text like "rax = 0x42" with the = at the position.

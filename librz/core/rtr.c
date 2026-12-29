@@ -193,23 +193,6 @@ static int client_register_size(libgdbr_t *g, const char *name) {
 }
 
 /**
- * Remove the registers which a client does not know. They have a place far behind the other registers,
- * and would shift the numbers of all registers after them.
- */
-static void remove_fake_registers(libgdbr_t *g) {
-	if (!g->registers) {
-		return;
-	}
-	gdb_reg_t *end = g->registers;
-	for (gdb_reg_t *r = g->registers; *r->name; r++) {
-		if (strcmp(r->name, "fake")) {
-			*end++ = *r;
-		}
-	}
-	memset(end, 0, sizeof(*end));
-}
-
-/**
  * Write all registers at their places in the profile of the client
  *
  * \return The count of the digits, -1 if \p buf is too small
@@ -369,8 +352,7 @@ static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 				if (!r || !read_register(core->dbg->reg, r, be, digits)) {
 					return -1;
 				}
-				rz_debug_reg_sync(core->dbg, RZ_REG_TYPE_ANY, true);
-				return 0;
+				return rz_debug_reg_sync(core->dbg, r->arena, true) ? 0 : -1;
 			}
 			// dr - Print all registers
 			if (!g->registers) {
@@ -467,7 +449,6 @@ static bool rz_core_rtr_gdb_run(RzCore *core, ut32 port, const char *file_path, 
 	int arch = rz_sys_arch_id(rz_config_get(core->config, "asm.arch"));
 	int bits = rz_config_get_i(core->config, "asm.bits");
 	gdbr_set_architecture(g, arch, bits);
-	remove_fake_registers(g);
 	core->gdbserver_up = 1;
 	// created by gdbr_init(), but not needed by a server
 	rz_socket_free(g->sock);

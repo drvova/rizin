@@ -378,14 +378,17 @@ static int rz_debug_gdb_reg_write(RzDebug *dbg, int type, const ut8 *buf, int si
 	// We default to little endian if there's no way to get the configuration,
 	// since this was the behaviour prior to the change.
 	RzRegArena *arena = dbg->reg->regset[type].arena;
+	bool written = true;
 	for (;;) {
 		current = rz_reg_next_diff(dbg->reg, type, ctx->reg_buf, buflen, current, bits);
 		if (!current) {
 			break;
 		}
-		gdbr_write_reg(desc, current->name, (char *)arena->bytes + (current->offset / 8), current->size / 8);
+		if (gdbr_write_reg(desc, current->name, (char *)arena->bytes + (current->offset / 8), current->size / 8) < 0) {
+			written = false;
+		}
 	}
-	return true;
+	return written;
 }
 
 static int rz_debug_gdb_continue(RzDebug *dbg, int pid, int tid, int sig) {

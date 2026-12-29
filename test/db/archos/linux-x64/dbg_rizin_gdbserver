@@ -35,3 +35,27 @@ EXPECT=<<EOF
 ['T05', 'E01', 'E01', 'E01', 'E01', 'T05']
 EOF
 RUN
+
+NAME=Rg: failed requests
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py gdb-errors
+EOF
+EXPECT=<<EOF
+p1000 E01
+pffffffff E01
+p80000000 E01
+pfffffffffffffffff E01
+p E01
+px E01
+P1000=00 E01
+Pffffffff=00 E01
+P0 E01
+P0= E01
+P0=xy E01
+P22=00000000 E01
+Hg7fffffff E01
+OK 0100000000000000
+EOF
+RUN

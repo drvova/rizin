@@ -92,23 +92,6 @@ client_register_size :: proc "contextless" (gdb: ^Gdb, name: cstring) -> int {
 	return 0
 }
 
-// Remove the registers which a client does not know. They have a place far behind the other
-// registers, and would shift the numbers of all registers after them.
-@(private = "file")
-remove_fake_registers :: proc "contextless" (gdb: ^Gdb) {
-	if gdb.registers == nil {
-		return
-	}
-	count := 0
-	for index := 0; gdb.registers[index].name[0] != 0; index += 1 {
-		if register_name(&gdb.registers[index]) != "fake" {
-			gdb.registers[count] = gdb.registers[index]
-			count += 1
-		}
-	}
-	gdb.registers[count] = {}
-}
-
 @(private = "file")
 fill_unknown :: proc "contextless" (digits: []u8) {
 	for &digit in digits {
@@ -213,8 +196,7 @@ access_registers :: proc "contextless" (gdb: ^Gdb, core: ^Core, command: cstring
 		if item == nil || !set_register(core, item, big_endian, digits) {
 			return -1
 		}
-		debug.rz_debug_reg_sync(core.dbg, REGISTER_TYPE_ANY, 1)
-		return 0
+		return 0 if debug.rz_debug_reg_sync(core.dbg, item.arena, 1) else -1
 	}
 	size := client_register_size(gdb, name)
 	if size == 0 && item != nil {
@@ -405,7 +387,6 @@ serve_clients :: proc "contextless" (core: ^Core, listener: ^socket.Socket, port
 	gdb.server_debug = c.bool(shows_messages)
 	arch := util.rz_sys_arch_id(config.rz_config_get(core.config, "asm.arch"))
 	gdbr_set_architecture(gdb, arch, c.int(config.rz_config_get_i(core.config, "asm.bits")))
-	remove_fake_registers(gdb)
 
 	core.gdbserver_up = 1
 	defer core.gdbserver_up = 0

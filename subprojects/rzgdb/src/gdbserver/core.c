@@ -239,8 +239,7 @@ static int _server_handle_z(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_
 		return send_msg(g, "E01");
 	}
 	if (cmd_cb(g, core_ptr, cmd, NULL, 0) < 0) {
-		send_msg(g, "E01");
-		return -1;
+		return send_msg(g, "E01");
 	}
 	return send_msg(g, "OK");
 }
@@ -294,8 +293,7 @@ static int _server_handle_Hg(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core
 	snprintf(cmd, sizeof(cmd) - 1, "dpt=%d", tid);
 	// Set thread for future operations
 	if (cmd_cb(g, core_ptr, cmd, NULL, 0) < 0) {
-		send_msg(g, "E01");
-		return -1;
+		return send_msg(g, "E01");
 	}
 	return send_msg(g, "OK");
 }
@@ -319,8 +317,7 @@ static int _server_handle_Hc(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core
 	snprintf(cmd, sizeof(cmd) - 1, "dpt=%d", tid);
 	// Set thread for future operations
 	if (cmd_cb(g, core_ptr, cmd, NULL, 0) < 0) {
-		send_msg(g, "E01");
-		return -1;
+		return send_msg(g, "E01");
 	}
 	return send_msg(g, "OK");
 }
@@ -405,67 +402,56 @@ static int _server_handle_m(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_
 	return send_msg(g, g->data);
 }
 
+/// Get the register whose number is at the start of \p text, or NULL if the profile does not have it
+static const gdb_reg_t *find_register(libgdbr_t *g, const char *text, char **end) {
+	if (!g->registers || !isxdigit((ut8)*text)) {
+		return NULL;
+	}
+	ut64 number = strtoull(text, end, 16);
+	for (const gdb_reg_t *r = g->registers; *r->name; r++) {
+		if (!number--) {
+			return r;
+		}
+	}
+	return NULL;
+}
+
 // Read register number
 static int _server_handle_p(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
 	char message[128] = { 0 }, cmd[128] = { 0 };
-	int regnum, i;
+	char *end;
 	if (send_ack(g) < 0) {
 		return -1;
 	}
-	if (!isxdigit(g->data[1])) {
+	const gdb_reg_t *reg = find_register(g, g->data + 1, &end);
+	if (!reg) {
 		return send_msg(g, "E01");
 	}
-	regnum = strtol(g->data + 1, NULL, 16);
-	// We need to do this because length of register set is not known
-	for (i = 0; i < regnum; i++) {
-		if (!*g->registers[i].name) {
-			return send_msg(g, "E01");
-		}
-	}
-	if (snprintf(cmd, sizeof(cmd) - 1, "dr %s", g->registers[regnum].name) < 0) {
-		send_msg(g, "E01");
-		return -1;
-	}
+	snprintf(cmd, sizeof(cmd), "dr %s", reg->name);
 	if (cmd_cb(g, core_ptr, cmd, message, sizeof(message)) < 0) {
-		send_msg(g, "E01");
-		return -1;
+		return send_msg(g, "E01");
 	}
 	return send_msg(g, message);
 }
 
 // Write register number
 static int _server_handle_P(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
-	char *ptr, *cmd;
-	int regnum, len, i;
+	char *end;
 	if (send_ack(g) < 0) {
 		return -1;
 	}
-	if (!isxdigit(g->data[1]) || !(ptr = strchr(g->data, '='))) {
+	const gdb_reg_t *reg = find_register(g, g->data + 1, &end);
+	if (!reg || *end != '=' || !isxdigit((ut8)end[1])) {
 		return send_msg(g, "E01");
 	}
-	ptr++;
-	if (!isxdigit(*ptr)) {
+	// The digits are the bytes in the order of the target
+	char *cmd = rz_str_newf("dr %s=%s", reg->name, end + 1);
+	if (!cmd) {
 		return send_msg(g, "E01");
 	}
-	regnum = strtol(g->data + 1, NULL, 16);
-	// We need to do this because length of register set is not known
-	for (i = 0; i < regnum; i++) {
-		if (!*g->registers[i].name) {
-			return send_msg(g, "E01");
-		}
-	}
-	len = strlen(g->registers[regnum].name) + strlen(ptr) + 10;
-	if (!(cmd = calloc(len, sizeof(char)))) {
-		return send_msg(g, "E01");
-	}
-	snprintf(cmd, len - 1, "dr %s=0x%s", g->registers[regnum].name, ptr);
-	if (cmd_cb(g, core_ptr, cmd, NULL, 0) < 0) {
-		free(cmd);
-		send_msg(g, "E01");
-		return -1;
-	}
+	const bool written = cmd_cb(g, core_ptr, cmd, NULL, 0) >= 0;
 	free(cmd);
-	return send_msg(g, "OK");
+	return send_msg(g, written ? "OK" : "E01");
 }
 
 static int _server_handle_vMustReplyEmpty(libgdbr_t *g) {

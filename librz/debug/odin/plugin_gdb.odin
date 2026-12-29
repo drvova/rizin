@@ -262,13 +262,16 @@ reg_write :: proc "c" (debug: ^Debug, type: c.int, data: [^]u8, size: c.int) -> 
 		return 0
 	}
 	arena := debug.reg.sets[type].arena
+	written := true
 	item: ^reg.Item
 	for {
 		item = reg.rz_reg_next_diff(debug.reg, type, state.data, length, item, bits)
 		if item == nil {
-			return 1
+			return c.int(written)
 		}
-		gdbr_write_reg(connection, item.name, arena.bytes[item.offset / 8:], item.size / 8)
+		if gdbr_write_reg(connection, item.name, arena.bytes[item.offset / 8:], item.size / 8) < 0 {
+			written = false
+		}
 	}
 }
 
