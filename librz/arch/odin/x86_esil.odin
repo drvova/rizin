@@ -740,7 +740,12 @@ write_plain_product :: proc "contextless" (writer: ^Writer) {
 @(private = "file")
 write_move :: proc "contextless" (writer: ^Writer) {
 	destination, source := &writer.operands[0], &writer.operands[1]
+	is_vector := is_vector_register(destination) || is_vector_register(source)
 	if x86_is_memory(destination) {
+		if is_vector {
+			write_vector_move(writer)
+			return
+		}
 		value := operand_text(writer, 1)
 		util.rz_strbuf_setf(writer.output, "%s,%s", value, operand_text(writer, 0, .Store))
 		return
@@ -750,6 +755,10 @@ write_move :: proc "contextless" (writer: ^Writer) {
 		op.ireg = zydis.ZydisRegisterGetString(source.mem.index)
 		op.disp = u64(source.mem.disp.value)
 		op.scale = u64(source.mem.scale)
+	}
+	if is_vector {
+		write_vector_move(writer)
+		return
 	}
 	value := operand_text(writer, 1)
 	name := operand_text(writer, 0)
@@ -763,18 +772,59 @@ write_move :: proc "contextless" (writer: ^Writer) {
 	}
 }
 
-// movd between a general register or the memory and the lowest bits of a vector
-// register.
+// Move with a xmm register as the source or the destination. Only moves of 128 bits
+// use the name of the whole register, all others say what happens to its halves.
 @(private = "file")
 write_vector_move :: proc "contextless" (writer: ^Writer) {
+	output := writer.output
 	is_destination := is_vector_register(&writer.operands[0])
 	is_source := is_vector_register(&writer.operands[1])
+	is_store := x86_is_memory(&writer.operands[0])
 	value := operand_text(writer, 1)
-	if is_destination && !is_source {
-		util.rz_strbuf_setf(writer.output, "%s,%sl,=", value, operand_text(writer, 0))
-	} else if is_source && !is_destination {
-		util.rz_strbuf_setf(writer.output, "%sl,%s", value, operand_text(writer, 0, .Store))
+	name := operand_text(writer, 0, .Store if is_store else .Load)
+	assign: cstring = "" if is_store else ",="
+	source_low: cstring = "l" if is_source else ""
+	half: cstring = "l"
+	switch writer.mnemonic {
+	case zydis.ZYDIS_MNEMONIC_MOVSS, zydis.ZYDIS_MNEMONIC_MOVSD:
+		if is_destination && is_source {
+			// The other bits of the destination stay.
+			if writer.mnemonic == zydis.ZYDIS_MNEMONIC_MOVSD {
+				util.rz_strbuf_setf(output, "%sl,%sl,=", value, name)
+			} else {
+				util.rz_strbuf_setf(
+					output,
+					"0xffffffff,%sl,&,0xffffffff00000000,%sl,&,|,%sl,=",
+					value,
+					name,
+					name,
+				)
+			}
+			return
+		}
+		fallthrough
+	case zydis.ZYDIS_MNEMONIC_MOVD, zydis.ZYDIS_MNEMONIC_MOVQ:
+		if is_destination {
+			util.rz_strbuf_setf(output, "%s%s,%sl,=,0,%sh,=", value, source_low, name, name)
+		} else {
+			util.rz_strbuf_setf(output, "%sl,%s%s", value, name, assign)
+		}
+		return
+	case zydis.ZYDIS_MNEMONIC_MOVHPD, zydis.ZYDIS_MNEMONIC_MOVHPS:
+		half = "h"
+	case zydis.ZYDIS_MNEMONIC_MOVLPD, zydis.ZYDIS_MNEMONIC_MOVLPS:
+	case:
+		half = ""
 	}
+	util.rz_strbuf_setf(
+		output,
+		"%s%s,%s%s%s",
+		value,
+		half if is_source else cstring(""),
+		name,
+		half if is_destination else cstring(""),
+		assign,
+	)
 }
 
 // Store the bytes of the source in reverse order.
@@ -934,10 +984,43 @@ write_comparison :: proc "contextless" (writer: ^Writer) {
 	}
 }
 
+// Bitwise operation with a xmm register as the destination, which does not change the
+// flags.
+@(private = "file")
+write_vector_bitwise :: proc "contextless" (writer: ^Writer, operation: cstring) {
+	source := operand_text(writer, 1)
+	name := operand_text(writer, 0)
+	if is_vector_register(&writer.operands[1]) {
+		util.rz_strbuf_setf(
+			writer.output,
+			"%sl,%sl,%s=,%sh,%sh,%s=",
+			source,
+			name,
+			operation,
+			source,
+			name,
+			operation,
+		)
+	} else {
+		// The upper half is on the top of the stack.
+		util.rz_strbuf_setf(writer.output, "%s,%sh,%s=,%sl,%s=", source, name, operation, name, operation)
+	}
+}
+
 // and, xor and the ones for vectors
 @(private = "file")
 write_bitwise :: proc "contextless" (writer: ^Writer, operation: cstring) {
 	FLAGS :: "$z,zf,:=,$p,pf,:=,%u,$s,sf,:=,0,cf,:=,0,of,:="
+	switch writer.mnemonic {
+	case zydis.ZYDIS_MNEMONIC_PXOR,
+	     zydis.ZYDIS_MNEMONIC_XORPS,
+	     zydis.ZYDIS_MNEMONIC_ANDPD,
+	     zydis.ZYDIS_MNEMONIC_ANDPS:
+		if is_vector_register(&writer.operands[0]) {
+			write_vector_bitwise(writer, operation)
+			return
+		}
+	}
 	sign := operand_bits(writer) - 1
 	source := operand_text(writer, 1)
 	whole := whole_register(writer, operand_text(writer, 0))
@@ -1506,7 +1589,7 @@ write_instruction :: proc "contextless" (writer: ^Writer, counter: cstring) {
 	case zydis.ZYDIS_MNEMONIC_MOVSD:
 		// This is also the name of a move of a floating point value.
 		if is_vector_register(&writer.operands[0]) || is_vector_register(&writer.operands[1]) {
-			write_assignment(writer)
+			write_vector_move(writer)
 		} else {
 			write_string_move(writer)
 		}
@@ -1517,7 +1600,8 @@ write_instruction :: proc "contextless" (writer: ^Writer, counter: cstring) {
 	     zydis.ZYDIS_MNEMONIC_VCOMISS,
 	     zydis.ZYDIS_MNEMONIC_VUCOMISS:
 		writer.op.type = OP_TYPE_SIMD | OP_TYPE_CMP
-	case zydis.ZYDIS_MNEMONIC_MOV,
+	case zydis.ZYDIS_MNEMONIC_LDDQU,
+	     zydis.ZYDIS_MNEMONIC_MOV,
 	     zydis.ZYDIS_MNEMONIC_MOVAPD,
 	     zydis.ZYDIS_MNEMONIC_MOVAPS,
 	     zydis.ZYDIS_MNEMONIC_MOVDQ2Q,
@@ -1527,15 +1611,22 @@ write_instruction :: proc "contextless" (writer: ^Writer, counter: cstring) {
 	     zydis.ZYDIS_MNEMONIC_MOVHPS,
 	     zydis.ZYDIS_MNEMONIC_MOVLPD,
 	     zydis.ZYDIS_MNEMONIC_MOVLPS,
+	     zydis.ZYDIS_MNEMONIC_MOVNTDQ,
+	     zydis.ZYDIS_MNEMONIC_MOVNTDQA,
+	     zydis.ZYDIS_MNEMONIC_MOVNTPD,
+	     zydis.ZYDIS_MNEMONIC_MOVNTPS,
 	     zydis.ZYDIS_MNEMONIC_MOVQ,
 	     zydis.ZYDIS_MNEMONIC_MOVSS,
 	     zydis.ZYDIS_MNEMONIC_MOVSX,
 	     zydis.ZYDIS_MNEMONIC_MOVSXD,
+	     zydis.ZYDIS_MNEMONIC_MOVUPD,
 	     zydis.ZYDIS_MNEMONIC_MOVUPS,
 	     zydis.ZYDIS_MNEMONIC_MOVZX:
 		write_move(writer)
 	case zydis.ZYDIS_MNEMONIC_MOVD:
-		write_vector_move(writer)
+		if is_vector_register(&writer.operands[0]) || is_vector_register(&writer.operands[1]) {
+			write_vector_move(writer)
+		}
 	case zydis.ZYDIS_MNEMONIC_PEXTRB:
 		write_byte_extraction(writer)
 	case zydis.ZYDIS_MNEMONIC_MOVBE:

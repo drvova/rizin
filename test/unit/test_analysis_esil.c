@@ -202,7 +202,9 @@ static bool test_esil_memory_width(void) {
 	rz_io_write_at(t.io, 0x100, bytes, sizeof(bytes));
 	mu_assert_eq(esil_eval(&t, "0x100,[3]"), 0x030201, "3 bytes");
 	rz_reg_setv(t.reg, "q0l", 0);
+	rz_reg_setv(t.reg, "q0h", 0);
 	mu_assert_true(rz_analysis_esil_parse(t.esil, "0x100,[16],q0,="), "16 bytes");
+	mu_assert_eq(rz_reg_getv(t.reg, "q0h"), 0x100f0e0d0c0b0a09, "upper half");
 	mu_assert_eq(rz_reg_getv(t.reg, "q0l"), 0x0807060504030201, "lower half");
 	mu_assert_true(rz_analysis_esil_parse(t.esil, "0x100,[16]"), "16 bytes");
 	char *half = rz_analysis_esil_pop(t.esil);
@@ -216,6 +218,45 @@ static bool test_esil_memory_width(void) {
 	mu_assert_eq(esil_eval(&t, "0x01020303,0x100,=[4],32,$b"), 0, "3 < 4, big endian");
 	mu_assert_eq(esil_eval(&t, "5,0x100,=[1],8,$b"), 1, "1 < 5, big endian");
 	mu_assert_eq(esil_eval(&t, "4,0x100,=[1],8,$c"), 1, "4 < 5, big endian");
+	esil_test_fini(&t);
+	mu_end;
+}
+
+static bool test_esil_packed_register(void) {
+	EsilTest t;
+	esil_test_new(&t);
+	ut8 bytes[16], copy[16];
+	for (size_t i = 0; i < sizeof(bytes); i++) {
+		bytes[i] = i + 1;
+	}
+	for (int big_endian = 0; big_endian < 2; big_endian++) {
+		rz_analysis_set_big_endian(t.analysis, big_endian);
+		rz_io_write_at(t.io, 0x100, bytes, sizeof(bytes));
+		mu_assert_true(rz_analysis_esil_parse(t.esil, "0x100,[16],q0,="), "load");
+		mu_assert_eq(rz_reg_getv(t.reg, "q0l"), big_endian ? 0x090a0b0c0d0e0f10 : 0x0807060504030201, "lower half");
+		mu_assert_eq(rz_reg_getv(t.reg, "q0h"), big_endian ? 0x0102030405060708 : 0x100f0e0d0c0b0a09, "upper half");
+		mu_assert_true(rz_analysis_esil_parse(t.esil, "q0,0x120,=[16]"), "store");
+		rz_io_read_at_mapped(t.io, 0x120, copy, sizeof(copy));
+		mu_assert_memeq(copy, bytes, sizeof(bytes), "stored register");
+		mu_assert_true(rz_analysis_esil_parse(t.esil, "0x100,[16],0x140,=[16]"), "copy");
+		rz_io_read_at_mapped(t.io, 0x140, copy, sizeof(copy));
+		mu_assert_memeq(copy, bytes, sizeof(bytes), "copied memory");
+		mu_assert_eq(t.esil->stackptr, 0, "both halves are popped");
+	}
+	rz_analysis_set_big_endian(t.analysis, false);
+	rz_reg_setv(t.reg, "q0l", 1);
+	rz_reg_setv(t.reg, "q0h", 2);
+	mu_assert_true(rz_analysis_esil_parse(t.esil, "q0,q0,="), "move");
+	mu_assert_eq(rz_reg_getv(t.reg, "q0l"), 1, "lower half stays");
+	mu_assert_eq(rz_reg_getv(t.reg, "q0h"), 2, "upper half stays");
+	rz_reg_setv(t.reg, "r32", 0x12345678);
+	mu_assert_true(rz_analysis_esil_parse(t.esil, "r32,q0,="), "narrow register");
+	mu_assert_eq(rz_reg_getv(t.reg, "q0l"), 0x12345678, "zero extended register");
+	mu_assert_eq(rz_reg_getv(t.reg, "q0h"), 0, "zero extended register");
+	rz_reg_setv(t.reg, "q0h", 1);
+	mu_assert_true(rz_analysis_esil_parse(t.esil, "5,q0,="), "single number");
+	mu_assert_eq(rz_reg_getv(t.reg, "q0l"), 5, "zero extended number");
+	mu_assert_eq(rz_reg_getv(t.reg, "q0h"), 0, "zero extended number");
 	esil_test_fini(&t);
 	mu_end;
 }
@@ -472,6 +513,7 @@ static int all_tests(void) {
 	mu_run_test(test_esil_arithmetic_shift);
 	mu_run_test(test_esil_rotate);
 	mu_run_test(test_esil_memory_width);
+	mu_run_test(test_esil_packed_register);
 	mu_run_test(test_esil_memory_operators);
 	mu_run_test(test_esil_poke_some);
 	mu_run_test(test_esil_peek_some);

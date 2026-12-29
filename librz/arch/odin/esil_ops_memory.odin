@@ -87,14 +87,19 @@ actual_width :: #force_inline proc "contextless" (esil: ^Esil, width: c.int) -> 
 }
 
 @(private = "file")
-poke_pair :: proc "contextless" (esil: ^Esil, addr, first: u64) -> bool {
-	second := esil_pop_operand(esil) or_return
-	big_endian := bool(esil_analysis(esil).big_endian)
-	bytes: [8]u8
-	store_number(&bytes, first, big_endian, 64)
-	rz_analysis_esil_mem_write(esil, addr, raw_data(&bytes), 8)
-	store_number(&bytes, second, big_endian, 64)
-	rz_analysis_esil_mem_write(esil, addr + 8, raw_data(&bytes), 8)
+poke_packed :: proc "contextless" (esil: ^Esil, operands: Esil_Operands) -> bool {
+	addr := esil_operand(esil, operands.target) or_return
+	if operands.source == nil {
+		return false
+	}
+	low, high := esil_packed_operand(esil, operands.source) or_return
+	bytes: [16]u8
+	if bool(esil_analysis(esil).big_endian) {
+		bytes = transmute([16]u8)[2]u64be{u64be(high), u64be(low)}
+	} else {
+		bytes = transmute([16]u8)[2]u64le{u64le(low), u64le(high)}
+	}
+	rz_analysis_esil_mem_write(esil, addr, raw_data(&bytes), len(bytes))
 	return true
 }
 
@@ -106,11 +111,11 @@ poke :: proc "contextless" (esil: ^Esil, width: c.int) -> bool {
 	if width % 8 != 0 {
 		return false
 	}
+	if width == 128 {
+		return poke_packed(esil, operands)
+	}
 	number := esil_operand(esil, operands.source) or_return
 	addr := esil_operand(esil, operands.target) or_return
-	if width == 128 {
-		return poke_pair(esil, addr, number)
-	}
 	count := min(8, width / 8) if width >= 0 else 8
 	bytes: [8]u8
 	// Hooks must not see this read of the old value.
@@ -152,9 +157,12 @@ peek :: proc "contextless" (esil: ^Esil, width: c.int) -> bool {
 		numbers: [2][8]u8
 		rz_analysis_esil_mem_read(esil, addr, ([^]u8)(&numbers), size_of(numbers))
 		big_endian := bool(esil_analysis(esil).big_endian)
-		for number in numbers {
-			rz_analysis_esil_pushnum(esil, load_u64(number, big_endian))
+		low, high := numbers[0], numbers[1]
+		if big_endian {
+			low, high = high, low
 		}
+		rz_analysis_esil_pushnum(esil, load_u64(low, big_endian))
+		rz_analysis_esil_pushnum(esil, load_u64(high, big_endian))
 		return true
 	}
 	bytes: [8]u8

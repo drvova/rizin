@@ -196,6 +196,40 @@ rz_core_reg_assign_sync :: proc "c" (
 	return true
 }
 
+// Parses a hexadecimal number which has more than 64 bits. nil if it is an expression or
+// does not have more, else the caller owns the value of this size.
+@(private = "file")
+parse_wide_number :: proc "contextless" (text: cstring, size: u32) -> ^util.Bit_Vector {
+	if !util.rz_str_startswith_icase(text, "0x") {
+		return nil
+	}
+	digits := string(text)[2:]
+	for len(digits) > 0 && digits[0] == '0' {
+		digits = digits[1:]
+	}
+	if len(digits) <= 2 * size_of(u64) {
+		return nil
+	}
+	value := util.rz_bv_new(size)
+	if value == nil {
+		return nil
+	}
+	#reverse for character, i in transmute([]u8)digits {
+		digit: u8
+		if util.rz_hex_to_byte(&digit, character) {
+			util.rz_bv_free(value)
+			return nil
+		}
+		first := u32(len(digits) - 1 - i) * 4
+		for bit in 0 ..< u32(4) {
+			if first + bit < size {
+				util.rz_bv_set(value, first + bit, digit >> bit & 1 != 0)
+			}
+		}
+	}
+	return value
+}
+
 // Executes text like "rax = 0x42" with the = at the position.
 @(private = "file")
 assign_register :: proc "contextless" (
@@ -217,6 +251,19 @@ assign_register :: proc "contextless" (
 	value := name[position + 1:]
 	util.rz_str_trim(name)
 	util.rz_str_trim(value)
+	item := regs.rz_reg_get(reg, cstring(name), REGISTER_TYPE_ANY)
+	if item != nil && item.size > 64 {
+		wide := parse_wide_number(cstring(value), u32(item.size))
+		if wide != nil {
+			defer util.rz_bv_free(wide)
+			if !read_registers(core, sync, item.type) {
+				return false
+			}
+			regs.rz_reg_set_bv(reg, item, wide)
+			write_registers(core, sync, item.type)
+			return true
+		}
+	}
 	number := util.rz_num_math_ut64(core.num, cstring(value))
 	return bool(rz_core_reg_assign_sync(core, reg, sync, cstring(name), number))
 }

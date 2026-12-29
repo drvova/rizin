@@ -119,6 +119,17 @@ static void print_reg_not_found(const char *arg) {
 	RZ_LOG_ERROR("No such register or register type: \"%s\"\n", rz_str_get(arg));
 }
 
+static bool assign_reg_sync(RzCore *core, RzReg *reg, RzCmdRegSync sync_cb, RzRegItem *ri, const RzBitVector *val) {
+	bool failed;
+	SYNC_READ(ri->type, failed);
+	if (failed) {
+		return false;
+	}
+	rz_reg_set_bv(reg, ri, val);
+	SYNC_WRITE(ri->type, failed);
+	return true;
+}
+
 /**
  * Register assignment like reg=0x42
  *
@@ -146,6 +157,30 @@ RZ_API bool rz_core_reg_assign_sync(RZ_NONNULL RzCore *core, RZ_NONNULL RzReg *r
 }
 
 /**
+ * \brief Parse a hexadecimal number which has more than 64 bits
+ * \return Its value with \p size bits, or NULL if it is an expression or does not have more than 64 bits
+ */
+static RZ_OWN RzBitVector *parse_wide_number(const char *str, ut32 size) {
+	if (!rz_str_startswith_icase(str, "0x")) {
+		return NULL;
+	}
+	str += strspn(str + 2, "0") + 2;
+	const size_t digits = strspn(str, "0123456789abcdefABCDEF");
+	if (str[digits] || digits <= sizeof(ut64) * 2) {
+		return NULL;
+	}
+	RzBitVector *bv = rz_bv_new_zero(size);
+	for (size_t i = 0; bv && i < digits && i * 4 < size; i++) {
+		ut8 digit = 0;
+		rz_hex_to_byte(&digit, str[digits - 1 - i]);
+		for (ut32 bit = 0; bit < 4 && i * 4 + bit < size; bit++) {
+			rz_bv_set(bv, i * 4 + bit, (digit >> bit) & 1);
+		}
+	}
+	return bv;
+}
+
+/**
  * \brief (Sub)handler for register assignments like reg=0x42
  * \param arg the full argument string, like "reg = 0x42"
  * \param eq_pos index of the '=' in arg
@@ -160,8 +195,16 @@ static RzCmdStatus assign_reg(RzCore *core, RzReg *reg, RzCmdRegSync sync_cb, RZ
 	char *val = str + eq_pos + 1;
 	rz_str_trim(str);
 	rz_str_trim(val);
-	ut64 nval = rz_num_math(core->num, val);
-	bool ok = rz_core_reg_assign_sync(core, reg, sync_cb, str, nval);
+	bool ok;
+	RzRegItem *ri = rz_reg_get(reg, str, RZ_REG_TYPE_ANY);
+	RzBitVector *wide = ri && ri->size > 64 ? parse_wide_number(val, ri->size) : NULL;
+	if (wide) {
+		ok = assign_reg_sync(core, reg, sync_cb, ri, wide);
+	} else {
+		ut64 nval = rz_num_math(core->num, val);
+		ok = rz_core_reg_assign_sync(core, reg, sync_cb, str, nval);
+	}
+	rz_bv_free(wide);
 	free(str);
 	return bool2status(ok);
 }

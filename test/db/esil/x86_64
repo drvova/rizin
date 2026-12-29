@@ -955,7 +955,7 @@ ar xmm15
 ar x64
 EOF
 EXPECT=<<EOF
-esil: eax,xmm8l,=
+esil: eax,xmm8l,=,0,xmm8h,=
 esil: xmm8l,ecx,=,0xffffffff,rcx,&=
 esil: 8,xmm15h,>>,0xff,&,edx,=,0xffffffff,rdx,&=
 xmm8 = 0x00000000000000000000000055667788
@@ -964,5 +964,44 @@ rdx = 0x00000000000000ff
 xmm9 = 0x00000000000000001111111111111111
 xmm15 = 0x99aabbccddeeff002222222222222222
 x64 = 0x0000000000000000
+EOF
+RUN
+
+NAME=esil x86-64 moves with xmm registers
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+# movaps xmm8, xmm1; movups xmm15, [rsi + 3]; movups [rsi + 0x20], xmm8; movq xmm2, xmm1
+# movss xmm3, xmm1; movsd xmm4, xmm1; movhps xmm5, [rsi]; movhps [rsi + 0x30], xmm1
+# movd xmm6, eax; pxor xmm7, xmm1; pxor xmm9, [rsi]; movsd xmm10, [rsi]
+wx 440f28c1440f107e03440f114620f30f7ed1f30f10d9f20f10e10f162e0f174e30660f6ef0660feff966440fef0ef2440f1016
+wx 000102030405060708090a0b0c0d0e0f101112 @ 0x200
+ar rsi=0x200
+ar rax=0xffffffff80000001
+ar xmm1l=0x99aabbccddeeff00;ar xmm1h=0x1122334455667788
+ar xmm2l=0xffffffffffffffff;ar xmm2h=0xffffffffffffffff
+ar xmm3l=0xffffffffffffffff;ar xmm3h=0xffffffffffffffff
+ar xmm4l=0xffffffffffffffff;ar xmm4h=0xffffffffffffffff
+ar xmm5l=0xffffffffffffffff;ar xmm5h=0xffffffffffffffff
+ar xmm6l=0xffffffffffffffff;ar xmm6h=0xffffffffffffffff
+ar xmm7l=0xffffffffffffffff;ar xmm7h=0xffffffffffffffff
+ar xmm9l=0xffffffffffffffff;ar xmm9h=0xffffffffffffffff
+ar xmm10l=0xffffffffffffffff;ar xmm10h=0xffffffffffffffff
+12aes
+ar xmm2;ar xmm3;ar xmm4;ar xmm5;ar xmm6;ar xmm7;ar xmm8;ar xmm9;ar xmm10;ar xmm15
+p8 0x18 @ 0x220
+EOF
+EXPECT=<<EOF
+xmm2 = 0x000000000000000099aabbccddeeff00
+xmm3 = 0xffffffffffffffffffffffffddeeff00
+xmm4 = 0xffffffffffffffff99aabbccddeeff00
+xmm5 = 0x0706050403020100ffffffffffffffff
+xmm6 = 0x00000000000000000000000080000001
+xmm7 = 0xeeddccbbaa99887766554433221100ff
+xmm8 = 0x112233445566778899aabbccddeeff00
+xmm9 = 0xf0f1f2f3f4f5f6f7f8f9fafbfcfdfeff
+xmm10 = 0x00000000000000000706050403020100
+xmm15 = 0x1211100f0e0d0c0b0a09080706050403
+00ffeeddccbbaa9988776655443322118877665544332211
 EOF
 RUN
