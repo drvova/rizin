@@ -85,7 +85,7 @@ bytes_at :: proc "contextless" (core: ^Core, addr: u64, length: i64, use_block :
 		return nil
 	}
 	if use_block && addr == core.offset && length <= i64(core.blocksize) {
-		copy(bytes[:size], core.block[:size])
+		copy(bytes[:size], loaded_block(core)[:size])
 	} else {
 		io.rz_io_read_at_mapped(core.io, addr, bytes, size)
 	}

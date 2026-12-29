@@ -425,7 +425,7 @@ print_in_mode :: proc "contextless" (core: ^Core, data: []u8, limit: int, state:
 
 @(private = "file")
 current_block :: proc "contextless" (core: ^Core) -> []u8 {
-	return core.block[:core.blocksize]
+	return loaded_block(core)[:core.blocksize]
 }
 
 rz_analyze_n_bytes_handler :: proc "c" (

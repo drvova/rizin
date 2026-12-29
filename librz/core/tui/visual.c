@@ -850,7 +850,7 @@ static void findPair(RzCore *core) {
 	if (!is_cursor_in_block(core)) {
 		return;
 	}
-	ut8 ch = core->block[core->print->cur];
+	ut8 ch = rz_core_block_get(core)[core->print->cur];
 
 	p = ch ? (const ut8 *)strchr(keys, ch) : NULL;
 	if (p) {
@@ -866,21 +866,21 @@ static void findPair(RzCore *core) {
 
 	if (p && (delta % 2)) {
 		for (i = d - 1; i >= 0; i--) {
-			if (core->block[i] == ch) {
-				q = core->block + i;
+			if (rz_core_block_get(core)[i] == ch) {
+				q = rz_core_block_get(core) + i;
 				break;
 			}
 		}
 	} else {
-		q = rz_mem_mem(core->block + d, core->blocksize - d,
+		q = rz_mem_mem(rz_core_block_get(core) + d, core->blocksize - d,
 			(const ut8 *)buf, len);
 		if (!q) {
-			q = rz_mem_mem(core->block, RZ_MIN(core->blocksize, d),
+			q = rz_mem_mem(rz_core_block_get(core), RZ_MIN(core->blocksize, d),
 				(const ut8 *)buf, len);
 		}
 	}
 	if (q) {
-		core->print->cur = (int)(size_t)(q - core->block);
+		core->print->cur = (int)(size_t)(q - rz_core_block_get(core));
 		core->print->ocur = -1;
 		rz_core_visual_showcursor(core, true);
 	}
@@ -889,7 +889,7 @@ static void findPair(RzCore *core) {
 static void findNextWord(RzCore *core) {
 	int i, d = core->print->cur_enabled ? core->print->cur : 0;
 	for (i = d + 1; i < core->blocksize; i++) {
-		switch (core->block[i]) {
+		switch (rz_core_block_get(core)[i]) {
 		case ' ':
 		case '.':
 		case '\t':
@@ -924,16 +924,16 @@ static void findPrevWord(RzCore *core) {
 	}
 	int i = core->print->cur_enabled ? core->print->cur : 0;
 	while (i > 1) {
-		if (isSpace(core->block[i])) {
+		if (isSpace(rz_core_block_get(core)[i])) {
 			i--;
-		} else if (isSpace(core->block[i - 1])) {
+		} else if (isSpace(rz_core_block_get(core)[i - 1])) {
 			i -= 2;
 		} else {
 			break;
 		}
 	}
 	for (; i >= 0; i--) {
-		if (isSpace(core->block[i])) {
+		if (isSpace(rz_core_block_get(core)[i])) {
 			if (core->print->cur_enabled) {
 				core->print->cur = i + 1;
 				core->print->ocur = -1;
@@ -965,10 +965,10 @@ static void visual_search(RzCore *core) {
 		rz_str_ncpy(buf, str, sizeof(buf));
 		len = strlen(buf);
 	}
-	p = rz_mem_mem(core->block + d, core->blocksize - d,
+	p = rz_mem_mem(rz_core_block_get(core) + d, core->blocksize - d,
 		(const ut8 *)buf, len);
 	if (p) {
-		core->print->cur = (int)(size_t)(p - core->block);
+		core->print->cur = (int)(size_t)(p - rz_core_block_get(core));
 		if (len > 1) {
 			core->print->ocur = core->print->cur + len - 1;
 		} else {
@@ -1046,7 +1046,7 @@ static void setprintmode(RzCore *core, int n) {
 	case RZ_CORE_VISUAL_MODE_PD:
 	case RZ_CORE_VISUAL_MODE_DB:
 		rz_asm_op_init(&op);
-		rz_asm_disassemble(core->rasm, &op, core->block, RZ_MIN(32, core->blocksize));
+		rz_asm_disassemble(core->rasm, &op, rz_core_block_get(core), RZ_MIN(32, core->blocksize));
 		rz_asm_op_fini(&op);
 		break;
 	default:
@@ -1654,7 +1654,7 @@ static void cursor_nextrow(RzCore *core, bool use_ocur) {
 		if (next_roff + 32 < core->blocksize) {
 			RzAsmOp op = { 0 };
 			sz = rz_asm_disassemble(core->rasm, &op,
-				core->block + next_roff, 32);
+				rz_core_block_get(core) + next_roff, 32);
 			rz_asm_op_fini(&op);
 			if (sz < 1) {
 				sz = 1;

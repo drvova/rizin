@@ -224,12 +224,32 @@ rz_core_shift_block :: proc "c" (core: ^Core, addr, size: u64, distance: i64) ->
 	return c.bool(is_valid)
 }
 
+// Bytes which cannot be read have the fill byte of the IO, with and without `io.ff`.
 @(export)
 rz_core_block_read :: proc "c" (core: ^Core) -> c.int {
 	if core == nil || core.block == nil {
 		return -1
 	}
+	core.block_stale = false
+	if core.io == nil {
+		return 0
+	}
+	if core.io.ff == 0 {
+		// The IO leaves them as they are, which would be the bytes of another block.
+		libc.memset(core.block, c.int(core.io.overflow_byte), c.size_t(core.blocksize))
+	}
 	return c.int(io.rz_io_read_at_mapped(core.io, core.offset, core.block, c.size_t(core.blocksize)))
+}
+
+// The block with the bytes which the memory has during the current command. It is read again by
+// its first use in a command, because the maps, the cache or a debugged process can have changed
+// the memory since the last seek, and commands which do not use it must not wait for a slow IO.
+@(private)
+loaded_block :: proc "contextless" (core: ^Core) -> [^]u8 {
+	if core.block_stale {
+		rz_core_block_read(core)
+	}
+	return core.block
 }
 
 @(export)

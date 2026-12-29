@@ -164,7 +164,7 @@ thumb_jump :: proc "contextless" (operation: string, current: u8) -> u8 {
 
 @(private = "file")
 patch_thumb_jump :: proc "contextless" (core: ^Core, operation: string) -> bool {
-	jump := thumb_jump(operation, core.block[1])
+	jump := thumb_jump(operation, loaded_block(core)[1])
 	if jump == 0 {
 		log_error("current opcode is not conditional" if operation == "jz" else "Current opcode is not conditional")
 		return false
@@ -207,7 +207,7 @@ patch_arm :: proc "contextless" (core: ^Core, operation: string, size: int) -> b
 patch_x86_jump :: proc "contextless" (core: ^Core, operation: string) -> bool {
 	JZ :: 0x74
 	JNZ :: 0x75
-	first, second := core.block[0], core.block[1]
+	first, second := loaded_block(core)[0], loaded_block(core)[1]
 	is_short := first >= 0x70 && first <= 0x7f
 	is_near := first == 0x0f && second >= 0x80 && second <= 0x8f
 	switch {
@@ -263,7 +263,7 @@ rz_core_hack :: proc "c" (core: ^Core, operation: cstring) -> c.bool {
 		   core.analysis,
 		   &instruction,
 		   core.offset,
-		   core.block,
+		   loaded_block(core),
 		   u64(core.blocksize),
 		   arch.OP_MASK_BASIC,
 	   ) <

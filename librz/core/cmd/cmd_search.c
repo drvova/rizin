@@ -1233,7 +1233,7 @@ static void search_similar_pattern_in(RzCore *core, int count, ut64 from, ut64 t
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
 		}
-		int diff = memcmpdiff(core->block, block, core->blocksize);
+		int diff = memcmpdiff(rz_core_block_get(core), block, core->blocksize);
 		int equal = core->blocksize - diff;
 		if (equal >= count) {
 			int pc = (st64)equal * 100 / core->blocksize;

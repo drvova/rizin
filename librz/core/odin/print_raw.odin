@@ -70,7 +70,7 @@ rz_cmd_print_raw_colors_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]
 @(private = "file")
 print_inflated :: proc "contextless" (core: ^Core, shows_sizes: bool) -> Command_Status {
 	consumed, produced: c.int
-	data := util.rz_inflate(core.block, c.int(core.blocksize), &consumed, &produced)
+	data := util.rz_inflate(loaded_block(core), c.int(core.blocksize), &consumed, &produced)
 	if data == nil {
 		return .Error
 	}
@@ -94,7 +94,7 @@ rz_print_current_block_json_handler :: proc "c" (core: ^Core, argc: c.int, argv:
 	if !util.precondition(core != nil) {
 		return .Error
 	}
-	text := util.rz_str_ndup(core.block, int(core.blocksize))
+	text := util.rz_str_ndup(loaded_block(core), int(core.blocksize))
 	if text == nil {
 		return .Error
 	}

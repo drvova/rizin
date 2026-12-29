@@ -213,7 +213,7 @@ print_block_difference :: proc "contextless" (core: ^Core, addr: u64) {
 	rz_core_print_hexdiff(
 		core,
 		core.offset,
-		core.block,
+		loaded_block(core),
 		addr,
 		data,
 		c.int(core.blocksize),

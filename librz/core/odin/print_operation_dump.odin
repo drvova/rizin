@@ -214,7 +214,7 @@ print_operation_dump :: proc "contextless" (core: ^Core, length: c.int) -> bool 
 		report_error("core: Invalid length\n")
 		return false
 	}
-	print_operation_cells(core, core.block[:size])
+	print_operation_cells(core, loaded_block(core)[:size])
 	return true
 }
 

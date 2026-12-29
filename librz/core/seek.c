@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_core.h>
+#include "core_private.h"
 
 RZ_API void rz_core_seek_item_free(RzCoreSeekItem *item) {
 	free(item);
@@ -206,7 +207,7 @@ RZ_API bool rz_core_seek_next(RzCore *core, const char *type, bool save) {
 	if (strstr(type, "opc")) {
 		RzAnalysisOp aop = { 0 };
 		rz_analysis_op_init(&aop);
-		if (rz_analysis_op(core->analysis, &aop, core->offset, core->block, core->blocksize, RZ_ANALYSIS_OP_MASK_BASIC) > 0) {
+		if (rz_analysis_op(core->analysis, &aop, core->offset, rz_core_block_get(core), core->blocksize, RZ_ANALYSIS_OP_MASK_BASIC) > 0) {
 			next = core->offset + aop.size;
 		} else {
 			RZ_LOG_ERROR("core: invalid opcode\n");

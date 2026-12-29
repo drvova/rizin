@@ -36,7 +36,7 @@ rz_core_analysis_op :: proc "c" (core: ^Core, addr: u64, mask: c.int) -> ^arch.A
 	}
 	buffer: [32]u8
 	data := buffer[:]
-	block := core.block[:core.blocksize]
+	block := loaded_block(core)[:core.blocksize]
 	delta := i32(addr - core.offset)
 	is_in_block :=
 		delta > 0 &&

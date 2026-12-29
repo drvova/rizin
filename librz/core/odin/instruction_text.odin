@@ -25,7 +25,7 @@ rz_core_print_string_c_cpp :: proc "c" (core: ^Core) -> [^]u8 {
 		"#define STRING_SIZE %zu\nconst char s[STRING_SIZE] = \"",
 		c.size_t(core.blocksize),
 	)
-	for byte, index in core.block[:core.blocksize] {
+	for byte, index in loaded_block(core)[:core.blocksize] {
 		if index > 0 && index % C_STRING_CHUNK == 0 {
 			util.rz_strbuf_append(output, "\"\n                            \"")
 		}

@@ -3,6 +3,7 @@
 
 #include <rz_core.h>
 #include <rz_pf.h>
+#include "core_private.h"
 
 #define STRING_CHUNK 16
 
@@ -26,7 +27,7 @@ RZ_API RZ_OWN char *rz_core_print_string_c_cpp(RzCore *core) {
 			// newline and padding for long string
 			rz_strbuf_appendf(sb, "\"\n                            \"");
 		}
-		value = rz_read_ble(core->block + pos, false, 8);
+		value = rz_read_ble(rz_core_block_get(core) + pos, false, 8);
 		rz_strbuf_appendf(sb, "\\x%02" PFMT64x, value);
 	}
 	rz_strbuf_append(sb, "\";");
@@ -1244,7 +1245,7 @@ static RZ_OWN char *core_print_format(RzCore *core, const char *fmt, const char 
 		RZ_LOG_ERROR("core: cannot allocate %zu byte(s)\n", size);
 		goto stage_left;
 	}
-	memcpy(buf, core->block, core->blocksize);
+	memcpy(buf, rz_core_block_get(core), core->blocksize);
 
 	/* Build the parser context: typedb + I/O callback for pointer
 	 * dereferences + endianness/bits from the target. */

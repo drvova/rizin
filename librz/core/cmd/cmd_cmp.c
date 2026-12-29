@@ -192,7 +192,7 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_hex_block_handler(RzCore *core, int argc, const ch
 	if (b) {
 		memset(b, 0xff, core->blocksize);
 		rz_io_nread_at(core->io, addr, b, core->blocksize);
-		rz_core_print_hexdiff(core, core->offset, core->block, addr, b, core->blocksize, col);
+		rz_core_print_hexdiff(core, core->offset, rz_core_block_get(core), addr, b, core->blocksize, col);
 	}
 	free(b);
 	return RZ_CMD_STATUS_OK;
@@ -208,7 +208,7 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_hex_diff_lines_handler(RzCore *core, int argc, con
 	if (b) {
 		memset(b, 0xff, core->blocksize);
 		rz_io_nread_at(core->io, addr, b, core->blocksize);
-		rz_core_print_hexdiff(core, core->offset, core->block, addr, b, core->blocksize, col);
+		rz_core_print_hexdiff(core, core->offset, rz_core_block_get(core), addr, b, core->blocksize, col);
 	}
 	free(b);
 	core->print->flags = oflags;

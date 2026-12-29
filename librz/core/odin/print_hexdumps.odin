@@ -149,7 +149,7 @@ rz_print_hexdump_function_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 
 rz_print_hexdump_hexii_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	core.print.show_offset = config.rz_config_get_i(core.config, "hex.offset") != 0
-	util.rz_print_hexii(core.print, core.offset, core.block, c.int(core.blocksize), core.print.cols)
+	util.rz_print_hexii(core.print, core.offset, loaded_block(core), c.int(core.blocksize), core.print.cols)
 	return .Ok
 }
 
@@ -167,8 +167,8 @@ rz_print_hexdump_hexless_words_handler :: proc "c" (core: ^Core, argc: c.int, ar
 
 // Prints the bytes in front of the first NUL.
 rz_print_hexdump_hexpair_bytes_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	if length := c.int(util.rz_str_nlen(core.block, c.size_t(core.blocksize))); length != 0 {
-		util.rz_print_bytes(core.print, core.block, length, "%02x")
+	if length := c.int(util.rz_str_nlen(loaded_block(core), c.size_t(core.blocksize))); length != 0 {
+		util.rz_print_bytes(core.print, loaded_block(core), length, "%02x")
 	}
 	return .Ok
 }

@@ -249,11 +249,14 @@ Core :: struct {
 	prompt_offset:       u64,
 	blocksize:           u32,
 	blocksize_max:       u32,
+	// The bytes at the offset. loaded_block() reads them again if block_stale is set.
 	block:               [^]u8,
 	yank_buf:            ^util.Buffer,
 	yank_addr:           u64,
 	tmpseek:             c.bool,
 	vmode:               c.bool,
+	// The memory can have changed since block was read. It is set before each command.
+	block_stale:         c.bool,
 	interrupted:         c.int,
 	cons:                ^cons.Cons,
 	file:                ^Core_File,

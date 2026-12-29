@@ -86,7 +86,7 @@ print_menu_lines :: proc "contextless" (core: ^Core, lines: []cstring) {
 @(private = "file")
 block_at :: proc "contextless" (core: ^Core, addr: u64) -> []u8 {
 	offset := addr - core.offset
-	return core.block[offset:core.blocksize] if offset < u64(core.blocksize) else nil
+	return loaded_block(core)[offset:core.blocksize] if offset < u64(core.blocksize) else nil
 }
 
 @(private = "file")

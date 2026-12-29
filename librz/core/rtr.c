@@ -7,6 +7,7 @@
 #include "rz_socket.h"
 #include <libgdbr.h>
 #include <gdbserver/core.h>
+#include "core_private.h"
 
 // SECURITY IMPLICATIONS
 // =====================

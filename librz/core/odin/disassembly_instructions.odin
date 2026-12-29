@@ -306,7 +306,7 @@ rz_core_print_disasm_all :: proc "contextless" (core: ^Core, addr: u64, length, 
 	ds: Disassembly = ---
 	begin_disassembly(&ds, core)
 	defer end_disassembly(&ds)
-	data := core.block
+	data := loaded_block(core)
 	is_read := i64(length) > i64(core.blocksize) || addr != core.offset
 	if is_read {
 		data = ([^]u8)(util.malloc(uint(length) + 1))

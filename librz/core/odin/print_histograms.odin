@@ -682,7 +682,7 @@ print_number :: proc "contextless" (core: ^Core, name: cstring, number: c.int) {
 // Describes the values of the bytes in the block.
 rz_print_equal_d_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	is_used: [256]bool
-	for byte in core.block[:core.blocksize] {
+	for byte in loaded_block(core)[:core.blocksize] {
 		is_used[byte] = true
 	}
 	lowest, highest, count: c.int = -1, 0, 0
@@ -719,7 +719,7 @@ rz_print_equal_two_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 	}
 	previous: i64
 	for i := 0; i < int(core.blocksize / 2); i += skipped + 1 {
-		word := i16(read_word(core.block[i * 2:][:2], false))
+		word := i16(read_word(loaded_block(core)[i * 2:][:2], false))
 		height := max(i64(word) + i64(max(i16)), 0)
 		cons.rz_cons_printf(core.cons, "0x%08llx %8d  ", core.offset + u64(i * 2), c.int(word))
 		bar := cons.rz_progressbar(&options, c.int(height * 100 / i64(max(u16))), 60)

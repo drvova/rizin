@@ -161,7 +161,7 @@ rz_core_write_assembly_fill :: proc "c" (core: ^Core, addr: u64, instructions: c
 		core.analysis,
 		&op,
 		core.offset,
-		core.block,
+		loaded_block(core),
 		u64(core.blocksize),
 		arch.OP_MASK_BASIC,
 	)

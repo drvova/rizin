@@ -313,7 +313,7 @@ static RZ_OWN ut8 *copy_bytes(RzCore *core, ut64 addr, st64 len, bool use_block)
 		return NULL;
 	}
 	if (use_block && addr == core->offset && len <= core->blocksize) {
-		memcpy(bytes, core->block, len);
+		memcpy(bytes, rz_core_block_get(core), len);
 	} else {
 		rz_io_read_at_mapped(core->io, addr, bytes, len);
 	}
@@ -442,7 +442,7 @@ static void colordump(RzCore *core, const ut8 *block, int len) {
 
 RZ_IPI RzCmdStatus rz_cmd_print_timestamp_unix_handler(RzCore *core, int argc, const char **argv) {
 	char *date = NULL;
-	const ut8 *block = core->block;
+	const ut8 *block = rz_core_block_get(core);
 	ut32 len = core->blocksize;
 	bool big_endian = rz_config_get_b(core->config, "cfg.bigendian");
 	int timezone = (int)rz_config_get_i(core->config, "time.zone");
@@ -471,7 +471,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_timestamp_current_handler(RzCore *core, int argc
 
 RZ_IPI RzCmdStatus rz_cmd_print_timestamp_dos_handler(RzCore *core, int argc, const char **argv) {
 	char *date = NULL;
-	const ut8 *block = core->block;
+	const ut8 *block = rz_core_block_get(core);
 	ut32 len = core->blocksize;
 	if (len < sizeof(ut32)) {
 		RZ_LOG_ERROR("The block size is less than 4.\n");
@@ -488,7 +488,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_timestamp_dos_handler(RzCore *core, int argc, co
 
 RZ_IPI RzCmdStatus rz_cmd_print_timestamp_hfs_handler(RzCore *core, int argc, const char **argv) {
 	char *date = NULL;
-	const ut8 *block = core->block;
+	const ut8 *block = rz_core_block_get(core);
 	ut32 len = core->blocksize;
 	bool big_endian = rz_config_get_b(core->config, "cfg.bigendian");
 	int timezone = (int)rz_config_get_i(core->config, "time.zone");
@@ -510,7 +510,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_timestamp_hfs_handler(RzCore *core, int argc, co
 
 RZ_IPI RzCmdStatus rz_cmd_print_timestamp_ntfs_handler(RzCore *core, int argc, const char **argv) {
 	char *date = NULL;
-	const ut8 *block = core->block;
+	const ut8 *block = rz_core_block_get(core);
 	ut32 len = core->blocksize;
 	bool big_endian = rz_config_get_b(core->config, "cfg.bigendian");
 	if (len < sizeof(ut64)) {
@@ -900,7 +900,7 @@ static bool cmd_print_pxA(RzCore *core, int len, RzOutputMode mode) {
 		len = datalen;
 		break;
 	case RZ_OUTPUT_MODE_STANDARD:
-		data = core->block;
+		data = rz_core_block_get(core);
 		datalen = core->blocksize;
 		break;
 	default:
@@ -1187,7 +1187,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_hash_cfg_handler(RzCore *core, int argc, const c
 		return RZ_CMD_STATUS_ERROR;
 	}
 
-	char *result = rz_hash_cfg_calculate_small_block_string(core->hash, plugin->name, core->block, core->blocksize, NULL, false);
+	char *result = rz_hash_cfg_calculate_small_block_string(core->hash, plugin->name, rz_core_block_get(core), core->blocksize, NULL, false);
 	if (!result) {
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -1753,7 +1753,7 @@ static void core_print_raw_buffer(RzStrStringifyOpt *opt, RzCons *cons) {
 }
 
 static RzCmdStatus core_print_string_in_block(RzCore *core, bool stop_at_nil, bool stop_at_unprintable, ut32 offset, RzOutputMode mode, RzStrEnc str_encoding) {
-	const ut8 *buffer = core->block + offset;
+	const ut8 *buffer = rz_core_block_get(core) + offset;
 	const ut32 length = core->blocksize - offset;
 	RzStrEnc encoding = str_encoding == RZ_STRING_ENC_SETTINGS ? core->bin->str_search_cfg.string_encoding : str_encoding;
 	RzStrStringifyOpt opt = { 0 };
@@ -1812,8 +1812,8 @@ RZ_IPI RzCmdStatus rz_print_string_as_libcpp_string_handler(RzCore *core, int ar
 	}
 
 	RzCmdStatus status = RZ_CMD_STATUS_ERROR;
-	if (*core->block & 0x1) { // "long" string
-		const ut8 *ptr = core->block + (bitness / 8) * 2;
+	if (*rz_core_block_get(core) & 0x1) { // "long" string
+		const ut8 *ptr = rz_core_block_get(core) + (bitness / 8) * 2;
 		ut64 old_offset = core->offset;
 		ut64 new_offset = rz_read_ble(ptr, big_endian, bitness);
 
@@ -1846,7 +1846,7 @@ static RzList /*<RzDetectedString *>*/ *scan_block_strings(RzCore *core) {
 		return NULL;
 	}
 
-	if (rz_scan_strings_raw(core->block, found, &scan_opt, 0, core->blocksize, RZ_STRING_ENC_GUESS) < 0) {
+	if (rz_scan_strings_raw(rz_core_block_get(core), found, &scan_opt, 0, core->blocksize, RZ_STRING_ENC_GUESS) < 0) {
 		rz_list_free(found);
 		return NULL;
 	}
@@ -1937,7 +1937,7 @@ RZ_IPI RzCmdStatus rz_print_pascal_string_handler(RzCore *core, int argc, const 
 		RZ_LOG_ERROR("core: the block size is too small to read the length (expected at least %u but got %u bytes).\n", offset, core->blocksize);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	string_len = rz_read_ble(core->block, big_endian, offset * 8);
+	string_len = rz_read_ble(rz_core_block_get(core), big_endian, offset * 8);
 
 	if (string_len < 1) {
 		RZ_LOG_ERROR("core: string length is zero\n");
@@ -1951,7 +1951,7 @@ RZ_IPI RzCmdStatus rz_print_pascal_string_handler(RzCore *core, int argc, const 
 
 	switch (mode) {
 	case RZ_OUTPUT_MODE_STANDARD:
-		opt.buffer = core->block + offset;
+		opt.buffer = rz_core_block_get(core) + offset;
 		opt.length = string_len;
 		opt.encoding = RZ_STRING_ENC_8BIT;
 		opt.stop_at_nil = true;
@@ -1959,7 +1959,7 @@ RZ_IPI RzCmdStatus rz_print_pascal_string_handler(RzCore *core, int argc, const 
 		core_print_raw_buffer(&opt, core->cons);
 		break;
 	case RZ_OUTPUT_MODE_JSON:
-		print_json_string(core, core->block + offset, string_len, RZ_STRING_ENC_8BIT, true, true);
+		print_json_string(core, rz_core_block_get(core) + offset, string_len, RZ_STRING_ENC_8BIT, true, true);
 		break;
 	default:
 		RZ_LOG_ERROR("core: unsupported output mode\n");
@@ -1994,7 +1994,7 @@ RZ_IPI RzCmdStatus rz_print_string_wrap_width_handler(RzCore *core, int argc, co
 
 RZ_IPI RzCmdStatus rz_print_string_escaped_newlines_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
 	RzStrStringifyOpt opt = { 0 };
-	opt.buffer = core->block;
+	opt.buffer = rz_core_block_get(core);
 	opt.length = core->blocksize;
 	opt.encoding = RZ_STRING_ENC_8BIT;
 	opt.escape_nl = true;
@@ -2475,7 +2475,7 @@ RZ_IPI RzCmdStatus rz_print_hexdump_function_handler(RzCore *core, int argc, con
 
 RZ_IPI RzCmdStatus rz_print_hexdump_hexii_handler(RzCore *core, int argc, const char **argv) {
 	core->print->show_offset = rz_config_get_i(core->config, "hex.offset");
-	rz_print_hexii(core->print, core->offset, core->block,
+	rz_print_hexii(core->print, core->offset, rz_core_block_get(core),
 		(int)core->blocksize, core->print->cols);
 	return RZ_CMD_STATUS_OK;
 }
@@ -2583,11 +2583,11 @@ RZ_IPI RzCmdStatus rz_print_hexdump_hexless_words_handler(RzCore *core, int argc
 }
 
 RZ_IPI RzCmdStatus rz_print_hexdump_hexpair_bytes_handler(RzCore *core, int argc, const char **argv) {
-	int len = (int)rz_str_nlen((const char *)core->block, core->blocksize);
+	int len = (int)rz_str_nlen((const char *)rz_core_block_get(core), core->blocksize);
 	if (!len) {
 		return RZ_CMD_STATUS_OK;
 	}
-	rz_print_bytes(core->print, core->block, len, "%02x");
+	rz_print_bytes(core->print, rz_core_block_get(core), len, "%02x");
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -2674,7 +2674,7 @@ RZ_IPI RzCmdStatus rz_print_hexdump_oct_handler(RzCore *core, int argc, const ch
 	RZ_IPI RzCmdStatus name(RzCore *core, int argc, const char **argv) { \
 		bool big_endian = rz_config_get_b(core->config, "cfg.bigendian"); \
 		rz_interrupt_break_push(core->intr, NULL, NULL); \
-		char *code = rz_lang_byte_array(core->block, core->blocksize, big_endian ? type##_BE : type##_LE); \
+		char *code = rz_lang_byte_array(rz_core_block_get(core), core->blocksize, big_endian ? type##_BE : type##_LE); \
 		rz_interrupt_break_pop(core->intr); \
 		if (RZ_STR_ISNOTEMPTY(code)) { \
 			rz_cons_println(core->cons, code); \
@@ -3100,7 +3100,7 @@ RZ_IPI RzCmdStatus rz_cmd_disassembly_function_handler(RzCore *core, int argc, c
 RZ_IPI RzCmdStatus rz_print_current_block_json_handler(RzCore *core, int argc, const char **argv) {
 	rz_return_val_if_fail(core, RZ_CMD_STATUS_ERROR);
 	bool enable_color = rz_config_get_i(core->config, "scr.color") != 0;
-	char *text = rz_str_ndup((const char *)core->block, core->blocksize);
+	char *text = rz_str_ndup((const char *)rz_core_block_get(core), core->blocksize);
 	if (!text) {
 		return RZ_CMD_STATUS_ERROR;
 	}
@@ -3337,7 +3337,7 @@ RZ_IPI RzCmdStatus rz_cmd_sizes_of_n_instructions_handler(RzCore *core, int argc
 	rz_interrupt_break_push(core->intr, NULL, NULL);
 	for (ut32 i = 0, j = 0; i < core->blocksize && j < RZ_ABS(n_instrs); i += ret, j++) {
 		RzAsmOp asm_op = { 0 };
-		ret = rz_asm_disassemble(core->rasm, &asm_op, core->block + i, core->blocksize - i);
+		ret = rz_asm_disassemble(core->rasm, &asm_op, rz_core_block_get(core) + i, core->blocksize - i);
 		rz_asm_op_fini(&asm_op);
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
@@ -3585,7 +3585,7 @@ RZ_IPI RzCmdStatus rz_cmd_disassemble_recursively_no_function_handler(RzCore *co
 		rz_core_seek(core, offset, true);
 
 		rz_analysis_op_init(&aop);
-		int ret = rz_analysis_op(core->analysis, &aop, offset, core->block, core->blocksize, RZ_ANALYSIS_OP_MASK_BASIC);
+		int ret = rz_analysis_op(core->analysis, &aop, offset, rz_core_block_get(core), core->blocksize, RZ_ANALYSIS_OP_MASK_BASIC);
 		if (ret > 0) {
 			aop_type = aop.type;
 			aop_jump = aop.jump;
@@ -3659,7 +3659,7 @@ RZ_IPI RzCmdStatus rz_cmd_disassemble_summarize_block_handler(RzCore *core, int 
 }
 
 RZ_IPI RzCmdStatus rz_cmd_base64_encode_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
-	char *buf = rz_base64_encode_dyn((const unsigned char *)core->block, core->blocksize);
+	char *buf = rz_base64_encode_dyn((const unsigned char *)rz_core_block_get(core), core->blocksize);
 	if (!buf) {
 		RZ_LOG_ERROR("rz_base64_encode_dyn: error\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -3670,7 +3670,7 @@ RZ_IPI RzCmdStatus rz_cmd_base64_encode_handler(RzCore *core, int argc, const ch
 }
 
 RZ_IPI RzCmdStatus rz_cmd_base64_decode_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
-	ut8 *buf = rz_base64_decode_dyn((const char *)core->block, core->blocksize);
+	ut8 *buf = rz_base64_decode_dyn((const char *)rz_core_block_get(core), core->blocksize);
 	if (!buf) {
 		RZ_LOG_ERROR("rz_base64_decode_dyn: error\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -3722,7 +3722,7 @@ RZ_IPI RzCmdStatus rz_print_bitstream_handler(RzCore *core, int argc, const char
 		rz_core_seek(core, old_offset + n_bytes, true);
 	}
 
-	bits_to_str(core, buf, core->block, buf_len);
+	bits_to_str(core, buf, rz_core_block_get(core), buf_len);
 
 	if (skip_n_chars) {
 		// we always show `len` bits, just shifted.
@@ -3767,7 +3767,7 @@ RZ_IPI RzCmdStatus rz_print_byte_bitstream_handler(RzCore *core, int argc, const
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_asn1_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
-	RzASN1Object *asn1 = rz_asn1_object_parse(core->block, core->blocksize);
+	RzASN1Object *asn1 = rz_asn1_object_parse(rz_core_block_get(core), core->blocksize);
 	if (!asn1) {
 		RZ_LOG_ERROR("core: Malformed object: did you supply enough data?\ntry to change the block size (see b? or @!<size>)\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -3783,7 +3783,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_asn1_handler(RzCore *core, int argc, const char 
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_asn1_structure_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	RzASN1Object *asn1 = rz_asn1_object_parse(core->block, core->blocksize);
+	RzASN1Object *asn1 = rz_asn1_object_parse(rz_core_block_get(core), core->blocksize);
 	if (!asn1) {
 		RZ_LOG_ERROR("core: Malformed object: did you supply enough data?\ntry to change the block size (see b? or @!<size>)\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -3814,7 +3814,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_asn1_structure_handler(RzCore *core, int argc, c
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_protobuf_standard_handler(RzCore *core, int argc, const char **argv) {
-	char *s = rz_protobuf_decode(core->block, core->blocksize, false);
+	char *s = rz_protobuf_decode(rz_core_block_get(core), core->blocksize, false);
 	if (!s) {
 		RZ_LOG_ERROR("core: Malformed object: did you supply enough data?\ntry to change the block size (see b? or @!<size>)\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -3825,7 +3825,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_protobuf_standard_handler(RzCore *core, int argc
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_protobuf_verbose_handler(RzCore *core, int argc, const char **argv) {
-	char *s = rz_protobuf_decode(core->block, core->blocksize, true);
+	char *s = rz_protobuf_decode(rz_core_block_get(core), core->blocksize, true);
 	if (!s) {
 		RZ_LOG_ERROR("core: Malformed object: did you supply enough data?\ntry to change the block size (see b? or @!<size>)\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -3836,7 +3836,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_protobuf_verbose_handler(RzCore *core, int argc,
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_pkcs7_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	RzCMS *cms = rz_pkcs7_cms_parse(core->block, core->blocksize);
+	RzCMS *cms = rz_pkcs7_cms_parse(rz_core_block_get(core), core->blocksize);
 	if (!cms) {
 		RZ_LOG_ERROR("core: Malformed object: did you supply enough data?\ntry to change the block size (see b? or @!<size>)\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -3868,7 +3868,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_pkcs7_handler(RzCore *core, int argc, const char
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_x509_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	RzX509Certificate *x509 = rz_x509_certificate_parse2(core->block, core->blocksize);
+	RzX509Certificate *x509 = rz_x509_certificate_parse2(rz_core_block_get(core), core->blocksize);
 	if (!x509) {
 		RZ_LOG_ERROR("core: Malformed object: did you supply enough data?\ntry to change the block size (see b? or @!<size>)\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -3900,7 +3900,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_x509_handler(RzCore *core, int argc, const char 
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_pkcs8_pkey_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
-	RzPrivateKeyInfo *pki = rz_pkcs8_private_key_info_parse(core->block, core->blocksize);
+	RzPrivateKeyInfo *pki = rz_pkcs8_private_key_info_parse(rz_core_block_get(core), core->blocksize);
 	if (!pki) {
 		RZ_LOG_ERROR("core: Malformed object: did you supply enough data?\ntry to change the block size (see b? or @!<size>)\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -3931,7 +3931,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_pkcs8_pkey_handler(RzCore *core, int argc, const
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_axml_handler(RzCore *core, int argc, const char **argv) {
-	char *s = rz_axml_decode(core->block, core->blocksize);
+	char *s = rz_axml_decode(rz_core_block_get(core), core->blocksize);
 	if (!s) {
 		RZ_LOG_ERROR("core: Malformed object: did you supply enough data?\ntry to change the block size (see b? or @!<size>)\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -4398,7 +4398,7 @@ RZ_IPI RzCmdStatus rz_print_key_randomart_handler(RzCore *core, int argc, const 
 		return RZ_CMD_STATUS_ERROR;
 	}
 	len = len > core->blocksize ? core->blocksize : len;
-	char *s = rz_hash_cfg_randomart(core->block, len, core->offset);
+	char *s = rz_hash_cfg_randomart(rz_core_block_get(core), len, core->offset);
 	rz_cons_println(core->cons, s);
 	free(s);
 	return RZ_CMD_STATUS_OK;
@@ -4430,16 +4430,16 @@ RZ_IPI RzCmdStatus rz_print_key_mosaic_handler(RzCore *core, int argc, const cha
 		for (j = 0; j < cols; j++) {
 			rz_cons_canvas_gotoxy(c, j * 20, i * 11);
 			core->offset += len;
-			rz_io_read_at_mapped(core->io, core->offset, core->block, len);
-			s = rz_hash_cfg_randomart(core->block, len, core->offset);
+			rz_core_block_read(core);
+			s = rz_hash_cfg_randomart(rz_core_block_get(core), len, core->offset);
 			rz_cons_canvas_write(c, s);
 			free(s);
 		}
 	}
 	rz_cons_canvas_print(core->cons, c);
 	rz_cons_canvas_free(c);
-	rz_io_read_at_mapped(core->io, offset0, core->block, len);
 	core->offset = offset0;
+	rz_core_block_read(core);
 	rz_cons_printf(core->cons, "\n");
 	return RZ_CMD_STATUS_OK;
 }
@@ -5129,7 +5129,7 @@ RZ_IPI RzCmdStatus rz_print_columns_hex_words_handler(RzCore *core, int argc, co
 RZ_IPI RzCmdStatus rz_print_equal_d_handler(RzCore *core, int argc, const char **argv) {
 	int min = -1, max = 0, dict = 0, range = 0;
 	bool histogram[256] = { 0 };
-	const ut8 *block = core->block;
+	const ut8 *block = rz_core_block_get(core);
 	ut32 bsz = core->blocksize;
 	for (size_t i = 0; i < bsz; i++) {
 		histogram[block[i]] = true;
@@ -6699,7 +6699,7 @@ RZ_IPI RzCmdStatus rz_print_equal_two_handler(RzCore *core, int argc, const char
 	}
 	ut64 oldword = 0;
 	for (i = 0; i < words; i++) {
-		int word = (st16)rz_read_le16(core->block + i * 2);
+		int word = (st16)rz_read_le16(rz_core_block_get(core) + i * 2);
 		ut64 word64 = RZ_MAX(word + ST16_MAX, 0);
 		rz_cons_printf(core->cons, "0x%08" PFMT64x " %8d  ", core->offset + (i * 2), word);
 		RzBarOptions baropts = {
@@ -6775,7 +6775,7 @@ static bool gunzip_and_print_block(RzCore *core, bool verbose) {
 	int outlen = 0;
 	int inConsumed = 0;
 	ut8 *out;
-	out = rz_inflate(core->block, core->blocksize, &inConsumed, &outlen);
+	out = rz_inflate(rz_core_block_get(core), core->blocksize, &inConsumed, &outlen);
 	if (!out) {
 		return false;
 	}

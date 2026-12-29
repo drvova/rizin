@@ -7,7 +7,6 @@ package rz_core
 import "core:c"
 import cons "rz:cons/odin"
 import hash "rz:hash/odin"
-import io "rz:io/odin"
 import util "rz:util/odin"
 
 // The size of a picture with the space around it
@@ -25,7 +24,7 @@ rz_cmd_print_hash_cfg_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 	digest := hash.rz_hash_cfg_calculate_small_block_string(
 		core.hash,
 		plugin.name,
-		core.block,
+		loaded_block(core),
 		u64(core.blocksize),
 		nil,
 		false,
@@ -47,7 +46,7 @@ rz_print_key_randomart_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 	if length == 0 {
 		return .Error
 	}
-	picture := hash.rz_hash_cfg_randomart(core.block, length, core.offset)
+	picture := hash.rz_hash_cfg_randomart(loaded_block(core), length, core.offset)
 	print_owned_line(core, picture)
 	return .Ok
 }
@@ -82,15 +81,15 @@ rz_print_key_mosaic_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 		for column in 0 ..< columns {
 			cons.rz_cons_canvas_gotoxy(canvas, column * PICTURE_WIDTH, row * PICTURE_HEIGHT)
 			core.offset += u64(length)
-			io.rz_io_read_at_mapped(core.io, core.offset, core.block, c.size_t(length))
-			picture := hash.rz_hash_cfg_randomart(core.block, length, core.offset)
+			rz_core_block_read(core)
+			picture := hash.rz_hash_cfg_randomart(loaded_block(core), length, core.offset)
 			defer util.free(picture)
 			cons.rz_cons_canvas_write(canvas, cstring(picture))
 		}
 	}
 	cons.rz_cons_canvas_print(core.cons, canvas)
-	io.rz_io_read_at_mapped(core.io, start, core.block, c.size_t(length))
 	core.offset = start
+	rz_core_block_read(core)
 	cons.rz_cons_newline(core.cons)
 	return .Ok
 }

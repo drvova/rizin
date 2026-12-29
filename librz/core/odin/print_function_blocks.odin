@@ -214,7 +214,7 @@ rz_cmd_disassemble_recursively_no_function_handler :: proc "c" (
 		op: arch.Analysis_Op
 		arch.rz_analysis_op_init(&op)
 		defer arch.rz_analysis_op_fini(&op)
-		size := arch.rz_analysis_op(core.analysis, &op, addr, core.block, u64(core.blocksize), arch.OP_MASK_BASIC)
+		size := arch.rz_analysis_op(core.analysis, &op, addr, loaded_block(core), u64(core.blocksize), arch.OP_MASK_BASIC)
 		if size < 1 || op.size < 1 {
 			addr += 1
 			continue

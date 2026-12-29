@@ -181,7 +181,7 @@ move_cursor_down :: proc "contextless" (core: ^Core, is_selecting: bool) {
 	size: c.int = 1
 	if next + 32 < core.blocksize {
 		op: arch.Asm_Op
-		size = max(arch.rz_asm_disassemble(core.rasm, &op, core.block[next:], 32), 1)
+		size = max(arch.rz_asm_disassemble(core.rasm, &op, loaded_block(core)[next:], 32), 1)
 		arch.rz_asm_op_fini(&op)
 	}
 	p.cur = c.int(next) + min(p.cur - c.int(start), size - 1)
@@ -322,7 +322,7 @@ move_to_pair :: proc "contextless" (core: ^Core) {
 	if !is_cursor_in_block(core) {
 		return
 	}
-	block := core.block[:core.blocksize]
+	block := loaded_block(core)[:core.blocksize]
 	cursor := int(core.print.cur)
 	wanted := block[cursor]
 	is_closing := false
@@ -380,7 +380,7 @@ press_next_word :: proc "contextless" (press: ^Key_Press) {
 	// The cursor can be before the block: then there is no next word
 	start := u32(core.print.cur + 1) if core.print.cur_enabled else 1
 	for i := start; i < core.blocksize; i += 1 {
-		switch core.block[i] {
+		switch loaded_block(core)[i] {
 		case ' ', '.', '\t', '\n':
 			if core.print.cur_enabled {
 				select_byte(core, c.int(i) + 1)
@@ -409,16 +409,16 @@ press_previous_word :: proc "contextless" (press: ^Key_Press) {
 	}
 	i := core.print.cur
 	for i > 1 {
-		if is_word_separator(core.block[i]) {
+		if is_word_separator(loaded_block(core)[i]) {
 			i -= 1
-		} else if is_word_separator(core.block[i - 1]) {
+		} else if is_word_separator(loaded_block(core)[i - 1]) {
 			i -= 2
 		} else {
 			break
 		}
 	}
 	for ; i >= 0; i -= 1 {
-		if is_word_separator(core.block[i]) {
+		if is_word_separator(loaded_block(core)[i]) {
 			select_byte(core, i + 1)
 			return
 		}
@@ -454,14 +454,14 @@ search_in_block :: proc "contextless" (core: ^Core) {
 	length := parse_pattern(cstring(&text[0]), pattern[:])
 	p := core.print
 	start := max(p.cur, 0)
-	found := util.rz_mem_mem(core.block[start:], c.int(core.blocksize) - start, &pattern[0], length)
+	found := util.rz_mem_mem(loaded_block(core)[start:], c.int(core.blocksize) - start, &pattern[0], length)
 	if found == nil {
 		report_error("core: Cannot find bytes.\n")
 		cons.rz_cons_any_key(core.cons, nil)
 		cons.rz_cons_clear00(core.cons)
 		return
 	}
-	p.cur = c.int(uintptr(found) - uintptr(core.block))
+	p.cur = c.int(uintptr(found) - uintptr(loaded_block(core)))
 	p.ocur = p.cur + length - 1 if length > 1 else -1
 	rz_core_visual_showcursor(core, 1)
 	cons.rz_cons_printf(core.cons, "Found in offset 0x%08llx + %d\n", core.offset, p.cur)

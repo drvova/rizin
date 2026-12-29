@@ -296,6 +296,70 @@ bool test_core_seek_marksave(void) {
 	mu_end;
 }
 
+static size_t counted_reads;
+static ut8 counted_byte;
+
+static bool counting_check(RzIO *io, const char *file, bool many) {
+	return rz_str_startswith(file, "counting://");
+}
+
+static RzIOPlugin counting_plugin;
+
+static RzIODesc *counting_open(RzIO *io, const char *file, int perm, int mode) {
+	return rz_io_desc_new(io, &counting_plugin, file, perm, &counted_byte);
+}
+
+static int counting_read(RzIO *io, RzIODesc *fd, ut8 *buf, size_t len) {
+	counted_reads++;
+	memset(buf, counted_byte, len);
+	return (int)len;
+}
+
+static ut64 counting_lseek(RzIO *io, RzIODesc *fd, ut64 offset, int whence) {
+	return whence == RZ_IO_SEEK_END ? 0x1000 : offset;
+}
+
+static int counting_close(RzIODesc *desc) {
+	return 0;
+}
+
+static RzIOPlugin counting_plugin = {
+	.name = "counting",
+	.desc = "Counts the reads",
+	.license = "LGPL3",
+	.uris = "counting://",
+	.check = counting_check,
+	.open = counting_open,
+	.close = counting_close,
+	.read = counting_read,
+	.lseek = counting_lseek,
+};
+
+// Each read of a debugged process over a network takes a round trip
+bool test_core_block_is_read_when_used(void) {
+	RzCore *core = rz_core_new();
+	mu_assert_true(rz_io_plugin_add(core->io, &counting_plugin), "add plugin");
+	counted_byte = 0x11;
+	mu_assert_notnull(rz_io_open_at(core->io, "counting://", RZ_PERM_R, 0, 0, NULL), "open");
+	rz_core_block_size(core, 4);
+	rz_core_seek(core, 0x10, true);
+
+	counted_reads = 0;
+	free(rz_core_cmd_str(core, "echo a; echo b; s; b; (m; echo c); .(m)"));
+	mu_assert_eq(counted_reads, 0, "commands which do not use the block do not read");
+
+	char *bytes = rz_core_cmd_str(core, "pcj");
+	mu_assert_streq_free(bytes, "[17,17,17,17]\n", "bytes of the seek");
+	counted_byte = 0x22;
+	counted_reads = 0;
+	bytes = rz_core_cmd_str(core, "pcj");
+	mu_assert_streq_free(bytes, "[34,34,34,34]\n", "bytes of now");
+	mu_assert_eq(counted_reads, 1, "one read for a command which uses the block");
+
+	rz_core_free(core);
+	mu_end;
+}
+
 int all_tests() {
 	mu_run_test(test_core_seek);
 	mu_run_test(test_core_seek_prev_next);
@@ -304,6 +368,7 @@ int all_tests() {
 	mu_run_test(test_core_seek_undo_redo);
 	mu_run_test(test_core_seek_dupped);
 	mu_run_test(test_core_seek_marksave);
+	mu_run_test(test_core_block_is_read_when_used);
 	return tests_passed != tests_run;
 }
 

@@ -367,7 +367,7 @@ format_block :: proc "contextless" (core: ^Core, text, value: cstring, mode: typ
 		return nil
 	}
 	defer util.free(bytes)
-	copy(bytes[:size], core.block[:core.blocksize])
+	copy(bytes[:size], loaded_block(core)[:core.blocksize])
 	ctx := types.Pf_Context {
 		typedb       = database,
 		big_endian   = database.target.big_endian,

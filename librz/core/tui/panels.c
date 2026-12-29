@@ -1546,7 +1546,7 @@ void __fix_cursor_down(RzCore *core) {
 		for (int i = 0; i < 2; i++) {
 			RzAsmOp op = { 0 };
 			int sz = rz_asm_disassemble(core->rasm,
-				&op, core->block, 32);
+				&op, rz_core_block_get(core), 32);
 			rz_asm_op_fini(&op);
 			if (sz < 1) {
 				sz = 1;

@@ -6430,7 +6430,7 @@ RZ_IPI int rz_core_print_disasm_json_il(RzCore *core, ut64 addr, ut8 *buf, int n
 RZ_IPI int rz_core_print_disasm_all(RzCore *core, ut64 addr, int l, int len) {
 	const bool scr_color = rz_config_get_i(core->config, "scr.color");
 	int i, ret, count = 0;
-	ut8 *buf = core->block;
+	ut8 *buf = rz_core_block_get(core);
 	char str[128];
 	if (l < 1) {
 		l = len;
@@ -6476,7 +6476,7 @@ RZ_IPI int rz_core_print_disasm_all(RzCore *core, ut64 addr, int l, int len) {
 		rz_asm_op_fini(&asmop);
 	}
 	rz_interrupt_break_pop(core->intr);
-	if (buf != core->block) {
+	if (buf != rz_core_block_get(core)) {
 		free(buf);
 	}
 	ds_free(ds);

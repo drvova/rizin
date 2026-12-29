@@ -616,7 +616,7 @@ run_server :: proc "contextless" (core: ^Core, open_browser: bool) -> Outcome {
 	if client_block == nil {
 		return .Failure
 	}
-	libc.memcpy(client_block, core.block, c.size_t(core.blocksize))
+	libc.memcpy(client_block, loaded_block(core), c.size_t(core.blocksize))
 	user_view := View{core.offset, core.block, core.blocksize}
 	core.block = client_block
 	defer util.free(user_view.block)

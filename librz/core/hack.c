@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 
 #include <rz_core.h>
+#include "core_private.h"
 
 typedef bool (*hack_cb_t)(RzCore *core, const char *op, const RzAnalysisOp *aop);
 
@@ -52,7 +53,7 @@ static bool core_hack_arm64(RzCore *core, const char *op, const RzAnalysisOp *ao
 
 static bool core_hack_arm(RzCore *core, const char *op, const RzAnalysisOp *aop) {
 	const bool is_thumb = rz_asm_is_bits(core->rasm, 16);
-	const ut8 *b = core->block;
+	const ut8 *b = rz_core_block_get(core);
 
 	if (!strcmp(op, "nop")) {
 		const int nopsize = is_thumb ? 2 : 4;
@@ -169,7 +170,7 @@ static bool core_hack_arm(RzCore *core, const char *op, const RzAnalysisOp *aop)
 }
 
 static bool core_hack_x86(RzCore *core, const char *op, const RzAnalysisOp *aop) {
-	const ut8 *b = core->block;
+	const ut8 *b = rz_core_block_get(core);
 	int i, size = aop->size;
 	if (!strcmp(op, "nop")) {
 		if (size * 2 + 1 < size) {
@@ -270,7 +271,7 @@ RZ_API bool rz_core_hack(RzCore *core, const char *op) {
 
 	RzAnalysisOp aop = { 0 };
 	rz_analysis_op_init(&aop);
-	if (rz_analysis_op(core->analysis, &aop, core->offset, core->block, core->blocksize, RZ_ANALYSIS_OP_MASK_BASIC) < 1) {
+	if (rz_analysis_op(core->analysis, &aop, core->offset, rz_core_block_get(core), core->blocksize, RZ_ANALYSIS_OP_MASK_BASIC) < 1) {
 		rz_analysis_op_fini(&aop);
 		RZ_LOG_ERROR("core: hack: analysis op fail\n");
 		return false;

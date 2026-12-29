@@ -40,7 +40,7 @@ print_dates :: proc "contextless" (core: ^Core, format: Time_Format) -> Command_
 	size := 8 if format == .Ntfs else 4
 	is_big_endian := format != .Dos && bool(config.rz_config_get_b(core.config, "cfg.bigendian"))
 	zone := u32(config.rz_config_get_i(core.config, "time.zone"))
-	block := core.block[:core.blocksize]
+	block := loaded_block(core)[:core.blocksize]
 	if len(block) < size {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "The block size is less than %d.\n", c.int(size))
 		return .Error

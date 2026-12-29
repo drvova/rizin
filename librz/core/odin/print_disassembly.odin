@@ -662,7 +662,7 @@ print_instruction_sizes :: proc "contextless" (core: ^Core, count: int, state: ^
 	position := u32(0)
 	for index := 0; index < count && position < core.blocksize; index += 1 {
 		op: arch.Asm_Op
-		size := arch.rz_asm_disassemble(core.rasm, &op, core.block[position:], c.int(core.blocksize - position))
+		size := arch.rz_asm_disassemble(core.rasm, &op, loaded_block(core)[position:], c.int(core.blocksize - position))
 		arch.rz_asm_op_fini(&op)
 		if util.rz_interrupt_is_breaked(core.intr) {
 			break

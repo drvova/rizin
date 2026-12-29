@@ -7,6 +7,7 @@
 #include "rz_core.h"
 #include "rz_debug.h"
 #include "rz_io.h"
+#include "../core_private.h"
 
 static void printPadded(RzCore *core, int pad) {
 	if (pad < 1) {
@@ -70,7 +71,7 @@ RZ_IPI int rz_core_seek_opcode_forward(RzCore *core, int n, bool silent) {
 	for (val = i = 0; i < n; i++) {
 		RzAnalysisOp op = { 0 };
 		rz_analysis_op_init(&op);
-		ret = rz_analysis_op(core->analysis, &op, core->offset, core->block,
+		ret = rz_analysis_op(core->analysis, &op, core->offset, rz_core_block_get(core),
 			core->blocksize, RZ_ANALYSIS_OP_MASK_BASIC);
 		if (ret < 1) {
 			ret = 1;

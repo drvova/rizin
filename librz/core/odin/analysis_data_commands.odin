@@ -111,7 +111,7 @@ rz_analysis_data_kind_handler :: proc "c" (
 ) -> Command_Status {
 	kind: cstring
 	size := c.size_t(core.blocksize)
-	switch arch.rz_analysis_data_kind(core.analysis, core.offset, core.block, size) {
+	switch arch.rz_analysis_data_kind(core.analysis, core.offset, loaded_block(core), size) {
 	case .Invalid:
 		kind = "invalid"
 	case .Code:
@@ -144,7 +144,7 @@ rz_analysis_data_trampoline_handler :: proc "c" (
 	// Registers can be smaller than a byte.
 	step := max(int(i32(config.rz_config_get_i(core.config, "asm.bits"))) / 8, 1)
 	is_big_endian := bool(config.rz_config_get_b(core.config, "cfg.big_endian"))
-	block := core.block[:core.blocksize]
+	block := loaded_block(core)[:core.blocksize]
 	for offset := 0; offset + size_of(u32) <= len(block); offset += step {
 		target := read_word(block[offset:][:size_of(u32)], is_big_endian)
 		if target < lowest || target > highest {

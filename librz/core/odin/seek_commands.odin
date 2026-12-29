@@ -79,7 +79,7 @@ rz_core_seek_opcode_forward :: proc "c" (core: ^Core, count: c.int, silent: c.bo
 			core.analysis,
 			&op,
 			core.offset,
-			core.block,
+			loaded_block(core),
 			u64(core.blocksize),
 			arch.OP_MASK_BASIC,
 		)

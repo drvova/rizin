@@ -1090,7 +1090,7 @@ RZ_API RzAnalysisOp *rz_core_analysis_op(RzCore *core, ut64 addr, int mask) {
 	int delta = (addr - core->offset);
 	int minopsz = 8;
 	if (delta > 0 && delta + minopsz < core->blocksize && addr >= core->offset && addr + 16 < core->offset + core->blocksize) {
-		ptr = core->block + delta;
+		ptr = rz_core_block_get(core) + delta;
 		len = core->blocksize - delta;
 		if (len < 1) {
 			goto err_op;
