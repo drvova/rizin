@@ -225,6 +225,46 @@ x86_il_return :: proc "contextless" (lift: ^X86_Il_Lift) -> ^il.Effect {
 	return il_seq(effect, far_jump(lift) if is_far(lift) else il_jmp(il_varl(target)))
 }
 
+// IRET, IRETD, IRETQ. The stack pointer and its segment are on the stack too in 64 bit mode,
+// and in protected mode if the privilege level changes. The nested tasks (NT) and the virtual
+// 8086 mode (VM) are not implemented.
+x86_il_return_from_interrupt :: proc "contextless" (lift: ^X86_Il_Lift) -> ^il.Effect {
+	size := operand_size(lift)
+	offset, remove_offset := pop(lift, size)
+	selector, remove_selector := pop(lift, size)
+	flags, remove_flags := pop(lift, size)
+	effect := il_seq(
+		il_setl("_offset", extend_to_address(lift, offset, size)),
+		remove_offset,
+		il_setl("_selector", il_unsigned(16, selector)),
+		remove_selector,
+		il_setl("_new_flags", flags),
+		remove_flags,
+	)
+	if lift.bits != 16 {
+		pointer, remove_pointer := pop(lift, size)
+		segment, remove_segment := pop(lift, size)
+		il.rz_il_op_effect_free(remove_segment)
+		set_stack := il_seq(
+			il_setl("_sp", extend_to_address(lift, pointer, size)),
+			remove_pointer,
+			il_setl("_ss", il_unsigned(16, segment)),
+			set_stack_pointer(lift, il_varl("_sp")),
+			x86_il_set_register(lift, zydis.ZYDIS_REGISTER_SS, il_varl("_ss")),
+		)
+		if lift.bits == 32 {
+			// The privilege level is in the lowest two bits of the selector. CS is never 0 in
+			// this mode, so the current level is not known then and assumed to stay the same.
+			new_level := il_logand(il_varl("_selector"), il_un(16, 3))
+			level := il_logand(x86_il_get_register(lift, zydis.ZYDIS_REGISTER_CS), il_un(16, 3))
+			is_known := il_non_zero(x86_il_get_register(lift, zydis.ZYDIS_REGISTER_CS))
+			set_stack = il_branch(il_and(is_known, il_ugt(new_level, level)), set_stack, il_nop())
+		}
+		effect = il_seq(effect, set_stack)
+	}
+	return il_seq(effect, x86_il_set_flags(il_varl("_new_flags"), size * BITS_PER_BYTE), far_jump(lift))
+}
+
 // LOOP, LOOPE, LOOPNE: decrement the counter of the address size, and jump if it
 // is not zero.
 x86_il_loop :: proc "contextless" (lift: ^X86_Il_Lift) -> ^il.Effect {
@@ -340,6 +380,25 @@ x86_il_push_all :: proc "contextless" (lift: ^X86_Il_Lift) -> ^il.Effect {
 	for number in u8(0) ..< 8 {
 		value := il_varl("_sp") if number == STACK_POINTER_NUMBER else register(lift, class, number)
 		effect = il_seq(effect, push(lift, value, size))
+	}
+	return effect
+}
+
+// POPA, POPAD: the general registers in the opposite order. The value of the stack pointer on
+// the stack is ignored.
+x86_il_pop_all :: proc "contextless" (lift: ^X86_Il_Lift) -> ^il.Effect {
+	STACK_POINTER_NUMBER :: 4
+	size := operand_size(lift)
+	class: zydis.ZydisRegisterClass = zydis.ZYDIS_REGCLASS_GPR32 if size == 4 else zydis.ZYDIS_REGCLASS_GPR16
+	effect: ^il.Effect
+	#reverse for number in ([8]u8{0, 1, 2, 3, 4, 5, 6, 7}) {
+		value, set := pop(lift, size)
+		if number == STACK_POINTER_NUMBER {
+			il.rz_il_op_pure_free(value)
+		} else {
+			set = il_seq(x86_il_set_register(lift, zydis.ZydisRegisterEncode(class, number), value), set)
+		}
+		effect = il_seq(effect, set) if effect != nil else set
 	}
 	return effect
 }

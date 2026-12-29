@@ -87,7 +87,7 @@ x86_il_count_register :: proc "contextless" (lift: ^X86_Il_Lift) -> zydis.ZydisR
 // LODS, MOVS, STOS
 x86_il_move_string :: proc "contextless" (lift: ^X86_Il_Lift) -> ^il.Effect {
 	if !is_string_instruction(lift) {
-		return x86_il_unimplemented(lift)
+		return x86_il_move_scalar(lift)
 	}
 	return finish(lift, x86_il_set_operand(lift, 0, x86_il_get_operand(lift, 1)), compares = false)
 }

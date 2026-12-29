@@ -56,6 +56,56 @@ static RzILOpEffect *x86_il_set_scalar_floating_op(X86Op op, RZ_OWN RZ_NONNULL R
 	return x86_il_set_reg_bits(op.reg.value, LOGOR(upper, result), bits);
 }
 
+/* Moves */
+
+/**
+ * MOVAPS, MOVUPS, MOVAPD, MOVUPD, MOVDQA, MOVDQU
+ * Move 128 bits. The exception of the aligned ones for other addresses is not implemented.
+ * Encoding: RM, MR
+ */
+IL_LIFTER(movaps) {
+	return x86_il_set_op(0, x86_il_get_op(1));
+}
+
+/**
+ * MOVSS
+ * Move a single
+ * Encoding: RM, MR
+ */
+IL_LIFTER(movss) {
+	return x86_il_move_scalar(ins, pc, analysis, 32);
+}
+
+/**
+ * \brief Move the lowest \p size bits, and clear the upper bits if the destination is a vector register
+ */
+static RzILOpEffect *x86_il_move_integer(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 size) {
+	RzILOpPure *val = UNSIGNED(size, x86_il_get_op(1));
+	const X86Op *dst = &ins->operands[0];
+	if (dst->type == X86_OP_REG && ZydisRegisterGetClass(dst->reg.value) == ZYDIS_REGCLASS_XMM) {
+		val = UNSIGNED(128, val);
+	}
+	return x86_il_set_op(0, val);
+}
+
+/**
+ * MOVD
+ * Move 32 bits
+ * Encoding: RM, MR
+ */
+IL_LIFTER(movd) {
+	return x86_il_move_integer(ins, pc, analysis, 32);
+}
+
+/**
+ * MOVQ
+ * Move 64 bits
+ * Encoding: RM, MR
+ */
+IL_LIFTER(movq) {
+	return x86_il_move_integer(ins, pc, analysis, 64);
+}
+
 /* Scalar arithmetic: ADDSD, ADDSS, SUBSD, SUBSS, MULSD, MULSS, DIVSD, DIVSS */
 
 /* dest[scalar] = dest[scalar] <il_op> src[scalar]; upper bits of dest preserved */

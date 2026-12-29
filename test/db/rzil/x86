@@ -1537,3 +1537,123 @@ EXPECT=<<EOF
 xmm8 = 0x1122334455667788400e000000000000
 EOF
 RUN
+
+NAME=Emulation of moves with vector registers like on a CPU
+FILE=malloc://0x1000
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx a0a1a2a3a4a5a6a7a8a9aaabacadaeafc0c1c2c3c4c5c6c7c8c9cacbcccdcecf @ 0x100
+# movups xmm0, [rbx]; movaps xmm1, [rbx+0x10]; movss xmm0, xmm1; movsd xmm1, xmm0; movdqu [rbx+0x23], xmm0; movdqa [rbx+0x40], xmm1
+# movd eax, xmm1; movq xmm0, rax; movaps [rbx+0x50], xmm0; movq xmm1, [rbx+0x18]; movups [rbx+0x60], xmm1
+wx 0f10030f284b10f30f10c1f20f10c8f30f7f4323660f7f4b40660f7ec866480f6ec00f294350f30f7e4b180f114b60
+aezi
+ar rbx=0x100
+aezs 11
+ar rax
+p8 16 @ 0x123
+p8 16 @ 0x140
+p8 16 @ 0x150
+p8 16 @ 0x160
+EOF
+EXPECT=<<EOF
+rax = 0x00000000c3c2c1c0
+c0c1c2c3a4a5a6a7a8a9aaabacadaeaf
+c0c1c2c3a4a5a6a7c8c9cacbcccdcecf
+c0c1c2c3000000000000000000000000
+c8c9cacbcccdcecf0000000000000000
+EOF
+RUN
+
+NAME=Emulation of popad and iret
+FILE=malloc://0x1000
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=32
+echo -- popad
+wx 0100000002000000030000000400000005000000060000000700000008000000600000002300000045020000000800002b000000 @ 0x100
+wx 61cf
+aezi
+ar esp=0x100
+aezs 1
+ar edi
+ar esi
+ar ebp
+ar esp
+ar ebx
+ar edx
+ar ecx
+ar eax
+echo -- iretd to an outer privilege level
+ar cs=0x60
+aezs 1
+ar eip
+ar cs
+ar esp
+ar ss
+ar cf
+ar pf
+ar zf
+ar if
+echo -- iretd to the same privilege level
+ar cs=0x23
+ar esp=0x120
+ar eip=1
+aezs 1
+ar eip
+ar cs
+ar esp
+echo -- iretq
+e asm.bits=64
+wx 48cf
+wv8 0x60 @ 0x100
+wv8 0x33 @ 0x108
+wv8 0x245 @ 0x110
+wv8 0x180 @ 0x118
+wv8 0x2b @ 0x120
+aezi
+ar rsp=0x100
+aezs 1
+ar rip
+ar cs
+ar rsp
+ar ss
+ar cf
+ar pf
+ar zf
+ar if
+EOF
+EXPECT=<<EOF
+-- popad
+edi = 0x00000001
+esi = 0x00000002
+ebp = 0x00000003
+esp = 0x00000120
+ebx = 0x00000005
+edx = 0x00000006
+ecx = 0x00000007
+eax = 0x00000008
+-- iretd to an outer privilege level
+eip = 0x00000060
+cs = 0x0023
+esp = 0x00000800
+ss = 0x002b
+cf = 0x1
+pf = 0x1
+zf = 0x1
+if = 0x1
+-- iretd to the same privilege level
+eip = 0x00000060
+cs = 0x0023
+esp = 0x0000012c
+-- iretq
+rip = 0x0000000000000060
+cs = 0x0000000000000033
+rsp = 0x0000000000000180
+ss = 0x000000000000002b
+cf = 0x1
+pf = 0x1
+zf = 0x1
+if = 0x1
+EOF
+RUN
