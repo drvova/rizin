@@ -37,6 +37,17 @@ Widths :: struct {
 	// The index registers have 8 bits instead of 16
 	x:     bool,
 	saved: Saved_Widths,
+	// The CPU is certainly in emulation mode, where m and x can not be cleared
+	is_emulation: bool,
+	// Set by the previous instruction for xce, which exchanges it with the emulation mode
+	carry: Carry,
+}
+
+@(private = "file")
+Carry :: enum u8 {
+	Unknown,
+	Clear,
+	Set,
 }
 
 @(private = "file")
@@ -64,8 +75,10 @@ Entry :: bit_field u64 {
 	x:      bool | 1,
 	// Saved_Widths
 	saved:  u16  | 15,
+	is_emulation: bool | 1,
+	carry: Carry | 2,
 	// Address of the instruction which set the widths
-	source: u64  | 47,
+	source: u64  | 44,
 }
 
 @(private = "file")
@@ -91,6 +104,8 @@ Instruction :: struct {
 @(private = "file")
 OPCODE_PHP :: 0x08
 @(private = "file")
+OPCODE_CLC :: 0x18
+@(private = "file")
 OPCODE_TCS :: 0x1b
 @(private = "file")
 OPCODE_JSR :: 0x20
@@ -98,6 +113,8 @@ OPCODE_JSR :: 0x20
 OPCODE_JSR_LONG :: 0x22
 @(private = "file")
 OPCODE_PLP :: 0x28
+@(private = "file")
+OPCODE_SEC :: 0x38
 @(private = "file")
 OPCODE_RTI :: 0x40
 @(private = "file")
@@ -140,6 +157,8 @@ OPCODE_SEP :: 0xe2
 OPCODE_BEQ :: 0xf0
 @(private = "file")
 OPCODE_PEA :: 0xf4
+@(private = "file")
+OPCODE_XCE :: 0xfb
 @(private = "file")
 OPCODE_JSR_INDEXED :: 0xfc
 
@@ -448,10 +467,20 @@ long_address :: proc "contextless" (data: [^]u8) -> u32 {
 	return u32(data[1]) | u32(data[2]) << 8 | u32(data[3]) << 16
 }
 
-// Applies the complete instruction to the widths.
+// Applies the complete instruction to the widths. The mode after xce is only certain if the
+// previous instruction set the carry. In emulation mode both widths are 8 bits, and they stay so
+// when it is left.
 @(private = "file")
 step_widths :: proc "contextless" (widths: ^Widths, data: [^]u8) {
+	carry := widths.carry
+	widths.carry = .Unknown
 	switch data[0] {
+	case OPCODE_CLC:
+		widths.carry = .Clear
+	case OPCODE_SEC:
+		widths.carry = .Set
+	case OPCODE_XCE:
+		widths.is_emulation = carry == .Set
 	case OPCODE_PHP:
 		widths.saved = {
 			is_used = true,
@@ -461,11 +490,9 @@ step_widths :: proc "contextless" (widths: ^Widths, data: [^]u8) {
 		}
 	case OPCODE_PLP:
 		if saved := widths.saved; saved.is_used {
-			widths^ = {
-				m     = saved.m,
-				x     = saved.x,
-				saved = Saved_Widths(saved.rest),
-			}
+			widths.m = saved.m
+			widths.x = saved.x
+			widths.saved = Saved_Widths(saved.rest)
 		}
 	case OPCODE_REP, OPCODE_SEP:
 		is_short := data[0] == OPCODE_SEP
@@ -475,6 +502,10 @@ step_widths :: proc "contextless" (widths: ^Widths, data: [^]u8) {
 		if data[1] & 0x20 != 0 {
 			widths.m = is_short
 		}
+	}
+	if widths.is_emulation {
+		widths.m = true
+		widths.x = true
 	}
 }
 
@@ -550,7 +581,14 @@ disassemble :: proc "c" (a: ^Asm, op: ^Asm_Op, data: [^]u8, length: c.int) -> c.
 widths_at :: proc "contextless" (ctx: ^Analysis_Context, address: u64) -> (widths: Widths, is_known: bool) {
 	found: c.bool
 	entry := Entry(util.ht_uu_find(ctx.entries, address, &found))
-	return {m = entry.m, x = entry.x, saved = Saved_Widths(entry.saved)}, bool(found)
+	widths = {
+		m            = entry.m,
+		x            = entry.x,
+		saved        = Saved_Widths(entry.saved),
+		is_emulation = entry.is_emulation,
+		carry        = entry.carry,
+	}
+	return widths, bool(found)
 }
 
 @(private = "file")
@@ -568,10 +606,12 @@ no_op_starts_at :: proc "c" (block: ^Analysis_Block, user: rawptr) -> c.bool {
 propagate_widths :: proc "contextless" (analysis: ^Analysis, source, address: u64, widths: Widths) {
 	ctx := (^Analysis_Context)(analysis.plugin_data)
 	entry := Entry {
-		m      = widths.m,
-		x      = widths.x,
-		saved  = u16(widths.saved),
-		source = source,
+		m            = widths.m,
+		x            = widths.x,
+		saved        = u16(widths.saved),
+		is_emulation = widths.is_emulation,
+		carry        = widths.carry,
+		source       = source,
 	}
 	found: c.bool
 	known := Entry(util.ht_uu_find(ctx.entries, address, &found))
@@ -650,6 +690,12 @@ step_stack :: proc "contextless" (state: ^Callee_State, opcode: u8) -> bool {
 	return true
 }
 
+// Whether instructions have the same sizes with both widths, now and after rep.
+@(private = "file")
+has_same_mode :: proc "contextless" (a, b: Widths) -> bool {
+	return a.m == b.m && a.x == b.x && a.is_emulation == b.is_emulation
+}
+
 // Finds the widths which the function at the address returns with, if it is called with the
 // given ones. Follows all paths of the function and of the ones which it calls.
 //
@@ -672,7 +718,9 @@ callee_widths :: proc "contextless" (
 	first := search.count
 	defer search.count = first
 	returns: bool
-	reach_state(search, first, {address = address, widths = {m = entry.m, x = entry.x}}) or_return
+	initial := entry
+	initial.saved = {}
+	reach_state(search, first, {address = address, widths = initial}) or_return
 	for i := first; i < search.count; i += 1 {
 		state := search.states[i]
 		data: [4]u8
@@ -694,7 +742,7 @@ callee_widths :: proc "contextless" (
 		case OPCODE_STP:
 		case OPCODE_RTS, OPCODE_RTL:
 			// Values above the return address are the target of a jump
-			if state.pushes != 0 || returns && (result.m != state.widths.m || result.x != state.widths.x) {
+			if state.pushes != 0 || returns && !has_same_mode(result, state.widths) {
 				return
 			}
 			result = state.widths
@@ -717,6 +765,7 @@ callee_widths :: proc "contextless" (
 			returned := callee_widths(search, called, state.widths, depth + 1) or_return
 			next.widths.m = returned.m
 			next.widths.x = returned.x
+			next.widths.is_emulation = returned.is_emulation
 			reach_state(search, first, next) or_return
 		case:
 			if is_conditional_branch(opcode) {
@@ -781,6 +830,7 @@ analyze :: proc "c" (analysis: ^Analysis, op: ^Analysis_Op, address: u64, data: 
 			if returned, is_known := callee_widths(&search, op.jump, widths); is_known {
 				next.m = returned.m
 				next.x = returned.x
+				next.is_emulation = returned.is_emulation
 			}
 		}
 		propagate_widths(analysis, address, address + u64(size), next)

@@ -235,3 +235,93 @@ rts
 0x00000000 0x0000003a
 EOF
 RUN
+
+NAME=snes xce changes the register widths
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=snes
+# sec; xce; lda; ldx; rep #0x30; lda; php; plp; lda; clc; xce; lda; ldx; rep #0x30; lda; rts
+wx 38fba901a201c230a9010828a90118fba901a201c230a9010260
+pi 16
+af
+afb~[0,1]
+pi 16
+EOF
+EXPECT=<<EOF
+sec
+xce
+lda #0x01
+ldx #0x01
+rep #0x30
+lda #0x01
+php
+plp
+lda #0x01
+clc
+xce
+lda #0x01
+ldx #0x01
+rep #0x30
+lda #0x0201
+rts
+0x00000000 0x0000001a
+sec
+xce
+lda #0x01
+ldx #0x01
+rep #0x30
+lda #0x01
+php
+plp
+lda #0x01
+clc
+xce
+lda #0x01
+ldx #0x01
+rep #0x30
+lda #0x0201
+rts
+EOF
+RUN
+
+NAME=snes xce with an unknown mode keeps the register widths
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=snes
+# rep #0x30; xce; lda; clc; xce; lda; sec; adc; xce; lda; rts
+wx c230fba9010218fba9010238690102fba9010260
+pi 11
+EOF
+EXPECT=<<EOF
+rep #0x30
+xce
+lda #0x0201
+clc
+xce
+lda #0x0201
+sec
+adc #0x0201
+xce
+lda #0x0201
+rts
+EOF
+RUN
+
+NAME=snes called function enters the emulation mode
+FILE=malloc://512
+CMDS=<<EOF
+e asm.arch=snes
+# jsr 0x0100; rep #0x30; lda; rts
+wx 200001c230a90160
+# sec; xce; rts
+wx 38fb60 @ 0x100
+af
+pi 4
+EOF
+EXPECT=<<EOF
+jsr fcn.00000100
+rep #0x30
+lda #0x01
+rts
+EOF
+RUN

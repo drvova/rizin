@@ -26,7 +26,7 @@ typedef struct {
 static bool snes_widths_at(const SnesAnalysisContext *ctx, ut64 addr, SnesWidths *widths) {
 	bool found = false;
 	ut64 entry = ht_uu_find(ctx->entries, addr, &found);
-	*widths = (SnesWidths){ .M = entry & 1, .X = entry >> 1 & 1, .saved = entry >> 2 & SNES_WIDTHS_SAVED_MASK };
+	*widths = snes_widths_unpack(entry);
 	return found;
 }
 
@@ -47,7 +47,7 @@ static void snes_widths_propagate(RzAnalysis *analysis, ut64 source, ut64 addr, 
 	bool found = false;
 	ut64 entry = ht_uu_find(ctx->entries, addr, &found);
 	// SNES addresses have 24 bits, so the shift loses nothing.
-	ut64 packed = source << SNES_WIDTHS_BITS | (ut64)widths.saved << 2 | (ut64)widths.X << 1 | widths.M;
+	ut64 packed = source << SNES_WIDTHS_BITS | snes_widths_pack(&widths);
 	ut64 known_source = entry >> SNES_WIDTHS_BITS;
 	if (found && known_source != source &&
 		!rz_analysis_blocks_foreach_in(analysis, known_source, snes_no_op_starts_at, &known_source)) {
@@ -77,8 +77,8 @@ typedef struct {
 static bool snes_callee_reach(SnesCalleeSearch *search, size_t first, const SnesCalleeState *state) {
 	for (size_t i = first; i < search->count; i++) {
 		const SnesCalleeState *known = &search->states[i];
-		if (known->addr == state->addr && known->pushes == state->pushes && known->widths.M == state->widths.M &&
-			known->widths.X == state->widths.X && known->widths.saved == state->widths.saved) {
+		if (known->addr == state->addr && known->pushes == state->pushes &&
+			snes_widths_pack(&known->widths) == snes_widths_pack(&state->widths)) {
 			return true;
 		}
 	}
@@ -144,7 +144,8 @@ static bool snes_callee_widths(SnesCalleeSearch *search, ut64 addr, RZ_INOUT Sne
 	}
 	const RzIOBind *iob = &search->analysis->iob;
 	const size_t first = search->count;
-	SnesCalleeState state = { .addr = addr, .widths = { .M = widths->M, .X = widths->X } };
+	SnesCalleeState state = { .addr = addr, .widths = *widths };
+	state.widths.saved = 0;
 	SnesWidths result = { 0 };
 	bool returns = false;
 	bool known = snes_callee_reach(search, first, &state);
@@ -178,7 +179,7 @@ static bool snes_callee_widths(SnesCalleeSearch *search, ut64 addr, RZ_INOUT Sne
 		case 0x60: // rts
 		case 0x6b: // rtl
 			// Values above the return address are the target of a jump
-			if (state.pushes || (returns && (result.M != state.widths.M || result.X != state.widths.X))) {
+			if (state.pushes || (returns && (result.M != state.widths.M || result.X != state.widths.X || result.emulation != state.widths.emulation))) {
 				known = false;
 				break;
 			}
@@ -229,6 +230,7 @@ static bool snes_callee_widths(SnesCalleeSearch *search, ut64 addr, RZ_INOUT Sne
 	}
 	widths->M = result.M;
 	widths->X = result.X;
+	widths->emulation = result.emulation;
 	return true;
 }
 
