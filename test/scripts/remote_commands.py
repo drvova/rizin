@@ -462,8 +462,7 @@ class GdbStub(threading.Thread):
 <architecture>i386:x86-64</architecture>
 <feature>
 <reg name="rax" bitsize="64" regnum="0" offset="8" generic="arg1"/>
-<reg name="eax" bitsize="32" regnum="1" offset="8"/>
-<reg name="rip" bitsize="64" regnum="2" offset="0" generic="pc"/>
+<reg name="eax" bitsize="32" regnum="1" offset="8"/><reg name="rip" bitsize="64" regnum="2" offset="0" generic="pc"/>
 </feature>
 </target>"""
         self.sock = socket.create_server(("127.0.0.1", 0))

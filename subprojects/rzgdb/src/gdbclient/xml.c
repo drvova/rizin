@@ -920,9 +920,14 @@ static RzList *_extract_regs(char *regstr, RzList *flags, char *pc_alias) {
 			rz_list_set_n(regs, regnum, tmpreg);
 		}
 		*regstr_end = '/';
-		regstr = regstr_end + 3;
+		regstr = regstr_end + 1;
+		if (*regstr == '>') {
+			regstr++;
+		}
+		// There can be any white space between the elements, or none
+		regstr = (char *)rz_str_trim_head_ro(regstr);
 		if (rz_str_startswith(regstr, "</feature>")) {
-			regstr += sizeof("</feature>");
+			regstr += strlen("</feature>");
 			// Revert to default
 			typegroup = "gpr";
 		}
