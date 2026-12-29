@@ -8,6 +8,7 @@ package rz_io
 
 import "core:c"
 import "core:c/libc"
+import socket "rz:socket/odin"
 import util "rz:util/odin"
 
 @(private = "file", default_calling_convention = "c")
@@ -83,7 +84,7 @@ split_address :: proc "contextless" (text: [^]u8) -> (address: Address, ok: bool
 		address.pid = split_text(address.port if address.port != nil else text, ':')
 		return address, true
 	}
-	address.port = split_text(text, ':')
+	address.port = socket.rz_socket_split_address(&address.host)
 	if address.port == nil {
 		return address, false
 	}

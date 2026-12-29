@@ -125,6 +125,8 @@ RZ_API int rz_socket_read_block(RzSocket *s, unsigned char *buf, int len);
 RZ_API int rz_socket_gets(RzSocket *s, char *buf, int size);
 RZ_API ut8 *rz_socket_slurp(RzSocket *s, int *len);
 RZ_API bool rz_socket_is_connected(RzSocket *);
+RZ_API RZ_BORROW RZ_NULLABLE char *rz_socket_split_address(RZ_NONNULL RZ_INOUT char **address);
+RZ_API RZ_OWN char *rz_socket_join_address(RZ_NONNULL const char *host, RZ_NULLABLE const char *port);
 
 /**
  * Utility to interrupt blocking calls on an RzSocket from e.g.

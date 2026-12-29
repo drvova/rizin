@@ -79,14 +79,14 @@ redirect_to_connection :: proc "contextless" (s: ^Socket, terminal: bool) -> boo
 
 @(private = "file")
 connect :: proc "contextless" (profile: ^Run_Profile) -> bool {
-	colon := libc.strchr(profile.connect, ':')
-	if colon == nil {
+	host := ([^]u8)(profile.connect)
+	port := rz_socket_split_address(&host)
+	if port == nil {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "rz-run: Invalid format for connect. missing ':'\n")
 		return false
 	}
 	s := rz_socket_new(false)
-	colon[0] = 0
-	if !rz_socket_connect(s, profile.connect, cstring(colon[1:]), c.int(posix.Protocol.TCP), 30) {
+	if !rz_socket_connect(s, cstring(host), cstring(port), c.int(posix.Protocol.TCP), 30) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "rz-run: cannot connect\n")
 		rz_socket_free(s)
 		return false

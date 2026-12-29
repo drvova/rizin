@@ -63,15 +63,14 @@ static int debug_gdb_write_at(RzIODesc *fd, const ut8 *buf, int sz, ut64 addr) {
 static RzIODesc *__open(RzIO *io, const char *file, int rw, int mode) {
 	RzIODesc *riogdb = NULL;
 	libgdbr_t *desc = NULL;
-	char host[128], *port, *pid;
+	char address[128], *host = address, *port, *pid;
 	int i_port = -1;
 	bool isdev = false;
 
 	if (!__plugin_open(io, file, 0)) {
 		return NULL;
 	}
-	strncpy(host, file + 6, sizeof(host) - 1);
-	host[sizeof(host) - 1] = '\0';
+	rz_str_ncpy(address, file + 6, sizeof(address));
 	if (host[0] == '/') {
 		isdev = true;
 	}
@@ -86,15 +85,13 @@ static RzIODesc *__open(RzIO *io, const char *file, int rw, int mode) {
 			pid = strchr(host, ':');
 		}
 	} else {
-		port = strchr(host, ':');
+		port = rz_socket_split_address(&host);
 		if (!port) {
 			eprintf("Invalid debugger URI. Port missing?\nPlease use either\n"
 				" - gdb://host:port[/pid] for a network gdbserver.\n"
 				" - gdb:///dev/DEVICENAME[@speed][:pid] for a serial gdbserver.\n");
 			return NULL;
 		}
-		*port = '\0';
-		port++;
 		pid = strchr(port, '/');
 	}
 

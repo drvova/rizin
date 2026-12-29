@@ -12,6 +12,10 @@ Connecting from rizin
 
     $ rizin -D gdb gdb://127.0.0.1:2345
 
+An IPv6 address is written in brackets, as in other URLs:
+
+    $ rizin -D gdb gdb://[::1]:2345
+
 
 Supported implementations
 =========================

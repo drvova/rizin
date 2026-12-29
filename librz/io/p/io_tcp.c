@@ -35,25 +35,25 @@ static ut8 *tcpme(const char *pathname, int *len) {
 		return res;
 	} else {
 		/* connect and slurp the end point */
-		char *host = rz_str_dup(pathname);
-		if (!host) {
+		char *address = rz_str_dup(pathname);
+		if (!address) {
 			return NULL;
 		}
-		char *port = strchr(host, ':');
+		char *host = address;
+		char *port = rz_socket_split_address(&host);
 		if (port) {
-			*port++ = 0;
 			RzSocket *s = rz_socket_new(false);
 			if (rz_socket_connect(s, host, port, RZ_SOCKET_PROTO_TCP, 0)) {
 				ut8 *res = rz_socket_slurp(s, len);
 				rz_socket_free(s);
-				free(host);
+				free(address);
 				return res;
 			}
 			rz_socket_free(s);
 		} else {
 			eprintf("Missing port.\n");
 		}
-		free(host);
+		free(address);
 	}
 	return NULL;
 }

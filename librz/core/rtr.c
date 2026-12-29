@@ -66,9 +66,17 @@ static void http_logf(RzCore *core, const char *fmt, ...) {
 	va_end(ap);
 }
 
+/// \p encoded_cmd is encoded as a part of an URI
+static RZ_OWN char *http_command_uri(RZ_NONNULL const char *host, int port, RZ_NULLABLE const char *encoded_cmd) {
+	char *address = rz_socket_join_address(host, NULL);
+	char *uri = rz_str_newf("http://%s:%d/cmd/%s", rz_str_get(address), port, rz_str_get(encoded_cmd));
+	free(address);
+	return uri;
+}
+
 static RZ_OWN char *rtrcmd(TextLog T, const char *str) {
 	char *cmd = rz_str_uri_encode(str);
-	char *uri = rz_str_newf("http://%s:%d/cmd/%s", T.host, T.port, rz_str_get(cmd));
+	char *uri = http_command_uri(T.host, T.port, cmd);
 	free(cmd);
 	char *res = rz_socket_http_get(uri, NULL, NULL);
 	free(uri);
@@ -543,14 +551,18 @@ RZ_API void rz_core_rtr_list(RzCore *core) {
 		if (!rtr_host[i].fd) {
 			continue;
 		}
+		// a colon in the path of a socket has no meaning
+		const bool is_path = rtr_host[i].proto == RTR_PROTOCOL_UNIX;
+		char *host = is_path ? rz_str_dup(rtr_host[i].host) : rz_socket_join_address(rtr_host[i].host, NULL);
 		rz_cons_printf(core->cons, "%d fd:%i %s://%s:%i/%s\n",
-			i, (int)rtr_host[i].fd->fd, rtr_protocol_name(rtr_host[i].proto), rtr_host[i].host,
+			i, (int)rtr_host[i].fd->fd, rtr_protocol_name(rtr_host[i].proto), rz_str_get(host),
 			rtr_host[i].port, rtr_host[i].file);
+		free(host);
 	}
 }
 
 RZ_API void rz_core_rtr_add(RzCore *core, const char *_input) {
-	char *port, input[1024], *file = NULL, *ptr = NULL;
+	char *port, input[1024], *file = NULL;
 	int i, timeout, ret;
 	RzSocket *fd;
 
@@ -585,36 +597,23 @@ RZ_API void rz_core_rtr_add(RzCore *core, const char *_input) {
 	}
 	if (proto == RTR_PROTOCOL_UNIX) {
 		// the rest is the path of the socket
-		ptr = "";
 		port = "";
-	} else if (host) {
-		if (!(ptr = strchr(host, ':'))) {
-			ptr = host;
-			port = "80";
-		} else {
-			*ptr++ = '\0';
-			port = ptr;
-			rz_str_trim(port);
-		}
+		file = "";
 	} else {
-		port = NULL;
-	}
-	file = proto == RTR_PROTOCOL_UNIX ? NULL : strchr(ptr, '/');
-	if (file) {
-		*file = 0;
-		file = (char *)rz_str_trim_head_ro(file + 1);
-	} else if (proto != RTR_PROTOCOL_UNIX) {
-		if (*host == ':' || strstr(host, "://:")) { // listen
-			// it's fine to listen without serving a file
+		file = strchr(host, '/');
+		if (file) {
+			*file = 0;
+			file = (char *)rz_str_trim_head_ro(file + 1);
 		} else {
 			file = "cmd/";
 			RZ_LOG_ERROR("core: Missing '/'\n");
-			// c:wreturn;
 		}
-	}
-
-	if (!file) {
-		file = "";
+		port = rz_socket_split_address(&host);
+		if (port) {
+			rz_str_trim(port);
+		} else {
+			port = "80";
+		}
 	}
 
 	for (i = 0; i < RTR_MAX_HOSTS && rtr_host[i].fd; i++) {
@@ -632,7 +631,9 @@ RZ_API void rz_core_rtr_add(RzCore *core, const char *_input) {
 	switch (proto) {
 	case RTR_PROTOCOL_HTTP: {
 		int len;
-		char *uri = rz_str_newf("http://%s:%s/%s", host, port, file);
+		char *address = rz_socket_join_address(host, port);
+		char *uri = rz_str_newf("http://%s/%s", rz_str_get(address), file);
+		free(address);
 		char *str = rz_socket_http_get(uri, NULL, &len);
 		free(uri);
 		if (!str) {
@@ -767,7 +768,7 @@ RZ_API void rz_core_rtr_cmd(RzCore *core, const char *input) {
 		}
 		int len;
 		char *encoded = rz_str_uri_encode(cmd);
-		char *uri = rz_str_newf("http://%s:%d/cmd/%s", rh->host, rh->port, rz_str_get(encoded));
+		char *uri = http_command_uri(rh->host, rh->port, encoded);
 		free(encoded);
 		char *str = rz_socket_http_get(uri, NULL, &len);
 		if (!str) {

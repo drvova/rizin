@@ -8,7 +8,7 @@ Runs rizin as a server or as a client of the remote commands (R) and prints what
 All connections stay on 127.0.0.1, with ports chosen by the system.
 
 usage:
-    python3 remote_commands.py http|allow|directories|proxy|tcp-server|clients|changed-connection|gone-peer|session|visual|gdb|gdb-end|gdb-errors|gdb-client|gdb-output
+    python3 remote_commands.py http|allow|directories|proxy|tcp-server|clients|changed-connection|gone-peer|session|visual|gdb|gdb-end|gdb-errors|gdb-client|gdb-output|addresses
 """
 
 import os
@@ -521,6 +521,32 @@ def test_gdb_output():
     print(popen.stdout.decode(errors="replace"), end="")
 
 
+def test_addresses():
+    """The host can be an IPv6 address in brackets. The port x does not exist, so nothing connects."""
+    wanted = re.compile("Cannot connect to .*|address '.*|Missing port|Port not specified|Wrong format")
+    with tempfile.TemporaryDirectory() as directory:
+        profile = os.path.join(directory, "profile.rz")
+        with open(profile, "w", encoding="ascii") as file:
+            file.write("program=/bin/true\nconnect=[::1]:0\n")
+        for command in (
+            *("R+ tcp://[::1]:x/", "R+ http://[::1]:x/", "wfs [::1]:1:2", "wfs [::1]"),
+            *("oodf gdb://[::1]:0/1", "on tcp://[::1]", "on tcp://[::1]:0", "Rt [::1]:0 s"),
+            *("on qnx://[::1]", "on qnx://[::1]:0/", profile),
+        ):
+            start = ["rizin", "-N", "-q", "-e", "scr.color=0", "-c", command, "="]
+            popen = subprocess.run(
+                ["rz-run", command] if command == profile else start,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=LIMIT,
+                check=False,
+            )
+            messages = wanted.findall(popen.stdout.decode(errors="replace"))
+            name = "rz-run" if command == profile else command
+            print(name, "->", ", ".join(dict.fromkeys(messages)))
+
+
 TESTS = {
     "http": test_http,
     "allow": test_allow,
@@ -537,6 +563,7 @@ TESTS = {
     "gdb-errors": test_gdb_errors,
     "gdb-client": test_gdb_client,
     "gdb-output": test_gdb_output,
+    "addresses": test_addresses,
 }
 
 if __name__ == "__main__":

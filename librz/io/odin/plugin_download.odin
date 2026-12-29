@@ -81,12 +81,13 @@ receive_from_client :: proc "contextless" (port: cstring, length: ^c.int) -> [^]
 
 @(private = "file")
 receive_from_server :: proc "contextless" (address: cstring, length: ^c.int) -> [^]u8 {
-	host := ([^]u8)(util.rz_str_dup(address))
-	if host == nil {
+	text := ([^]u8)(util.rz_str_dup(address))
+	if text == nil {
 		return nil
 	}
-	defer util.free(host)
-	port := split_text(host, ':')
+	defer util.free(text)
+	host := text
+	port := socket.rz_socket_split_address(&host)
 	if port == nil {
 		libc.fprintf(libc.stderr, "Missing port.\n")
 		return nil
