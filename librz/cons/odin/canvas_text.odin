@@ -120,6 +120,11 @@ replace_bytes :: proc "contextless" (canvas: ^Canvas, offset, size: int, text: [
 // fails if there is not enough memory.
 @(private = "file")
 seek_column :: proc "contextless" (canvas: ^Canvas, from: int, columns: c.int) -> (offset: int, ok: bool) {
+	// The characters of a line always take at least as many columns as the canvas has, and only those with
+	// several bytes have more bytes than columns. So without them, each byte is one column.
+	if canvas.blen[canvas.y] == canvas.w {
+		return min(from + int(columns), int(canvas.w)), true
+	}
 	line := canvas.b[canvas.y][:canvas.blen[canvas.y]]
 	size, missing := skip_columns(line[from:], columns)
 	offset = from + size

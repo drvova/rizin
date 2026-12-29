@@ -1076,11 +1076,13 @@ static bool layer_sweep(CrossingSweep *s, ut32 start, int n_nodes) {
 	const int n_pairs = n_nodes - 1;
 	int first_moved = -1, last_moved = -1;
 	for (int j = 0; j < n_pairs; j++) {
-		const ut8 *next = memchr(unchecked + j, 1, n_pairs - j);
-		if (!next) {
-			break;
+		if (!unchecked[j]) {
+			const ut8 *next = memchr(unchecked + j, 1, n_pairs - j);
+			if (!next) {
+				break;
+			}
+			j = (int)(next - unchecked);
 		}
-		j = (int)(next - unchecked);
 		unchecked[j] = 0;
 		const ut32 left = order[j], right = order[j + 1];
 		if (!is_swap_better(s, left, right)) {
