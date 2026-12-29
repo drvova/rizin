@@ -611,6 +611,7 @@ RZ_IPI RZ_OWN char *rz_core_print_cons_disassembly(RzCore *core, ut64 addr, ut32
 		return NULL;
 	}
 
+	memset(block, core->io->Oxff, byte_len);
 	if (rz_io_nread_at(core->io, addr, block, byte_len) == -1) {
 		RZ_LOG_ERROR("Fail to read from 0x%" PFMT64x ".\n", addr);
 		free(block);

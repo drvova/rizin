@@ -2637,7 +2637,7 @@ static void analysis_data_print_at(AnalysisDataPrint *p, ut64 addr, ut32 depth) 
 	if (!buf) {
 		return;
 	}
-	rz_io_read_at_mapped(p->core->io, addr, buf, p->window);
+	rz_core_read_filled(p->core, addr, buf, p->window);
 	analysis_data_print_item(p, addr, buf, p->window, word, depth, true);
 	free(buf);
 }
@@ -2657,13 +2657,13 @@ static void analysis_data_print(RzCore *core, ut64 addr, ut32 count, ut32 depth,
 	ut32 word = analysis_data_word(core, addr, wordsize);
 	ut64 base = addr;
 	ut64 at = addr;
-	rz_io_read_at_mapped(core->io, base, buf, p.window);
+	rz_core_read_filled(core, base, buf, p.window);
 	rz_interrupt_break_push(core->intr, NULL, NULL);
 	for (ut32 j = 0; j < count && !rz_interrupt_is_breaked(core->intr); j++) {
 		// Leave each item at least half of the window, for its strings
 		if (at - base > p.window / 2) {
 			base = at;
-			rz_io_read_at_mapped(core->io, base, buf, p.window);
+			rz_core_read_filled(core, base, buf, p.window);
 		}
 		ut32 off = at - base;
 		at += analysis_data_print_item(&p, at, buf + off, p.window - off, word, depth, false);

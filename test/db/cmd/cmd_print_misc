@@ -156,6 +156,10 @@ pxr 8 @ 0x20~[1]
 pi 2 @ 0xf
 pI 2 @ 0x20
 pie 2 @ 0x20
+ao 1 @ 0xf~opcode
+pds @ 0x20
+y 4 @ 0x20
+y
 e io.va=false
 p8 @ 0x20
 EOF
@@ -171,6 +175,8 @@ invalid
 invalid
 0x00000020 
 0x00000021 
+opcode: add bh, bh
+0x00000020 4 ffffffff
 ffffffff
 EOF
 RUN

@@ -162,6 +162,7 @@ rz_core_print_cons_disassembly :: proc "contextless" (
 		return nil
 	}
 	defer util.free(block)
+	util.memset(block, core.io.overflow_byte, c.size_t(length))
 	if io.rz_io_nread_at(core.io, addr, block, c.size_t(length)) == -1 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Fail to read from 0x%llx.\n", addr)
 		return nil

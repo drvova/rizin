@@ -116,6 +116,7 @@ rz_core_yank :: proc "c" (core: ^Core, addr, length: u64) -> c.bool {
 	if data == nil {
 		return false
 	}
+	util.memset(data, core.io.overflow_byte, c.size_t(length))
 	previous := read_at(core, addr, data, length)
 	rz_core_yank_set(core, addr, data, length)
 	seek_back(core, previous, addr)

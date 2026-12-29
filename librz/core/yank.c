@@ -107,7 +107,7 @@ RZ_API bool rz_core_yank(RzCore *core, ut64 addr, ut64 len) {
 	if (addr != core->offset) {
 		rz_core_seek(core, addr, true);
 	}
-	rz_io_read_at_mapped(core->io, addr, buf, len);
+	rz_core_read_filled(core, addr, buf, len);
 	rz_core_yank_set(core, addr, buf, len);
 	if (curseek != addr) {
 		rz_core_seek(core, curseek, true);
