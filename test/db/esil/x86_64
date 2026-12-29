@@ -1005,3 +1005,29 @@ xmm15 = 0x1211100f0e0d0c0b0a09080706050403
 00ffeeddccbbaa9988776655443322118877665544332211
 EOF
 RUN
+
+NAME=esil x86-64 andnps and andnpd
+FILE=malloc://0x400
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+# andnps xmm0, xmm1; andnpd xmm2, [rsi]; andnps xmm3, xmm3
+wx 0f55c1660f55160f55db
+wx 000102030405060708090a0b0c0d0e0f @ 0x200
+ar rsi=0x200
+ar zf=1;ar cf=1
+ar xmm0=0xffff0000ffff0000ff00ff00ff00ff00
+ar xmm1=0x112233445566778899aabbccddeeff00
+ar xmm2=0xff00ff00ff00ff000f0f0f0f0f0f0f0f
+ar xmm3=0x112233445566778899aabbccddeeff00
+3aes
+ar xmm0;ar xmm2;ar xmm3
+ar zf;ar cf
+EOF
+EXPECT=<<EOF
+xmm0 = 0x000033440000778800aa00cc00ee0000
+xmm2 = 0x000e000c000a00080000000000000000
+xmm3 = 0x00000000000000000000000000000000
+zf = 0x1
+cf = 0x1
+EOF
+RUN

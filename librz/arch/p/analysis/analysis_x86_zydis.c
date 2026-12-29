@@ -631,6 +631,16 @@ static void esil_bitwise_xmm(RzAnalysisOp *op, const X86ZYDISContext *zydx, cons
 	}
 }
 
+/** \brief andnps and andnpd: AND of the source and the inverted destination, which does not change the flags */
+static void esil_and_not_xmm(RzAnalysisOp *op, const X86ZYDISContext *zydx, const char *src, const char *dst) {
+	if (is_xmm_reg(INSOP(1))) {
+		esilprintf(op, "%sl,-1,%sl,^,&,%sl,=,%sh,-1,%sh,^,&,%sh,=", src, dst, dst, src, dst, dst);
+	} else {
+		// The upper half is on the top of the stack
+		esilprintf(op, "%s,-1,%sh,^,&,%sh,=,-1,%sl,^,&,%sl,=", src, dst, dst, dst, dst);
+	}
+}
+
 /**
  * \brief Clear the upper half of the 64 bit registers whose lower half was written
  */
@@ -1725,6 +1735,10 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 		dst2 = getarg(a, &gop, 0, 0, NULL, DST2_AR, NULL, zydx->addr);
 		if (zydx->zydecode->mnemonic == X86_INS_ANDPS || zydx->zydecode->mnemonic == X86_INS_ANDPD) {
 			esil_bitwise_xmm(op, zydx, src, dst2, "&=");
+			break;
+		}
+		if (zydx->zydecode->mnemonic == X86_INS_ANDNPS || zydx->zydecode->mnemonic == X86_INS_ANDNPD) {
+			esil_and_not_xmm(op, zydx, src, dst2);
 			break;
 		}
 		const char *dst_reg64 = whole_register(a, dst2); // 64-bit destination if exists

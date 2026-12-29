@@ -1007,6 +1007,37 @@ write_vector_bitwise :: proc "contextless" (writer: ^Writer, operation: cstring)
 	}
 }
 
+// andnps and andnpd: AND of the source and the inverted destination, which does not change
+// the flags.
+@(private = "file")
+write_vector_and_not :: proc "contextless" (writer: ^Writer) {
+	source := operand_text(writer, 1)
+	name := operand_text(writer, 0)
+	if is_vector_register(&writer.operands[1]) {
+		util.rz_strbuf_setf(
+			writer.output,
+			"%sl,-1,%sl,^,&,%sl,=,%sh,-1,%sh,^,&,%sh,=",
+			source,
+			name,
+			name,
+			source,
+			name,
+			name,
+		)
+	} else {
+		// The upper half is on the top of the stack.
+		util.rz_strbuf_setf(
+			writer.output,
+			"%s,-1,%sh,^,&,%sh,=,-1,%sl,^,&,%sl,=",
+			source,
+			name,
+			name,
+			name,
+			name,
+		)
+	}
+}
+
 // and, xor and the ones for vectors
 @(private = "file")
 write_bitwise :: proc "contextless" (writer: ^Writer, operation: cstring) {
@@ -1020,6 +1051,9 @@ write_bitwise :: proc "contextless" (writer: ^Writer, operation: cstring) {
 			write_vector_bitwise(writer, operation)
 			return
 		}
+	case zydis.ZYDIS_MNEMONIC_ANDNPD, zydis.ZYDIS_MNEMONIC_ANDNPS:
+		write_vector_and_not(writer)
+		return
 	}
 	sign := operand_bits(writer) - 1
 	source := operand_text(writer, 1)
