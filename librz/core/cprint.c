@@ -3,6 +3,7 @@
 
 #include <rz_core.h>
 #include <rz_pf.h>
+#include "core_private.h"
 
 #define STRING_CHUNK 16
 
@@ -26,7 +27,7 @@ RZ_API RZ_OWN char *rz_core_print_string_c_cpp(RzCore *core) {
 			// newline and padding for long string
 			rz_strbuf_appendf(sb, "\"\n                            \"");
 		}
-		value = rz_read_ble(core->block + pos, false, 8);
+		value = rz_read_ble(rz_core_block_get(core) + pos, false, 8);
 		rz_strbuf_appendf(sb, "\\x%02" PFMT64x, value);
 	}
 	rz_strbuf_append(sb, "\";");
@@ -211,8 +212,8 @@ RZ_API RZ_OWN char *rz_core_print_hexdump_diff_str(RZ_NONNULL RzCore *core, ut64
 
 	RZ_LOG_VERBOSE("print hexdump diff 0x%" PFMT64x " 0x%" PFMT64x " with len:%" PFMT64d "\n", aa, ba, len);
 
-	rz_io_read_at_mapped(core->io, aa, a, (int)len);
-	rz_io_read_at_mapped(core->io, ba, b, (int)len);
+	rz_core_read_filled(core, aa, a, (int)len);
+	rz_core_read_filled(core, ba, b, (int)len);
 	int col = core->cons->columns > 123;
 	char *pstr = rz_print_hexdiff_str(core->print, aa, a,
 		ba, b, (int)len, col);
@@ -307,7 +308,7 @@ RZ_API RZ_OWN char *rz_core_print_dump_str(RZ_NONNULL RzCore *core, RzOutputMode
 
 	char *string = NULL;
 	rz_interrupt_break_push(core->intr, NULL, NULL);
-	rz_io_read_at_mapped(core->io, addr, buffer, len);
+	rz_core_read_filled(core, addr, buffer, len);
 	RzPrint *print = core->print;
 	rz_print_init_rowoffsets(print);
 	bool old_use_comments = print->use_comments;
@@ -369,7 +370,7 @@ RZ_API RZ_OWN char *rz_core_print_hexdump_or_hexdiff_str(RZ_NONNULL RzCore *core
 			return NULL;
 		}
 		rz_interrupt_break_push(core->intr, NULL, NULL);
-		rz_io_read_at_mapped(core->io, addr, buffer, len);
+		rz_core_read_filled(core, addr, buffer, len);
 		switch (mode) {
 		case RZ_OUTPUT_MODE_STANDARD:
 			string = rz_print_hexdump_str(core->print, rz_core_pava(core, addr), buffer, len, 16, 1, 1);
@@ -443,7 +444,7 @@ RZ_API RZ_OWN char *rz_core_print_hexdump_byline_str(RZ_NONNULL RzCore *core, bo
 		return NULL;
 	}
 
-	rz_io_read_at_mapped(core->io, addr, buffer, len);
+	rz_core_read_filled(core, addr, buffer, len);
 	const int round_len = len - (len % size);
 	RzStrBuf *sb = rz_strbuf_new(NULL);
 	rz_interrupt_break_push(core->intr, NULL, NULL);
@@ -516,7 +517,7 @@ RZ_IPI RZ_OWN char *rz_core_print_hexdump_refs(RZ_NONNULL RzCore *core, ut64 add
 	core->print->cols = 1;
 	core->print->flags |= RZ_PRINT_FLAGS_REFS;
 	rz_interrupt_break_push(core->intr, NULL, NULL);
-	rz_io_read_at_mapped(core->io, address, buffer, len);
+	rz_core_read_filled(core, address, buffer, len);
 	char *hexdump_str = rz_print_hexdump_str(core->print, address, buffer,
 		len, wordsize * 8, bitsize / 8, 1);
 	rz_interrupt_break_pop(core->intr);
@@ -610,6 +611,7 @@ RZ_IPI RZ_OWN char *rz_core_print_cons_disassembly(RzCore *core, ut64 addr, ut32
 		return NULL;
 	}
 
+	memset(block, core->io->Oxff, byte_len);
 	if (rz_io_nread_at(core->io, addr, block, byte_len) == -1) {
 		RZ_LOG_ERROR("Fail to read from 0x%" PFMT64x ".\n", addr);
 		free(block);
@@ -1244,7 +1246,7 @@ static RZ_OWN char *core_print_format(RzCore *core, const char *fmt, const char 
 		RZ_LOG_ERROR("core: cannot allocate %zu byte(s)\n", size);
 		goto stage_left;
 	}
-	memcpy(buf, core->block, core->blocksize);
+	memcpy(buf, rz_core_block_get(core), core->blocksize);
 
 	/* Build the parser context: typedb + I/O callback for pointer
 	 * dereferences + endianness/bits from the target. */

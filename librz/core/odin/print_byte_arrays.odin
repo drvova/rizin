@@ -60,7 +60,7 @@ print_array :: proc "contextless" (
 @(private = "file")
 print_word_array :: proc "contextless" (core: ^Core, big_endian, little_endian: util.Byte_Array_Type) -> Command_Status {
 	type := big_endian if config.rz_config_get_b(core.config, "cfg.bigendian") else little_endian
-	return print_code(core, core.block, core.blocksize, type)
+	return print_code(core, loaded_block(core), core.blocksize, type)
 }
 
 rz_cmd_print_byte_array_rizin_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {

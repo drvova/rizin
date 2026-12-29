@@ -394,3 +394,73 @@ Hello World
 4e2420
 EOF
 RUN
+
+NAME=filter the output of macros, scripts and iterators
+FILE==
+CMDS=<<EOF
+(two; echo first; echo second)
+echo --macro
+.(two)~second
+echo --iterator
+echo first @@= 1 2 3 ~second
+.(two) @@= 1 2 ~second
+.(two) @@= 1 2 ~?
+echo --script
+. scripts/grep.rz~second
+echo --captured
+echo `.(two)~second`
+echo --after
+.(two)
+EOF
+EXPECT=<<EOF
+--macro
+second
+--iterator
+second
+second
+4
+--script
+second
+--captured
+second
+--after
+first
+second
+EOF
+RUN
+
+NAME=filters inside of captured and filtered commands
+FILE==
+CMDS=<<EOF
+(two; echo first; echo second~nothing; echo third~thi)
+echo --macro
+.(two)
+echo --macro with a filter
+.(two)~i
+.(two)~second
+.(two)~?
+echo --macro in a macro
+(outer; echo before; .(two)~first; echo after)
+.(outer)
+.(outer)~e
+echo --captured
+echo `.(two)~third`
+EOF
+EXPECT=<<EOF
+--macro
+first
+third
+--macro with a filter
+first
+third
+2
+--macro in a macro
+before
+first
+after
+before
+after
+--captured
+third
+EOF
+RUN

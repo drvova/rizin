@@ -480,11 +480,13 @@ order_layer :: proc "contextless" (sweep: ^Crossing_Sweep, start, count: int) ->
 	unchecked := sweep.unchecked[start:start + count]
 	first_moved, last_moved := -1, -1
 	for i := 0; i < count - 1; i += 1 {
-		next := libc.memchr(&unchecked[i], 1, c.size_t(count - 1 - i))
-		if next == nil {
-			break
+		if unchecked[i] == 0 {
+			next := libc.memchr(&unchecked[i], 1, c.size_t(count - 1 - i))
+			if next == nil {
+				break
+			}
+			i = int(uintptr(next) - uintptr(raw_data(unchecked)))
 		}
-		i = int(uintptr(next) - uintptr(raw_data(unchecked)))
 		unchecked[i] = 0
 		left, right := order[i], order[i + 1]
 		if !is_swap_better(sweep, left, right) {

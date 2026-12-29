@@ -423,7 +423,7 @@ static int rz_core_rtr_http_run(RzCore *core, bool open_browser) {
 		free(pfile);
 		return 1;
 	}
-	memcpy(newblk, core->block, core->blocksize);
+	memcpy(newblk, rz_core_block_get(core), core->blocksize);
 
 	core->block = newblk;
 	// TODO: handle mutex lock/unlock here

@@ -240,11 +240,54 @@ RZ_API bool rz_core_shift_block(RzCore *core, ut64 addr, ut64 b_size, st64 dist)
 	return res;
 }
 
+/**
+ * \brief Reads the block at the current offset
+ *
+ * Bytes which cannot be read have the fill byte of the IO, with and without `io.ff`.
+ *
+ * \param core RzCore reference
+ * \return 1 if all maps of the block could be read, 0 if not, negative if there is no block
+ */
 RZ_API int rz_core_block_read(RzCore *core) {
-	if (core && core->block) {
-		return rz_io_read_at_mapped(core->io, core->offset, core->block, core->blocksize);
+	if (!core || !core->block) {
+		return -1;
 	}
-	return -1;
+	core->block_stale = false;
+	if (!core->io) {
+		return 0;
+	}
+	if (!core->io->ff) {
+		// The IO leaves them as they are, which would be the bytes of another block
+		memset(core->block, core->io->Oxff, core->blocksize);
+	}
+	return rz_io_read_at_mapped(core->io, core->offset, core->block, core->blocksize);
+}
+
+/**
+ * \brief Returns the block with the bytes which the memory has during the current command
+ *
+ * The block is read again by its first use in a command, because the maps, the cache or a
+ * debugged process can have changed the memory since the last seek, and commands which do not
+ * use it must not wait for a slow IO.
+ *
+ * \param core RzCore reference
+ * \return RzCore.block, which has RzCore.blocksize bytes
+ */
+RZ_IPI RZ_BORROW ut8 *rz_core_block_get(RZ_NONNULL RzCore *core) {
+	rz_return_val_if_fail(core, NULL);
+	if (core->block_stale) {
+		rz_core_block_read(core);
+	}
+	return core->block;
+}
+
+/**
+ * \brief Reads like rz_io_read_at_mapped(), but fills the bytes which are not mapped also without io.ff
+ */
+RZ_IPI bool rz_core_read_filled(RZ_NONNULL RzCore *core, ut64 addr, RZ_OUT RZ_NONNULL ut8 *buf, size_t len) {
+	rz_return_val_if_fail(core && buf, false);
+	memset(buf, core->io->Oxff, len);
+	return rz_io_read_at_mapped(core->io, addr, buf, len);
 }
 
 RZ_API int rz_core_is_valid_offset(RZ_NONNULL RzCore *core, ut64 offset) {
@@ -375,7 +418,7 @@ RZ_API int rz_core_write_assembly_fill(RzCore *core, ut64 addr, RZ_NONNULL const
 		goto err;
 	}
 
-	if (rz_analysis_op(core->analysis, &op, core->offset, core->block, core->blocksize, RZ_ANALYSIS_OP_MASK_BASIC) < 1) {
+	if (rz_analysis_op(core->analysis, &op, core->offset, rz_core_block_get(core), core->blocksize, RZ_ANALYSIS_OP_MASK_BASIC) < 1) {
 		RZ_LOG_ERROR("Invalid instruction at %" PFMT64x "\n", core->offset);
 		goto err;
 	}
@@ -800,8 +843,14 @@ RZ_API bool rz_core_write_random_at(RzCore *core, ut64 addr, size_t len) {
 	}
 
 	rz_num_irand();
-	for (int i = 0; i < len; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (size_t i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i++) {
 		buf[i] = rz_num_rand32(256);
+	}
+	bool interrupted = rz_interrupt_is_breaked(core->intr);
+	rz_interrupt_break_pop(core->intr);
+	if (interrupted) {
+		goto err;
 	}
 
 	if (!rz_core_write_at(core, addr, buf, len)) {

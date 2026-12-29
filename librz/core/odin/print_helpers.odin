@@ -61,6 +61,13 @@ disassembly_count :: proc "contextless" (core: ^Core, argument: cstring, limit: 
 	return c.int(number), true
 }
 
+// Reads like rz_io_read_at_mapped(), but fills the bytes which are not mapped also without io.ff.
+@(private)
+read_filled :: proc "contextless" (core: ^Core, addr: u64, data: [^]u8, size: c.size_t) -> bool {
+	util.memset(data, core.io.overflow_byte, size)
+	return bool(io.rz_io_read_at_mapped(core.io, addr, data, size))
+}
+
 // Copies the bytes from an address, with use_block those at the seek from the block if it holds them.
 // Reports a length which is not usable. The result is released with free().
 @(private)
@@ -85,9 +92,9 @@ bytes_at :: proc "contextless" (core: ^Core, addr: u64, length: i64, use_block :
 		return nil
 	}
 	if use_block && addr == core.offset && length <= i64(core.blocksize) {
-		copy(bytes[:size], core.block[:size])
+		copy(bytes[:size], loaded_block(core)[:size])
 	} else {
-		io.rz_io_read_at_mapped(core.io, addr, bytes, size)
+		read_filled(core, addr, bytes, size)
 	}
 	return bytes
 }

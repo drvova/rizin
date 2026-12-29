@@ -225,6 +225,8 @@ rz_core_il_step :: proc "c" (core: ^Core, count: u64) -> c.bool {
 	}
 	counter := Step_Counter{core, count}
 	reg := arch.rz_analysis_get_reg(core.analysis)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	result := arch.rz_analysis_il_vm_step_while(
 		core.analysis,
 		vm,
@@ -274,6 +276,8 @@ step_until :: proc "contextless" (core: ^Core, addr: u64, with_events: bool) -> 
 	step_while :=
 		arch.rz_analysis_il_vm_step_while_with_events if with_events else arch.rz_analysis_il_vm_step_while
 	reg := arch.rz_analysis_get_reg(core.analysis)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	result := step_while(core.analysis, vm, reg, core.cons, should_step_until, &target)
 	if !finish_step(core, vm, result) {
 		return false

@@ -30,7 +30,7 @@ rz_core_graph_il :: proc "c" (core: ^Core, addr: u64) -> ^util.Graph {
 	arch.rz_analysis_op_init(&op)
 	defer arch.rz_analysis_op_fini(&op)
 	mask := c.uint(arch.OP_MASK_DISASM | arch.OP_MASK_IL)
-	if arch.rz_analysis_op(core.analysis, &op, core.offset, core.block, u64(core.blocksize), mask) < 1 {
+	if arch.rz_analysis_op(core.analysis, &op, core.offset, loaded_block(core), u64(core.blocksize), mask) < 1 {
 		return nil
 	}
 	if op.il_op == nil {

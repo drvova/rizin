@@ -275,7 +275,7 @@ current_section :: proc "contextless" (core: ^Core) -> ^binary.Bin_Section {
 @(private = "file")
 current_instruction :: proc "contextless" (core: ^Core) -> (op: arch.Analysis_Op) {
 	arch.rz_analysis_op_init(&op)
-	arch.rz_analysis_op(core.analysis, &op, core.offset, core.block, u64(core.blocksize), 0)
+	arch.rz_analysis_op(core.analysis, &op, core.offset, loaded_block(core), u64(core.blocksize), 0)
 	arch.rz_analysis_op_fini(&op)
 	return
 }

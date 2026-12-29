@@ -57,7 +57,7 @@ static bool encrypt_or_decrypt_block(RzCore *core, const char *algo, const char 
 				return false;
 			}
 		}
-		rz_crypto_update(core->crypto, (const ut8 *)core->block, core->blocksize);
+		rz_crypto_update(core->crypto, (const ut8 *)rz_core_block_get(core), core->blocksize);
 		rz_crypto_final(core->crypto, NULL, 0);
 
 		int result_size = 0;

@@ -541,7 +541,7 @@ search_similar_blocks :: proc "contextless" (core: ^Core, min_equal: c.int, from
 		}
 		equal: c.int
 		for byte, i in block[:size] {
-			equal += c.int(byte == core.block[i])
+			equal += c.int(byte == loaded_block(core)[i])
 		}
 		if equal >= min_equal {
 			print_similarity(core, addr, equal)

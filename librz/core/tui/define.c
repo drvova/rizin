@@ -35,7 +35,7 @@ static void define_data_ntimes(RzCore *core, ut64 off, int times, int type) {
 static const ut8 *block_at(RzCore *core, ut64 off, RZ_OUT int *len) {
 	const ut64 delta = off - core->offset;
 	*len = delta < core->blocksize ? core->blocksize - delta : 0;
-	return *len > 0 ? core->block + delta : NULL;
+	return *len > 0 ? rz_core_block_get(core) + delta : NULL;
 }
 
 /// Marks the string at \p off as one, which has at most \p len bytes, and creates a flag for it. It is wide if every

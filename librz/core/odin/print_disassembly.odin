@@ -62,7 +62,7 @@ add_instruction_row :: proc "contextless" (core: ^Core, table: ^util.Table, addr
 		return false
 	}
 	defer util.free(data)
-	io.rz_io_read_at_mapped(core.io, addr, data, c.size_t(op.size))
+	read_filled(core, addr, data, c.size_t(op.size))
 	bytes := util.rz_hex_bin2strdup(data, op.size)
 	defer util.free(bytes)
 	targets := op_references(core, op, false)
@@ -305,7 +305,7 @@ rz_cmd_disassembly_all_possible_opcodes_treeview_handler :: proc "c" (
 	argv: [^]cstring,
 ) -> Command_Status {
 	buffer: [TREE_BYTE_COUNT]u8
-	if !io.rz_io_read_at_mapped(core.io, core.offset, raw_data(buffer[:]), len(buffer)) {
+	if !read_filled(core, core.offset, raw_data(buffer[:]), len(buffer)) {
 		return .Error
 	}
 	ops := rz_core_disasm_all_possible_opcodes(core, raw_data(buffer[:]), core.offset, len(buffer))
@@ -349,7 +349,7 @@ read_block_at_seek :: proc "contextless" (core: ^Core) -> (block: ^arch.Analysis
 		report_error("Cannot allocate buffer\n")
 		return
 	}
-	io.rz_io_read_at_mapped(core.io, block.addr, bytes, c.size_t(block.size))
+	read_filled(core, block.addr, bytes, c.size_t(block.size))
 	return
 }
 
@@ -485,7 +485,7 @@ print_function_lines :: proc "contextless" (
 		return .Error
 	}
 	defer util.free(bytes)
-	io.rz_io_read_at_mapped(core.io, start, bytes, c.size_t(size))
+	read_filled(core, start, bytes, c.size_t(size))
 	options := Disassembly_Options {
 		cbytes   = 1,
 		function = function,
@@ -662,7 +662,7 @@ print_instruction_sizes :: proc "contextless" (core: ^Core, count: int, state: ^
 	position := u32(0)
 	for index := 0; index < count && position < core.blocksize; index += 1 {
 		op: arch.Asm_Op
-		size := arch.rz_asm_disassemble(core.rasm, &op, core.block[position:], c.int(core.blocksize - position))
+		size := arch.rz_asm_disassemble(core.rasm, &op, loaded_block(core)[position:], c.int(core.blocksize - position))
 		arch.rz_asm_op_fini(&op)
 		if util.rz_interrupt_is_breaked(core.intr) {
 			break

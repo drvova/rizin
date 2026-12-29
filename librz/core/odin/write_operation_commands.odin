@@ -145,7 +145,7 @@ transform_block :: proc "contextless" (
 	if argc > 3 && !set_initialization_vector(core, argv[3]) {
 		return .Error
 	}
-	crypto.rz_crypto_update(core.crypto, core.block, c.int(core.blocksize))
+	crypto.rz_crypto_update(core.crypto, loaded_block(core), c.int(core.blocksize))
 	crypto.rz_crypto_final(core.crypto, nil, 0)
 	size: c.int
 	result := crypto.rz_crypto_get_output(core.crypto, &size)

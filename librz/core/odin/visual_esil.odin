@@ -196,7 +196,7 @@ rz_core_visual_esil :: proc "contextless" (core: ^Core) -> c.bool {
 	if core.blocksize < len(menu.data) {
 		return false
 	}
-	copy(menu.data[:], core.block[:len(menu.data)])
+	copy(menu.data[:], loaded_block(core)[:len(menu.data)])
 	options: arch.Esil_Config
 	arch.rz_esil_config_init(&options)
 	defer arch.rz_esil_config_fini(&options)

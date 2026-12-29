@@ -13,7 +13,6 @@ import arch "rz:arch/odin"
 import config "rz:config/odin"
 import cons "rz:cons/odin"
 import flag "rz:flag/odin"
-import io "rz:io/odin"
 import util "rz:util/odin"
 
 // The formats which the callers in C pass
@@ -494,7 +493,7 @@ rz_core_disasm_instruction :: proc "c" (
 	parser.subrel_addr = target if parser.subrel else 0
 
 	bytes: [LARGEST]u8
-	io.rz_io_read_at_mapped(core.io, addr, &bytes[0], len(bytes))
+	read_filled(core, addr, &bytes[0], len(bytes))
 	arch.rz_asm_set_pc(core.rasm, addr)
 	rz_core_seek_arch_bits(core, addr)
 	asm_op: arch.Asm_Op

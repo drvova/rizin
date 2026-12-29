@@ -41,7 +41,7 @@ RZ_IPI bool rz_core_visual_esil(RzCore *core) {
 	if (core->blocksize < sizeof(ut64)) {
 		return false;
 	}
-	memcpy(buf, core->block, sizeof(ut64));
+	memcpy(buf, rz_core_block_get(core), sizeof(ut64));
 	rz_esil_config_init(&esil_config);
 
 	esil_config.stack_depth = 20;

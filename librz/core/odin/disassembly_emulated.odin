@@ -45,7 +45,7 @@ read_behind :: proc "contextless" (core: ^Core, block: ^Executed_Block, addr: u6
 		block.bytes = ([^]u8)(bytes)
 		block.capacity = capacity
 	}
-	return bool(io.rz_io_read_at_mapped(core.io, addr, block.bytes[block.size:], uint(size)))
+	return read_filled(core, addr, block.bytes[block.size:], uint(size))
 }
 
 // Prints the block and removes its instructions.

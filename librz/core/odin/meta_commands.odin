@@ -135,7 +135,12 @@ rz_meta_data_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) ->
 		return .Error
 	}
 	addr := core.offset
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for _ in 0 ..< repeat {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		set_with_flag(core, .Data, addr, size, argv[1])
 		addr += size
 	}
@@ -168,7 +173,12 @@ rz_meta_data_remove_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstr
 		return .Error
 	}
 	addr := core.offset
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for _ in 0 ..< repeat {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		arch.rz_meta_del(core.analysis, .Data, addr, size)
 		addr += size
 	}

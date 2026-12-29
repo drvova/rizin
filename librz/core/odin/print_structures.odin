@@ -55,7 +55,7 @@ rz_cmd_print_asn1_handler :: proc "c" (
 	argv: [^]cstring,
 	mode: Output_Mode,
 ) -> Command_Status {
-	object := util.rz_asn1_object_parse(core.block, core.blocksize)
+	object := util.rz_asn1_object_parse(loaded_block(core), core.blocksize)
 	if object == nil {
 		return report_malformed()
 	}
@@ -69,7 +69,7 @@ rz_cmd_print_asn1_structure_handler :: proc "c" (
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	object := util.rz_asn1_object_parse(core.block, core.blocksize)
+	object := util.rz_asn1_object_parse(loaded_block(core), core.blocksize)
 	if object == nil {
 		return report_malformed()
 	}
@@ -83,7 +83,7 @@ rz_cmd_print_pkcs7_handler :: proc "c" (
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	message := util.rz_pkcs7_cms_parse(core.block, core.blocksize)
+	message := util.rz_pkcs7_cms_parse(loaded_block(core), core.blocksize)
 	if message == nil {
 		return report_malformed()
 	}
@@ -97,7 +97,7 @@ rz_cmd_print_x509_handler :: proc "c" (
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	certificate := util.rz_x509_certificate_parse2(core.block, core.blocksize)
+	certificate := util.rz_x509_certificate_parse2(loaded_block(core), core.blocksize)
 	if certificate == nil {
 		return report_malformed()
 	}
@@ -111,7 +111,7 @@ rz_cmd_print_pkcs8_pkey_handler :: proc "c" (
 	argv: [^]cstring,
 	state: ^Command_Output,
 ) -> Command_Status {
-	key := util.rz_pkcs8_private_key_info_parse(core.block, core.blocksize)
+	key := util.rz_pkcs8_private_key_info_parse(loaded_block(core), core.blocksize)
 	if key == nil {
 		return report_malformed()
 	}
@@ -120,13 +120,13 @@ rz_cmd_print_pkcs8_pkey_handler :: proc "c" (
 }
 
 rz_cmd_print_protobuf_standard_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_decoded(core, util.rz_protobuf_decode(core.block, u64(core.blocksize), false))
+	return print_decoded(core, util.rz_protobuf_decode(loaded_block(core), u64(core.blocksize), false))
 }
 
 rz_cmd_print_protobuf_verbose_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_decoded(core, util.rz_protobuf_decode(core.block, u64(core.blocksize), true))
+	return print_decoded(core, util.rz_protobuf_decode(loaded_block(core), u64(core.blocksize), true))
 }
 
 rz_cmd_print_axml_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	return print_decoded(core, util.rz_axml_decode(core.block, u64(core.blocksize)))
+	return print_decoded(core, util.rz_axml_decode(loaded_block(core), u64(core.blocksize)))
 }

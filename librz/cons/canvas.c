@@ -181,6 +181,11 @@ static bool replace_bytes(RzConsCanvas *c, int y, int offset, int size, const ch
  * \return Offset in bytes, or -1 if there is not enough memory
  */
 static int seek_column(RzConsCanvas *c, int y, int from, int columns) {
+	// The characters of a line always take at least as many columns as the canvas has, and only those with
+	// several bytes have more bytes than columns. So without them, each byte is one column.
+	if (c->blen[y] == c->w) {
+		return RZ_MIN(from + columns, c->w);
+	}
 	int offset = from + skip_columns(c->b[y] + from, c->blen[y] - from, &columns);
 	if (columns >= 0) {
 		return offset;

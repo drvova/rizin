@@ -161,7 +161,7 @@ rz_core_write_assembly_fill :: proc "c" (core: ^Core, addr: u64, instructions: c
 		core.analysis,
 		&op,
 		core.offset,
-		core.block,
+		loaded_block(core),
 		u64(core.blocksize),
 		arch.OP_MASK_BASIC,
 	)
@@ -396,8 +396,15 @@ rz_core_write_random_at :: proc "c" (core: ^Core, addr: u64, size: c.size_t) -> 
 		return false
 	}
 	util.rz_num_irand()
-	for i in 0 ..< size {
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	for i := c.size_t(0); i < size && !util.rz_interrupt_is_breaked(core.intr); i += 1 {
 		data[i] = u8(util.rz_num_rand32(256))
+	}
+	is_interrupted := util.rz_interrupt_is_breaked(core.intr)
+	util.rz_interrupt_break_pop(core.intr)
+	if is_interrupted {
+		util.free(data)
+		return false
 	}
 	ok := rz_core_write_at(core, addr, data, c.int(size))
 	if !ok {

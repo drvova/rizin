@@ -70,6 +70,9 @@ continue_until :: proc "contextless" (
 	name_of: proc "contextless" (type: u32) -> cstring,
 ) {
 	pc := regs.rz_reg_get_name(arch.rz_analysis_get_reg(core.analysis), debug.ROLE_PC)
+	// Each step has its own break scope, which would forget a SIGINT when it ends
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for !util.rz_interrupt_is_breaked(core.intr) {
 		if rz_core_esil_step(core, max(u64), nil, nil, false) == 0 {
 			return

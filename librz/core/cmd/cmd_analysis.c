@@ -278,7 +278,7 @@ static void print_trampolines(RzCore *core, ut64 minimum, ut64 maximum,
 	size_t element_size) {
 	bool big_endian = rz_config_get_b(core->config, "cfg.big_endian");
 	for (size_t i = 0; i + sizeof(ut32) <= core->blocksize; i += element_size) {
-		ut32 n = rz_read_ble32(core->block + i, big_endian);
+		ut32 n = rz_read_ble32(rz_core_block_get(core) + i, big_endian);
 		if (n < minimum || n > maximum) {
 			continue;
 		}
@@ -295,7 +295,8 @@ static void core_analysis_bytes_size(RzCore *core, const ut8 *buf, int len, int 
 	ut64 addr;
 	int totalsize = 0;
 
-	for (i = idx = 0; idx < len && (!nops || (nops && i < nops)); i++, idx += ret) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (i = idx = 0; idx < len && (!nops || (nops && i < nops)) && !rz_interrupt_is_breaked(core->intr); i++, idx += ret) {
 		addr = core->offset + idx;
 		rz_asm_set_pc(core->rasm, addr);
 		rz_analysis_op_init(&op);
@@ -310,7 +311,10 @@ static void core_analysis_bytes_size(RzCore *core, const ut8 *buf, int len, int 
 		rz_analysis_op_fini(&op);
 	}
 	rz_analysis_op_fini(&op);
-	rz_cons_printf(core->cons, "%d\n", totalsize);
+	if (!rz_interrupt_is_breaked(core->intr)) {
+		rz_cons_printf(core->cons, "%d\n", totalsize);
+	}
+	rz_interrupt_break_pop(core->intr);
 }
 
 static void core_analysis_bytes_desc(RzCore *core, const ut8 *buf, int len, int nops) {
@@ -319,7 +323,8 @@ static void core_analysis_bytes_desc(RzCore *core, const ut8 *buf, int len, int 
 	RzAnalysisOp op = { 0 };
 	ut64 addr;
 
-	for (i = idx = 0; idx < len && (!nops || (nops && i < nops)); i++, idx += ret) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (i = idx = 0; idx < len && (!nops || (nops && i < nops)) && !rz_interrupt_is_breaked(core->intr); i++, idx += ret) {
 		addr = core->offset + idx;
 		rz_asm_set_pc(core->rasm, addr);
 		rz_analysis_op_init(&op);
@@ -350,6 +355,7 @@ static void core_analysis_bytes_desc(RzCore *core, const ut8 *buf, int len, int 
 		rz_analysis_op_fini(&op);
 	}
 	rz_analysis_op_fini(&op);
+	rz_interrupt_break_pop(core->intr);
 }
 
 static void core_analysis_bytes_esil(RzCore *core, const ut8 *buf, int len, int nops) {
@@ -364,7 +370,8 @@ static void core_analysis_bytes_esil(RzCore *core, const ut8 *buf, int len, int 
 	if (use_color) {
 		color = core->cons->context->pal.label;
 	}
-	for (i = idx = 0; idx < len && (!nops || (nops && i < nops)); i++, idx += ret) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (i = idx = 0; idx < len && (!nops || (nops && i < nops)) && !rz_interrupt_is_breaked(core->intr); i++, idx += ret) {
 		addr = core->offset + idx;
 		rz_asm_set_pc(core->rasm, addr);
 		rz_analysis_op_init(&op);
@@ -387,6 +394,7 @@ static void core_analysis_bytes_esil(RzCore *core, const ut8 *buf, int len, int 
 		rz_analysis_op_fini(&op);
 	}
 	rz_analysis_op_fini(&op);
+	rz_interrupt_break_pop(core->intr);
 }
 
 static void core_analysis_bytes_json(RzCore *core, const ut8 *buf, int len, int nops, PJ *pj) {
@@ -397,8 +405,9 @@ static void core_analysis_bytes_json(RzCore *core, const ut8 *buf, int len, int 
 	pj_a(pj);
 
 	RzCoreDecodedBytes *cdb;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	rz_iterator_foreach(&iter, cdb) {
-		if (!cdb) {
+		if (!cdb || rz_interrupt_is_breaked(core->intr)) {
 			break;
 		}
 
@@ -469,6 +478,7 @@ static void core_analysis_bytes_json(RzCore *core, const ut8 *buf, int len, int 
 		pj_end(pj);
 	}
 
+	rz_interrupt_break_pop(core->intr);
 	pj_end(pj);
 	rz_iterator_fini(&iter);
 }
@@ -509,7 +519,11 @@ static void core_analysis_bytes_standard(RzCore *core, const ut8 *buf, int len, 
 	const char *color = use_color ? core->cons->context->pal.label : "";
 
 	RzCoreDecodedBytes *cdb;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	rz_iterator_foreach(&iter, cdb) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		RzAnalysisOp *op = &cdb->an_op;
 
 		const char *esilstr = RZ_STRBUF_SAFEGET(&op->esil);
@@ -582,6 +596,7 @@ static void core_analysis_bytes_standard(RzCore *core, const ut8 *buf, int len, 
 		PRINTF_LN_STR("stackop", op->stackop != RZ_ANALYSIS_STACK_NULL ? rz_analysis_stackop_tostring(op->stackop) : NULL);
 		PRINTF_LN_NOT("stackptr", "%" PFMT64d "\n", op->stackptr, 0);
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_iterator_fini(&iter);
 }
 
@@ -4602,12 +4617,14 @@ RZ_IPI RzCmdStatus rz_il_vm_step_with_events_handler(RzCore *core, int argc, con
 		}
 		pj_a(pj);
 	}
-	for (ut64 i = 0; i < repeat_times; ++i) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut64 i = 0; i < repeat_times && !rz_interrupt_is_breaked(core->intr); ++i) {
 		if (!rz_core_analysis_il_step_with_events(core, pj)) {
 			ok = false;
 			break;
 		}
 	}
+	rz_interrupt_break_pop(core->intr);
 	if (mode == RZ_OUTPUT_MODE_JSON) {
 		pj_end(pj);
 		rz_cons_println(core->cons, pj_string(pj));
@@ -5579,10 +5596,10 @@ RZ_IPI RzCmdStatus rz_analyze_bytes_handler(RzCore *core, int argc, const char *
 RZ_IPI RzCmdStatus rz_analyze_n_bytes_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	switch (state->mode) {
 	case RZ_OUTPUT_MODE_JSON:
-		core_analysis_bytes_json(core, core->block, core->blocksize, 0, state->d.pj);
+		core_analysis_bytes_json(core, rz_core_block_get(core), core->blocksize, 0, state->d.pj);
 		break;
 	case RZ_OUTPUT_MODE_STANDARD:
-		core_analysis_bytes_standard(core, core->block, core->blocksize, 0);
+		core_analysis_bytes_standard(core, rz_core_block_get(core), core->blocksize, 0);
 		break;
 	default:
 		rz_warn_if_reached();
@@ -5593,17 +5610,17 @@ RZ_IPI RzCmdStatus rz_analyze_n_bytes_handler(RzCore *core, int argc, const char
 }
 
 RZ_IPI RzCmdStatus rz_analyze_n_bytes_esil_handler(RzCore *core, int argc, const char **argv) {
-	core_analysis_bytes_esil(core, core->block, core->blocksize, 0);
+	core_analysis_bytes_esil(core, rz_core_block_get(core), core->blocksize, 0);
 	return RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_analyze_n_bytes_desc_handler(RzCore *core, int argc, const char **argv) {
-	core_analysis_bytes_desc(core, core->block, core->blocksize, 0);
+	core_analysis_bytes_desc(core, rz_core_block_get(core), core->blocksize, 0);
 	return RZ_CMD_STATUS_OK;
 }
 
 RZ_IPI RzCmdStatus rz_analyze_n_bytes_size_handler(RzCore *core, int argc, const char **argv) {
-	core_analysis_bytes_size(core, core->block, core->blocksize, 0);
+	core_analysis_bytes_size(core, rz_core_block_get(core), core->blocksize, 0);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -5632,10 +5649,10 @@ RZ_IPI RzCmdStatus rz_analyze_n_ins_handler(RzCore *core, int argc, const char *
 
 	switch (state->mode) {
 	case RZ_OUTPUT_MODE_JSON:
-		core_analysis_bytes_json(core, core->block, core->blocksize, count, state->d.pj);
+		core_analysis_bytes_json(core, rz_core_block_get(core), core->blocksize, count, state->d.pj);
 		break;
 	case RZ_OUTPUT_MODE_STANDARD:
-		core_analysis_bytes_standard(core, core->block, core->blocksize, count);
+		core_analysis_bytes_standard(core, rz_core_block_get(core), core->blocksize, count);
 		break;
 	default:
 		rz_warn_if_reached();
@@ -5661,7 +5678,7 @@ RZ_IPI RzCmdStatus rz_analyze_n_ins_size_handler(RzCore *core, int argc, const c
 		enlarge_block(core, count);
 	}
 
-	core_analysis_bytes_size(core, core->block, core->blocksize, count);
+	core_analysis_bytes_size(core, rz_core_block_get(core), core->blocksize, count);
 
 	if (obs != core->blocksize) {
 		rz_core_block_size(core, obs);
@@ -5683,7 +5700,7 @@ RZ_IPI RzCmdStatus rz_analyze_n_ins_esil_handler(RzCore *core, int argc, const c
 		enlarge_block(core, count);
 	}
 
-	core_analysis_bytes_esil(core, core->block, core->blocksize, count);
+	core_analysis_bytes_esil(core, rz_core_block_get(core), core->blocksize, count);
 
 	if (obs != core->blocksize) {
 		rz_core_block_size(core, obs);
@@ -5753,7 +5770,7 @@ RZ_IPI RzCmdStatus rz_analyze_opcode_handler(RzCore *core, int argc, const char 
 		if (cur >= core->blocksize) {
 			cur = 0;
 		}
-		core_analysis_bytes_desc(core, core->block + cur, core->blocksize - cur, 1);
+		core_analysis_bytes_desc(core, rz_core_block_get(core) + cur, core->blocksize - cur, 1);
 	} else {
 		d = rz_asm_describe(core->rasm, argv[1]);
 		if (RZ_STR_ISEMPTY(d)) {
@@ -6640,7 +6657,7 @@ RZ_IPI RzCmdStatus rz_analysis_data_function_gaps_handler(RzCore *core, int argc
 
 RZ_IPI RzCmdStatus rz_analysis_data_kind_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
 	RzAnalysisDataKind kind = rz_analysis_data_kind(core->analysis,
-		core->offset, core->block, core->blocksize);
+		core->offset, rz_core_block_get(core), core->blocksize);
 	const char *kind_str;
 	switch (kind) {
 	case RZ_ANALYSIS_DATA_KIND_INVALID:

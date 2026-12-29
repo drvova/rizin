@@ -105,3 +105,78 @@ EXPECT=<<EOF
 0xffffffff
 EOF
 RUN
+
+NAME=print commands do not show the bytes of another block without io.ff
+FILE=malloc://0x10
+CMDS=<<EOF
+b 8
+e io.ff=false
+wx 1122334455667788
+pcj
+echo --partly mapped
+s 0xc
+pcj
+echo --not mapped
+s 0x20
+pcj
+echo --cache
+s 0
+e io.cache=true
+wx aa
+wc-*
+pcj
+echo --map
+om-*
+pcj
+EOF
+EXPECT=<<EOF
+[17,34,51,68,85,102,119,136]
+--partly mapped
+[0,0,0,0,255,255,255,255]
+--not mapped
+[255,255,255,255,255,255,255,255]
+--cache
+[17,34,51,68,85,102,119,136]
+--map
+[255,255,255,255,255,255,255,255]
+EOF
+RUN
+
+NAME=print commands show the fill byte for unmapped memory without io.ff
+FILE=malloc://0x10
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e io.ff=false
+b 4
+p8 @ 0x20
+pxj 4 @ 0xe
+pxwj 8 @ 0xc
+px 4 @ 0xe~?
+pxr 8 @ 0x20~[1]
+pi 2 @ 0xf
+pI 2 @ 0x20
+pie 2 @ 0x20
+ao 1 @ 0xf~opcode
+pds @ 0x20
+y 4 @ 0x20
+y
+e io.va=false
+p8 @ 0x20
+EOF
+EXPECT=<<EOF
+ffffffff
+[0,0,255,255]
+[0,4294967295]
+2
+0xffffffffffffffff
+add bh, bh
+invalid
+invalid
+invalid
+0x00000020 
+0x00000021 
+opcode: add bh, bh
+0x00000020 4 ffffffff
+ffffffff
+EOF
+RUN

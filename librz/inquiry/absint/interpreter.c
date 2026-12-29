@@ -597,15 +597,6 @@ static EvalResult eval_pure(RzAbsIntRunContext *ctx, const RzILOpPure *pure, RZ_
 			rz_bv_fini(&ld_addr);
 			goto map_to_top;
 		}
-		if (rz_bv_len(&ld_addr) == 64) {
-			// TODO: Remove normalization.
-			// Unset bit 63 is required, because the RzBuffer API only supports
-			// st64 addresses.
-			RzBitVector mask = { 0 };
-			rz_bv_init(&mask, 64);
-			rz_bv_set_from_ut64(&mask, 0x7fffffffffffffff);
-			rz_bv_and_inplace(&ld_addr, &mask);
-		}
 
 		report_yield_xref(ctx, 0, ctx->insn_addr, out, RZ_ANALYSIS_XREF_TYPE_MEM_READ);
 		size_t n_bits = pure->code == RZ_IL_OP_LOAD ? 8 : pure->op.loadw.n_bits;
@@ -889,15 +880,6 @@ static EvalResult eval_effect(RzAbsIntRunContext *ctx, const RzILOpEffect *effec
 		RzBitVector st_addr_bv;
 		rz_bv_init(&st_addr_bv, 64);
 		if (val_domain(ctx->inst)->to_concrete_const(st_addr, &st_addr_bv)) {
-			if (rz_bv_len(&st_addr_bv) == 64) {
-				// TODO: Remove normalization.
-				// Unset bit 63 is required, because the RzBuffer API only supports
-				// st64 addresses.
-				RzBitVector mask = { 0 };
-				rz_bv_init(&mask, 64);
-				rz_bv_set_from_ut64(&mask, 0x7fffffffffffffff);
-				rz_bv_and_inplace(&st_addr_bv, &mask);
-			}
 			report_yield_xref(ctx, insn_pkt_size, ctx->insn_addr, st_addr, RZ_ANALYSIS_XREF_TYPE_MEM_WRITE);
 		}
 

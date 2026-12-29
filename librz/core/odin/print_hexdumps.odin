@@ -7,7 +7,6 @@ package rz_core
 import "core:c"
 import arch "rz:arch/odin"
 import config "rz:config/odin"
-import io "rz:io/odin"
 import util "rz:util/odin"
 
 @(private = "file")
@@ -141,7 +140,7 @@ rz_print_hexdump_function_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 			return .Error
 		}
 		defer util.free(bytes)
-		io.rz_io_read_at_mapped(core.io, block.addr, bytes, c.size_t(block.size))
+		read_filled(core, block.addr, bytes, c.size_t(block.size))
 		rz_core_print_hexdump(core, block.addr, bytes, c.int(block.size), 0, 16, 0)
 	}
 	return .Ok
@@ -149,7 +148,7 @@ rz_print_hexdump_function_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 
 rz_print_hexdump_hexii_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	core.print.show_offset = config.rz_config_get_i(core.config, "hex.offset") != 0
-	util.rz_print_hexii(core.print, core.offset, core.block, c.int(core.blocksize), core.print.cols)
+	util.rz_print_hexii(core.print, core.offset, loaded_block(core), c.int(core.blocksize), core.print.cols)
 	return .Ok
 }
 
@@ -167,8 +166,8 @@ rz_print_hexdump_hexless_words_handler :: proc "c" (core: ^Core, argc: c.int, ar
 
 // Prints the bytes in front of the first NUL.
 rz_print_hexdump_hexpair_bytes_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	if length := c.int(util.rz_str_nlen(core.block, c.size_t(core.blocksize))); length != 0 {
-		util.rz_print_bytes(core.print, core.block, length, "%02x")
+	if length := c.int(util.rz_str_nlen(loaded_block(core), c.size_t(core.blocksize))); length != 0 {
+		util.rz_print_bytes(core.print, loaded_block(core), length, "%02x")
 	}
 	return .Ok
 }

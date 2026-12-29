@@ -795,7 +795,7 @@ RZ_API RZ_OWN RzGraph /*<RzGraphNodeInfo *, None *>*/ *rz_core_graph_il(RZ_NONNU
 	}
 
 	rz_analysis_op_init(&op);
-	if (rz_analysis_op(core->analysis, &op, core->offset, core->block, core->blocksize, flags) > 0) {
+	if (rz_analysis_op(core->analysis, &op, core->offset, rz_core_block_get(core), core->blocksize, flags) > 0) {
 		if (op.il_op) {
 			graph = rz_il_op_effect_graph(op.il_op, op.mnemonic);
 		} else {

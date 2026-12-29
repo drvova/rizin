@@ -205,7 +205,7 @@ find_next_opcode :: proc "contextless" (core: ^Core) -> u64 {
 	op: arch.Analysis_Op
 	arch.rz_analysis_op_init(&op)
 	defer arch.rz_analysis_op_fini(&op)
-	if arch.rz_analysis_op(core.analysis, &op, core.offset, core.block, u64(core.blocksize), arch.OP_MASK_BASIC) > 0 {
+	if arch.rz_analysis_op(core.analysis, &op, core.offset, loaded_block(core), u64(core.blocksize), arch.OP_MASK_BASIC) > 0 {
 		return core.offset + u64(i64(op.size))
 	}
 	util.rz_log(#procedure, #file, #line, .Error, nil, "core: invalid opcode\n")

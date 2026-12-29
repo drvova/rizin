@@ -23,7 +23,7 @@ rz_cmd_base64_encode_handler :: proc "c" (
 	argv: [^]cstring,
 	mode: Output_Mode,
 ) -> Command_Status {
-	return print_base64(core, util.rz_base64_encode_dyn(core.block, c.size_t(core.blocksize)), "rz_base64_encode_dyn")
+	return print_base64(core, util.rz_base64_encode_dyn(loaded_block(core), c.size_t(core.blocksize)), "rz_base64_encode_dyn")
 }
 
 rz_cmd_base64_decode_handler :: proc "c" (
@@ -32,7 +32,7 @@ rz_cmd_base64_decode_handler :: proc "c" (
 	argv: [^]cstring,
 	mode: Output_Mode,
 ) -> Command_Status {
-	return print_base64(core, util.rz_base64_decode_dyn(core.block, i64(core.blocksize)), "rz_base64_decode_dyn")
+	return print_base64(core, util.rz_base64_decode_dyn(loaded_block(core), i64(core.blocksize)), "rz_base64_decode_dyn")
 }
 
 @(private = "file")
@@ -90,7 +90,7 @@ rz_print_bitstream_handler :: proc "c" (
 	if skipped_bytes != 0 {
 		rz_core_seek(core, previous + u64(skipped_bytes), true)
 	}
-	bits := bits_of(core, core.block, count)
+	bits := bits_of(core, loaded_block(core), count)
 	if skipped_bytes != 0 {
 		rz_core_seek(core, previous, true)
 	}

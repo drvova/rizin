@@ -6074,6 +6074,7 @@ RZ_API int rz_core_print_disasm_instructions_with_buf(RzCore *core, ut64 address
 			rz_reg_arena_pop(rreg);
 			return 0;
 		}
+		memset(buf, core->io->Oxff, RZ_ABS(nb_bytes) + 1);
 		if (rz_io_nread_at(core->io, address, buf, RZ_ABS(nb_bytes) + 1) == -1) {
 			RZ_LOG_ERROR("Failed to read from 0x%" PFMT64x ".\n", address);
 			ds_free(ds);
@@ -6430,7 +6431,7 @@ RZ_IPI int rz_core_print_disasm_json_il(RzCore *core, ut64 addr, ut8 *buf, int n
 RZ_IPI int rz_core_print_disasm_all(RzCore *core, ut64 addr, int l, int len) {
 	const bool scr_color = rz_config_get_i(core->config, "scr.color");
 	int i, ret, count = 0;
-	ut8 *buf = core->block;
+	ut8 *buf = rz_core_block_get(core);
 	char str[128];
 	if (l < 1) {
 		l = len;
@@ -6438,7 +6439,7 @@ RZ_IPI int rz_core_print_disasm_all(RzCore *core, ut64 addr, int l, int len) {
 	RzDisasmState *ds = ds_init(core);
 	if (l > core->blocksize || addr != core->offset) {
 		buf = malloc(l + 1);
-		rz_io_read_at_mapped(core->io, addr, buf, l);
+		rz_core_read_filled(core, addr, buf, l);
 	}
 	rz_interrupt_break_push(core->intr, NULL, NULL);
 	for (i = 0; i < l; i++) {
@@ -6476,7 +6477,7 @@ RZ_IPI int rz_core_print_disasm_all(RzCore *core, ut64 addr, int l, int len) {
 		rz_asm_op_fini(&asmop);
 	}
 	rz_interrupt_break_pop(core->intr);
-	if (buf != core->block) {
+	if (buf != rz_core_block_get(core)) {
 		free(buf);
 	}
 	ds_free(ds);
@@ -6620,6 +6621,7 @@ static int disasm_pdi(RzCore *core, ut64 address, ut8 *buf, ut32 nb_opcodes, ut3
 			RZ_LOG_ERROR("Failed to alloc memory.\n");
 			return 0;
 		}
+		memset(buf, core->io->Oxff, RZ_ABS(nb_bytes) + 1);
 		if (rz_io_nread_at(core->io, address, buf, RZ_ABS(nb_bytes) + 1) == -1) {
 			free(buf);
 			RZ_LOG_ERROR("Failed to read from 0x%" PFMT64x ".\n", address);
@@ -6846,7 +6848,7 @@ RZ_API int rz_core_disasm_pdi(RzCore *core, int nb_opcodes, int nb_bytes, int fm
 	return ret;
 }
 
-static bool read_ahead(RzIO *io, ut8 **buf, size_t *buf_sz, ut64 address, size_t offset_into_buf, size_t bytes_to_read) {
+static bool read_ahead(RzCore *core, ut8 **buf, size_t *buf_sz, ut64 address, size_t offset_into_buf, size_t bytes_to_read) {
 	if (!bytes_to_read) {
 		return true;
 	}
@@ -6859,7 +6861,7 @@ static bool read_ahead(RzIO *io, ut8 **buf, size_t *buf_sz, ut64 address, size_t
 		*buf_sz = new_sz;
 		*buf = tmp;
 	}
-	return rz_io_read_at_mapped(io, address, *buf + offset_into_buf, bytes_to_read);
+	return rz_core_read_filled(core, address, *buf + offset_into_buf, bytes_to_read);
 }
 
 RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *state) {
@@ -6909,7 +6911,7 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 	// A loop which has only stripped instructions never ends on its own
 	for (i = 0; i < nb_opcodes && !rz_interrupt_is_breaked(core->intr); i++) {
 		const ut64 op_addr = rz_reg_getv(reg, "PC");
-		if (!read_ahead(core->io, &buf, &buf_sz, op_addr, block_sz, read_len)) {
+		if (!read_ahead(core, &buf, &buf_sz, op_addr, block_sz, read_len)) {
 			break;
 		}
 		RzAnalysisOp op = { 0 };
@@ -6934,7 +6936,7 @@ RZ_API int rz_core_disasm_pde(RzCore *core, int nb_opcodes, RzCmdStateOutput *st
 			if (op.delay) {
 				const ut64 ops_to_read = RZ_MIN(op.delay, nb_opcodes - (i + 1));
 				const ut64 bytes_to_read = ops_to_read * read_len;
-				if (!read_ahead(core->io, &buf, &buf_sz, op_addr + op.size, block_sz, bytes_to_read)) {
+				if (!read_ahead(core, &buf, &buf_sz, op_addr + op.size, block_sz, bytes_to_read)) {
 					rz_analysis_op_fini(&op);
 					break;
 				}
@@ -7024,7 +7026,7 @@ RZ_API bool rz_core_print_function_disasm_json(RzCore *core, RzAnalysisFunction 
 		b = (RzAnalysisBlock *)*locs_it;
 		ut8 *buf = malloc(b->size);
 		if (buf) {
-			rz_io_read_at_mapped(core->io, b->addr, buf, b->size);
+			rz_core_read_filled(core, b->addr, buf, b->size);
 			rz_core_print_disasm_json(core, b->addr, buf, b->size, 0, pj);
 			free(buf);
 		} else {
@@ -7064,7 +7066,7 @@ RZ_API RZ_OWN char *rz_core_disasm_instruction(RzCore *core, ut64 addr, ut64 rel
 	core->parser->localvar_only = rz_config_get_i(core->config, "asm.sub.varonly");
 
 	core->parser->subrel_addr = core->parser->subrel ? reladdr : 0;
-	rz_io_read_at_mapped(core->io, addr, buf, size);
+	rz_core_read_filled(core, addr, buf, size);
 	rz_asm_set_pc(core->rasm, addr);
 	// use core binding to set asm.bits correctly based on the addr
 	// this is because of the hassle of arm/thumb

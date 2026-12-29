@@ -44,7 +44,12 @@ seek_opcode_backward :: proc "contextless" (core: ^Core, count: c.int, silent: c
 	} else {
 		addr = core.offset
 		min_size := arch.rz_analysis_archinfo(core.analysis, .Min_Op_Size)
+		util.rz_interrupt_break_push(core.intr, nil, nil)
+		defer util.rz_interrupt_break_pop(core.intr)
 		for _ in 0 ..< count {
+			if util.rz_interrupt_is_breaked(core.intr) {
+				break
+			}
 			previous := rz_core_prevop_addr_force(core, addr, 1)
 			if previous == max(u64) {
 				previous = addr - u64(i64(min_size))
@@ -72,14 +77,19 @@ rz_core_seek_opcode_forward :: proc "c" (core: ^Core, count: c.int, silent: c.bo
 		rz_core_seek_mark(core)
 	}
 	total: c.int
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for _ in 0 ..< count {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		op: arch.Analysis_Op
 		arch.rz_analysis_op_init(&op)
 		size := arch.rz_analysis_op(
 			core.analysis,
 			&op,
 			core.offset,
-			core.block,
+			loaded_block(core),
 			u64(core.blocksize),
 			arch.OP_MASK_BASIC,
 		)

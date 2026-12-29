@@ -221,7 +221,10 @@ measure_parts :: proc "contextless" (core: ^Core, data: []u8, range: Block_Range
 	defer util.free(block)
 	run := 0
 	for &value, i in data {
-		io.rz_io_read_at_mapped(core.io, block_start(range, i), block, c.size_t(range.size))
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
+		read_filled(core, block_start(range, i), block, c.size_t(range.size))
 		bytes := block[:range.size]
 		count := count_string_bytes(bytes, &run) if measure == .Strings else count_bytes(bytes, measure)
 		value = u8(min(256 * i64(count) / i64(range.size), 255))
@@ -251,7 +254,7 @@ is_counted :: proc "contextless" (op: ^arch.Analysis_Op, measure: Measure) -> bo
 @(private = "file")
 count_ops :: proc "contextless" (core: ^Core, start: u64, size: int, measure: Measure) -> u8 {
 	count := 0
-	for offset := 0; offset < size; offset += 1 {
+	for offset := 0; offset < size && !util.rz_interrupt_is_breaked(core.intr); offset += 1 {
 		op := rz_core_analysis_op(core, start + u64(offset), arch.OP_MASK_BASIC)
 		if is_counted(op, measure) {
 			count += 1
@@ -267,7 +270,7 @@ count_ops :: proc "contextless" (core: ^Core, start: u64, size: int, measure: Me
 // The number of basic blocks of the last function in the range
 @(private = "file")
 count_blocks :: proc "contextless" (core: ^Core, start: u64, size: int) -> u8 {
-	for offset := size - 1; offset >= 0; offset -= 1 {
+	for offset := size - 1; offset >= 0 && !util.rz_interrupt_is_breaked(core.intr); offset -= 1 {
 		function := arch.rz_analysis_get_fcn_in(core.analysis, start + u64(offset), arch.FCN_TYPE_NULL)
 		if function != nil {
 			return u8(min(function.bbs.v.len, 255))
@@ -279,7 +282,7 @@ count_blocks :: proc "contextless" (core: ^Core, start: u64, size: int) -> u8 {
 @(private = "file")
 count_flags :: proc "contextless" (core: ^Core, start: u64, size: int) -> u8 {
 	count := 0
-	for offset in 0 ..< size {
+	for offset := 0; offset < size && !util.rz_interrupt_is_breaked(core.intr); offset += 1 {
 		if flag.rz_flag_get_at(core.flags, start + u64(offset), false) != nil {
 			count += 1
 		}
@@ -315,6 +318,7 @@ measure_statistics :: proc "contextless" (core: ^Core, data: []u8, range: Block_
 	return true
 }
 
+// Measures until a SIGINT arrives.
 @(private = "file")
 measure_blocks :: proc "contextless" (core: ^Core, data: []u8, range: Block_Range, measure: Measure) -> bool {
 	switch measure {
@@ -327,12 +331,18 @@ measure_blocks :: proc "contextless" (core: ^Core, data: []u8, range: Block_Rang
 		}
 	case .Byte:
 		for &value, i in data {
+			if util.rz_interrupt_is_breaked(core.intr) {
+				break
+			}
 			if !io.rz_io_read_at_mapped(core.io, range.start + u64(i * range.size), &value, 1) {
 				value = 0
 			}
 		}
 	case .Flags:
 		for &value, i in data {
+			if util.rz_interrupt_is_breaked(core.intr) {
+				break
+			}
 			value = count_flags(core, block_start(range, i), range.size)
 		}
 	case .Blocks, .Calls, .Jumps, .Privileged, .Invalid:
@@ -346,6 +356,14 @@ measure_blocks :: proc "contextless" (core: ^Core, data: []u8, range: Block_Rang
 		}
 	}
 	return true
+}
+
+// Ends the break scope in which the blocks were measured and tells whether a SIGINT ended it. The
+// blocks after it have no value then, so no chart must be drawn.
+@(private = "file")
+measuring_was_interrupted :: proc "contextless" (core: ^Core) -> bool {
+	defer util.rz_interrupt_break_pop(core.intr)
+	return util.rz_interrupt_is_breaked(core.intr)
 }
 
 @(private = "file")
@@ -366,7 +384,12 @@ print_histogram :: proc "contextless" (
 		return .Error
 	}
 	defer util.free(data)
-	if !measure_blocks(core, data[:range.count], range, measure) {
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	is_measured := measure_blocks(core, data[:range.count], range, measure)
+	if measuring_was_interrupted(core) {
+		return .Ok
+	}
+	if !is_measured {
 		return .Error
 	}
 	options := cons.Histogram_Options {
@@ -379,7 +402,7 @@ print_histogram :: proc "contextless" (
 	return show_chart(core, options, data, range, direction)
 }
 
-// The values of the blocks as floating point numbers. The result is released with free().
+// The values of the blocks as floating point numbers, up to a SIGINT. The result is released with free().
 @(private = "file")
 metric_values :: proc "contextless" (core: ^Core, range: Block_Range, metric: ^Metric) -> [^]f64 {
 	values := ([^]f64)(util.calloc(c.size_t(range.count), size_of(f64)))
@@ -391,7 +414,10 @@ metric_values :: proc "contextless" (core: ^Core, range: Block_Range, metric: ^M
 		return nil
 	}
 	for &value, i in values[:range.count] {
-		io.rz_io_read_at_mapped(core.io, block_start(range, i), block, c.size_t(range.size))
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
+		read_filled(core, block_start(range, i), block, c.size_t(range.size))
 		value = metric.measure(block, u64(range.size))
 	}
 	return values
@@ -421,11 +447,15 @@ print_metric :: proc "contextless" (
 	if !is_valid {
 		return .Error
 	}
+	util.rz_interrupt_break_push(core.intr, nil, nil)
 	values := metric_values(core, range, metric)
+	defer util.free(values)
+	if measuring_was_interrupted(core) {
+		return .Ok
+	}
 	if values == nil {
 		return .Error
 	}
-	defer util.free(values)
 	data := ([^]u8)(util.calloc(1, c.size_t(range.count)))
 	if data == nil {
 		report_error("core: failed to malloc memory\n")
@@ -682,7 +712,7 @@ print_number :: proc "contextless" (core: ^Core, name: cstring, number: c.int) {
 // Describes the values of the bytes in the block.
 rz_print_equal_d_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	is_used: [256]bool
-	for byte in core.block[:core.blocksize] {
+	for byte in loaded_block(core)[:core.blocksize] {
 		is_used[byte] = true
 	}
 	lowest, highest, count: c.int = -1, 0, 0
@@ -719,7 +749,7 @@ rz_print_equal_two_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstri
 	}
 	previous: i64
 	for i := 0; i < int(core.blocksize / 2); i += skipped + 1 {
-		word := i16(read_word(core.block[i * 2:][:2], false))
+		word := i16(read_word(loaded_block(core)[i * 2:][:2], false))
 		height := max(i64(word) + i64(max(i16)), 0)
 		cons.rz_cons_printf(core.cons, "0x%08llx %8d  ", core.offset + u64(i * 2), c.int(word))
 		bar := cons.rz_progressbar(&options, c.int(height * 100 / i64(max(u16))), 60)

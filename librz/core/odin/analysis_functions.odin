@@ -36,16 +36,15 @@ rz_core_analysis_op :: proc "c" (core: ^Core, addr: u64, mask: c.int) -> ^arch.A
 	}
 	buffer: [32]u8
 	data := buffer[:]
-	block := core.block[:core.blocksize]
 	delta := i32(addr - core.offset)
 	is_in_block :=
 		delta > 0 &&
-		int(delta) + 8 < len(block) &&
+		int(delta) + 8 < int(core.blocksize) &&
 		addr >= core.offset &&
-		addr + 16 < core.offset + u64(len(block))
+		addr + 16 < core.offset + u64(core.blocksize)
 	if is_in_block {
-		data = block[delta:]
-	} else if !io.rz_io_read_at_mapped(core.io, addr, &buffer[0], len(buffer)) {
+		data = loaded_block(core)[delta:core.blocksize]
+	} else if !read_filled(core, addr, &buffer[0], len(buffer)) {
 		arch.rz_analysis_op_free(op)
 		return nil
 	}

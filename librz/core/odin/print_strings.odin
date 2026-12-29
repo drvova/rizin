@@ -83,7 +83,7 @@ print_string_of_block :: proc "contextless" (
 	offset: u32 = 0,
 ) -> Command_Status {
 	settings := &core.bin.str_search_cfg
-	buffer := core.block[offset:]
+	buffer := loaded_block(core)[offset:]
 	length := core.blocksize - offset
 	encoding := settings.string_encoding if encoding == .Settings else encoding
 	if encoding == .Guess {
@@ -137,11 +137,11 @@ rz_print_string_as_libcpp_string_handler :: proc "c" (
 		)
 		return .Error
 	}
-	if core.block[0] & 1 == 0 {
+	if loaded_block(core)[0] & 1 == 0 {
 		return print_string_of_block(core, .Settings, .Nil, mode, 1)
 	}
 	is_big_endian := bool(config.rz_config_get_b(core.config, "cfg.bigendian"))
-	addr := read_word(core.block[2 * word_size:][:word_size], is_big_endian)
+	addr := read_word(loaded_block(core)[2 * word_size:][:word_size], is_big_endian)
 	previous := core.offset
 	rz_core_seek(core, addr, false)
 	rz_core_block_read(core)
@@ -166,7 +166,7 @@ strings_of_block :: proc "contextless" (core: ^Core) -> ^util.List {
 		report_error("core: failed to allocate RzList\n")
 		return nil
 	}
-	if util.rz_scan_strings_raw(core.block, found, &options, 0, u64(core.blocksize), .Guess) < 0 {
+	if util.rz_scan_strings_raw(loaded_block(core), found, &options, 0, u64(core.blocksize), .Guess) < 0 {
 		util.rz_list_free(found)
 		return nil
 	}
@@ -274,7 +274,7 @@ rz_print_pascal_string_handler :: proc "c" (
 		)
 		return .Error
 	}
-	length := read_word(core.block[:offset], is_big_endian)
+	length := read_word(loaded_block(core)[:offset], is_big_endian)
 	if length == 0 {
 		report_error("core: string length is zero\n")
 		return .Error
@@ -284,7 +284,7 @@ rz_print_pascal_string_handler :: proc "c" (
 		return .Error
 	}
 	options := util.Stringify_Options {
-		buffer              = core.block[offset:],
+		buffer              = loaded_block(core)[offset:],
 		length              = u32(length),
 		encoding            = .Ascii,
 		stop_at_nil         = true,
@@ -329,7 +329,7 @@ rz_print_string_escaped_newlines_handler :: proc "c" (
 	mode: Output_Mode,
 ) -> Command_Status {
 	options := util.Stringify_Options {
-		buffer    = core.block,
+		buffer    = loaded_block(core),
 		length    = core.blocksize,
 		encoding  = .Ascii,
 		escape_nl = true,

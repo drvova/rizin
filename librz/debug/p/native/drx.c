@@ -175,7 +175,7 @@ int drx_get_at(drxt *drx, ut64 at_addr) {
 	return -1;
 }
 
-void drx_list(drxt *drx) {
+void drx_list(RzCons *cons, drxt *drx) {
 	ut64 addr;
 	int i, rwx, len, g, en;
 	for (i = 0; i < 8; i++) {
@@ -184,7 +184,7 @@ void drx_list(drxt *drx) {
 		}
 		rwx = len = g = en = 0;
 		addr = drx_get(drx, i, &rwx, &len, &g, &en);
-		printf("%c dr%d %c%c 0x%08" PFMT64x " %d\n",
+		rz_cons_printf(cons, "%c dr%d %c%c 0x%08" PFMT64x " %d\n",
 			en ? '*' : '-', i, g ? 'G' : 'L',
 			(rwx == DR_RW_READ) ? 'r' : (rwx == DR_RW_WRITE) ? 'w'
 				: (rwx == DR_RW_EXECUTE)                 ? 'x'
@@ -235,6 +235,9 @@ int main() {
 	drx_set(regs, 0, 0x8048123, 4, DR_RW_READ, 1);
 	// drx_enable (regs, 0, true);
 	// drx_enable (regs, 0, false);
-	drx_list(regs);
+	RzCons *cons = rz_cons_new();
+	drx_list(cons, regs);
+	rz_cons_flush(cons);
+	rz_cons_free(cons);
 }
 #endif

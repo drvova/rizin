@@ -25,7 +25,7 @@ rz_core_print_string_c_cpp :: proc "c" (core: ^Core) -> [^]u8 {
 		"#define STRING_SIZE %zu\nconst char s[STRING_SIZE] = \"",
 		c.size_t(core.blocksize),
 	)
-	for byte, index in core.block[:core.blocksize] {
+	for byte, index in loaded_block(core)[:core.blocksize] {
 		if index > 0 && index % C_STRING_CHUNK == 0 {
 			util.rz_strbuf_append(output, "\"\n                            \"")
 		}
@@ -162,6 +162,7 @@ rz_core_print_cons_disassembly :: proc "contextless" (
 		return nil
 	}
 	defer util.free(block)
+	util.memset(block, core.io.overflow_byte, c.size_t(length))
 	if io.rz_io_nread_at(core.io, addr, block, c.size_t(length)) == -1 {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "Fail to read from 0x%llx.\n", addr)
 		return nil

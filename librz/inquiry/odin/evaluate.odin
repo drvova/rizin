@@ -30,10 +30,6 @@ REPEAT_RUNS_MAX :: 0x1000
 @(private = "file")
 ADDRESS_BITS :: 64
 
-// The API of RzBuffer only supports st64 addresses, so bit 63 has to be unset.
-@(private = "file")
-ADDRESS_MASK :: 0x7fffffffffffffff
-
 @(private = "file")
 free_bits :: #force_inline proc "contextless" (bits: ^util.Bit_Vector) {
 	if bits.large != nil {
@@ -284,9 +280,6 @@ eval_load :: proc "contextless" (run: ^Run_Context, pure: ^il.Pure, output: ^Val
 	defer free_bits(&addr)
 	if !domain.to_concrete_const(output, &addr) {
 		return .Unknown
-	}
-	if addr.len == ADDRESS_BITS {
-		addr.small &= ADDRESS_MASK
 	}
 	report_xref(run, 0, output, .Mem_Read)
 

@@ -304,11 +304,12 @@ struct rz_core_t {
 	ut64 prompt_offset; // temporarily set to offset to have $$ in expressions always stay the same during temp seeks
 	ut32 blocksize;
 	ut32 blocksize_max;
-	ut8 *block;
+	ut8 *block; ///< Bytes at the offset. rz_core_block_read() must be called before it is used if \p block_stale is set
 	RzBuffer *yank_buf;
 	ut64 yank_addr;
 	bool tmpseek;
 	bool vmode;
+	bool block_stale; ///< The memory can have changed since \p block was read, set before each command
 	int interrupted; // XXX IS THIS DUPPED SOMEWHERE?
 	/* files */
 	RzCons *cons;

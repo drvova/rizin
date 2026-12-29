@@ -319,3 +319,21 @@ EXPECT=<<EOF
 0x10
 EOF
 RUN
+
+NAME=filter and capture dm., dmia and drx
+FILE=bins/elf/analysis/x64-loop
+ARGS=-d
+CMDS=<<EOF
+dcu main
+dm.~?
+dm.~nothing
+dmia x64-loop~nothing
+drx~dr1
+echo captured `drx~dr2[1]`
+EOF
+EXPECT=<<EOF
+1
+- dr1 Lx 0x00000000 1
+captured dr2
+EOF
+RUN

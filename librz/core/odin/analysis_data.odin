@@ -9,7 +9,6 @@ import "core:c"
 import arch "rz:arch/odin"
 import config "rz:config/odin"
 import cons "rz:cons/odin"
-import io "rz:io/odin"
 import util "rz:util/odin"
 
 @(private = "file")
@@ -144,7 +143,7 @@ print_data_at :: proc "contextless" (printer: ^Data_Printer, addr: u64, depth: u
 		return
 	}
 	defer util.free(buffer)
-	io.rz_io_read_at_mapped(printer.core.io, addr, buffer, c.size_t(printer.window))
+	read_filled(printer.core, addr, buffer, c.size_t(printer.window))
 	print_data_item(printer, addr, buffer[:printer.window], word_size, depth, true)
 }
 
@@ -172,12 +171,17 @@ print_data :: proc "contextless" (
 	window := buffer[:printer.window]
 	word := word_size_at(&printer, addr)
 	base, at := addr, addr
-	io.rz_io_read_at_mapped(core.io, base, buffer, len(window))
+	read_filled(core, base, buffer, len(window))
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for _ in 0 ..< count {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		// Leaves each item at least half of the window, for its strings
 		if at - base > u64(printer.window / 2) {
 			base = at
-			io.rz_io_read_at_mapped(core.io, base, buffer, len(window))
+			read_filled(core, base, buffer, len(window))
 		}
 		at += u64(print_data_item(&printer, at, window[at - base:], word, depth, false))
 	}

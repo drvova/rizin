@@ -6,7 +6,6 @@ package rz_core
 
 import "core:c"
 import hash "rz:hash/odin"
-import io "rz:io/odin"
 import util "rz:util/odin"
 
 @(private = "file")
@@ -41,14 +40,15 @@ Edge_Scan :: struct {
 	is_failed:  bool,
 }
 
+// A SIGINT ends the scan
 @(private = "file")
 next_edge :: proc "contextless" (scan: ^Edge_Scan) -> (edge: Edge, ok: bool) {
 	size := scan.range.size
-	for scan.index < scan.range.count {
+	for scan.index < scan.range.count && !util.rz_interrupt_is_breaked(scan.core.intr) {
 		index := scan.index
 		scan.index += 1
 		addr := scan.range.start + u64(index * size)
-		if !io.rz_io_read_at_mapped(scan.core.io, addr, scan.block, c.size_t(size)) {
+		if !read_filled(scan.core, addr, scan.block, c.size_t(size)) {
 			scan.is_failed = true
 			return
 		}
@@ -160,6 +160,8 @@ rz_print_rising_and_falling_entropy_handler :: proc "c" (
 		thresholds = {.Falling = falling, .Rising = rising},
 		is_armed = true,
 	}
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	#partial switch state.mode {
 	case .Table:
 		fill_table(&scan, state.d.t)

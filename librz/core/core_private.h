@@ -19,6 +19,8 @@ RZ_DEPRECATE RZ_IPI const char *rz_core_get_features(RzCore *core);
 RZ_DEPRECATE RZ_IPI const char *rz_core_get_os(RzCore *core);
 RZ_DEPRECATE RZ_IPI const char *rz_core_get_parser(RzCore *core);
 
+RZ_IPI RZ_BORROW ut8 *rz_core_block_get(RZ_NONNULL RzCore *core);
+RZ_IPI bool rz_core_read_filled(RZ_NONNULL RzCore *core, ut64 addr, RZ_OUT RZ_NONNULL ut8 *buf, size_t len);
 RZ_IPI void rz_core_kuery_print(RzCore *core, const char *k);
 RZ_IPI int rz_output_mode_to_char(RzOutputMode mode);
 RZ_IPI void rz_cmd_status_json(RZ_NONNULL PJ *pj, RzCmdStatus status, RZ_NULLABLE RzCmdParsedArgs *args);

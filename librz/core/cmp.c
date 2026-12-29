@@ -175,7 +175,7 @@ RZ_API RZ_OWN RzList /*<RzCompareData *>*/ *rz_core_cmp_disasm(RzCore *core, ut6
 	rz_io_nread_at(core->io, addr2, buf2, (size_t)len + 32);
 
 	RzAsmOp op = { 0 }, op2 = { 0 };
-	for (ut32 i = 0, j = 0; i < len && j < len;) {
+	for (ut32 i = 0, j = 0; i < len && j < len && !rz_interrupt_is_breaked(core->intr);) {
 		RzCompareData *comp = RZ_NEW0(RzCompareData);
 		if (!comp) {
 			goto error_goto;
@@ -247,6 +247,9 @@ RZ_API bool rz_core_cmp_disasm_print(RzCore *core, const RzList /*<RzCompareData
 
 	if (unified) {
 		rz_list_foreach (compare, it, cmp) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
 			if (cmp->same) {
 				rz_cons_printf(core->cons, " 0x%08" PFMT64x "  %s\n",
 					cmp->addr1, cmp->data1);
@@ -268,6 +271,9 @@ RZ_API bool rz_core_cmp_disasm_print(RzCore *core, const RzList /*<RzCompareData
 		}
 	} else {
 		rz_list_foreach (compare, it, cmp) {
+			if (rz_interrupt_is_breaked(core->intr)) {
+				break;
+			}
 			int pos = strlen((char *)cmp->data1);
 			pos = (pos > cols) ? 0 : cols - pos;
 			if (hascolor) {

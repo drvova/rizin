@@ -8,7 +8,6 @@ import "core:c"
 import arch "rz:arch/odin"
 import config "rz:config/odin"
 import cons "rz:cons/odin"
-import io "rz:io/odin"
 import util "rz:util/odin"
 
 @(private)
@@ -127,7 +126,7 @@ add_blocks :: proc "contextless" (
 			return false
 		}
 		defer util.free(bytes)
-		io.rz_io_read_at_mapped(core.io, block.addr, bytes, c.size_t(block.size))
+		read_filled(core, block.addr, bytes, c.size_t(block.size))
 		if listing == .Full {
 			rz_core_print_disasm_json_il(core, block.addr, bytes, c.int(block.size), 0, pj)
 		} else {
@@ -209,12 +208,17 @@ rz_cmd_disassemble_recursively_no_function_handler :: proc "c" (
 	previous := core.offset
 	addr := core.offset
 	rz_cmd_state_output_array_start(state)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for _ in 0 ..< core.blocksize {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		rz_core_seek(core, addr, true)
 		op: arch.Analysis_Op
 		arch.rz_analysis_op_init(&op)
 		defer arch.rz_analysis_op_fini(&op)
-		size := arch.rz_analysis_op(core.analysis, &op, addr, core.block, u64(core.blocksize), arch.OP_MASK_BASIC)
+		size := arch.rz_analysis_op(core.analysis, &op, addr, loaded_block(core), u64(core.blocksize), arch.OP_MASK_BASIC)
 		if size < 1 || op.size < 1 {
 			addr += 1
 			continue
