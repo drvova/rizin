@@ -36,16 +36,6 @@ struct trace_node {
 	int refs;
 };
 
-// Writes the text to the file of the profile, a new one if there is none.
-static bool set_profile_string(RzCore *core, const char *str) {
-	const char *file = rz_config_get(core->config, "dbg.profile");
-	if (RZ_STR_ISEMPTY(file)) {
-		return rz_core_debug_new_profile(core, str);
-	}
-	return rz_file_dump(file, (const ut8 *)str, (int)strlen(str), 0) &&
-		rz_file_dump(file, (const ut8 *)"\n", 1, 1);
-}
-
 static void cmd_debug_cont_syscall(RzCore *core, const char *_str) {
 	// TODO : handle more than one stopping syscall
 	int i, *syscalls = NULL;
@@ -2921,7 +2911,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_process_profile_handler(RzCore *core, int argc, 
 		rz_list_free(l);
 	}
 	char *str = rz_list_to_str(list, '\n', true);
-	const bool ok = set_profile_string(core, str);
+	const bool ok = rz_core_debug_new_profile(core, str);
 	free(str);
 	rz_list_free(list);
 	return bool2status(ok);

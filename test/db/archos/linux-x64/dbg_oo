@@ -201,3 +201,18 @@ EXPECT=<<EOF
 0
 EOF
 RUN
+
+NAME=dor does not change the file of dbg.profile
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!echo setenv=RZ_DIRECTIVE=1st > .profile_of_user.rz
+!rizin -N -e scr.color=0 -e search.in=dbg.stack -e dbg.profile=.profile_of_user.rz -d -qc "dor setenv=RZ_DIRECTIVE=2nd; ood; dcu entry0; /z RZ_DIRECTIVE=2nd~?" bins/elf/analysis/x86-helloworld-gcc 2>.dor.err
+!cat .profile_of_user.rz
+!rm .profile_of_user.rz .dor.err
+EOF
+EXPECT=<<EOF
+1
+setenv=RZ_DIRECTIVE=1st
+EOF
+RUN
