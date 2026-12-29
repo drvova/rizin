@@ -39,10 +39,11 @@ fini :: proc "c" (debug: ^Debug, user: rawptr) {
 
 @(private = "file")
 step :: proc "c" (debug: ^Debug) -> c.bool {
-	if native_ptrace(debug, PTRACE_SINGLESTEP, debug.tid) == -1 {
+	if native_ptrace(debug, PTRACE_SINGLESTEP, debug.tid, data = rawptr(uintptr(debug.step_signum))) == -1 {
 		perror("native-singlestep")
 		return false
 	}
+	debug.step_signum = 0
 	return true
 }
 

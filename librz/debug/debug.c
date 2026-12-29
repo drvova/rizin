@@ -1061,10 +1061,32 @@ RZ_API int rz_debug_step(RzDebug *dbg, int steps) {
 		}
 
 		dbg->steps++;
-		dbg->reason.type = RZ_DEBUG_REASON_STEP;
+		if (dbg->reason.type != RZ_DEBUG_REASON_EXIT_PID) {
+			dbg->reason.type = RZ_DEBUG_REASON_STEP;
+		}
 	}
 
 	return steps_taken;
+}
+
+/**
+ * \brief Step one instruction like rz_debug_step() and pass a signal to the program
+ * \param sig Signal, or 0 for none. If the program handles it, the step ends in the handler.
+ * \return 1, or 0 on failure
+ *
+ * There is a warning if the plugin can not pass the signal with a step.
+ */
+RZ_API int rz_debug_step_kill(RZ_NONNULL RzDebug *dbg, int sig) {
+	rz_return_val_if_fail(dbg, 0);
+	dbg->step_signum = sig;
+	const int steps = rz_debug_step(dbg, 1);
+	if (dbg->step_signum) {
+		dbg->step_signum = 0;
+		if (steps) {
+			RZ_LOG_WARN("debug: the signal %d is not passed to the program with a step\n", sig);
+		}
+	}
+	return steps;
 }
 
 static bool isStepOverable(ut64 opType) {

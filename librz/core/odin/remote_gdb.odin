@@ -254,6 +254,25 @@ list_threads :: proc "contextless" (core: ^Core, output: []u8) -> c.int {
 	return 0
 }
 
+// Selects a thread of the program, so that a client is told if it does not exist.
+@(private = "file")
+select_thread :: proc "contextless" (dbg: ^debug.Debug, tid: c.int) -> bool {
+	if dbg.cur.threads == nil {
+		return false
+	}
+	threads := dbg.cur.threads(dbg, dbg.pid)
+	if threads == nil {
+		return false
+	}
+	defer util.rz_list_free(threads)
+	for node := threads.head; node != nil; node = node.next {
+		if (^debug.Debug_Process)(node.val).pid == tid {
+			return bool(debug.rz_debug_select(dbg, dbg.pid, tid))
+		}
+	}
+	return false
+}
+
 // `dp`, `dpt`, `dptr` and `dpt=<thread>`.
 @(private = "file")
 access_threads :: proc "contextless" (core: ^Core, command: cstring, output: []u8) -> c.int {
@@ -270,7 +289,7 @@ access_threads :: proc "contextless" (core: ^Core, command: cstring, output: []u
 		case 'r':
 			return dbg.tid
 		case '=':
-			return 0 if debug.rz_debug_select(dbg, dbg.pid, libc.atoi(cstring(arguments[2:]))) else -1
+			return 0 if select_thread(dbg, libc.atoi(cstring(arguments[2:]))) else -1
 		}
 		return rz_core_cmd(core, command, 0)
 	}
@@ -303,6 +322,24 @@ read_file_name :: proc "contextless" (core: ^Core, command: cstring, output: []u
 	return 0
 }
 
+// Runs `dc`, `dck`, `ds` or `dsk <signal>`, which is a step that passes the signal.
+@(private = "file")
+resume_program :: proc "contextless" (core: ^Core, command: cstring) -> c.int {
+	dbg := core.dbg
+	result: c.int
+	if has_prefix(command, "dsk") {
+		reg.rz_reg_arena_swap(dbg.reg, 1)
+		result = 0 if debug.rz_debug_step_kill(dbg, libc.atoi(text_after(command, len("dsk")))) != 0 else -1
+	} else {
+		result = rz_core_cmd(core, command, 0)
+	}
+	if dbg.reason.type == .Exit_Pid && !debug.rz_debug_is_dead(dbg) {
+		// The protocol has no stop for a program that is about to exit, only for its end
+		debug.rz_debug_continue(dbg)
+	}
+	return result
+}
+
 @(private = "file")
 answer_server :: proc "c" (gdb: ^Gdb, user: rawptr, command: cstring, output: [^]u8, output_size: c.size_t) -> c.int {
 	core := (^Core)(user)
@@ -315,6 +352,13 @@ answer_server :: proc "c" (gdb: ^Gdb, user: rawptr, command: cstring, output: [^
 	case '?':
 		if output == nil {
 			return -1
+		}
+		if debug.rz_debug_is_dead(core.dbg) {
+			status := core.dbg.reason.exit_status
+			if status < 0 {
+				return libc.snprintf(output, output_size - 1, "X%02x", gdbr_signal_from_host(-status))
+			}
+			return libc.snprintf(output, output_size - 1, "W%02x", status)
 		}
 		// Breakpoints, steps and debuggers without signals are reported as SIGTRAP
 		signal := core.dbg.reason.signum
@@ -330,6 +374,8 @@ answer_server :: proc "c" (gdb: ^Gdb, user: rawptr, command: cstring, output: [^
 			return access_threads(core, command, buffer)
 		case 'r':
 			return access_registers(gdb, core, command, buffer)
+		case 'c', 's':
+			return resume_program(core, command)
 		}
 	case 'i':
 		return read_file_name(core, command, buffer) if name[1] == 'f' else -1

@@ -18,3 +18,20 @@ l
 [+] signal 7 aka SIGBUS received 0
 EOF
 RUN
+
+NAME=Rg: end of the program and signals with steps
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py gdb-end
+EOF
+EXPECT=<<EOF
+['W00', 'W00', 'W00', 'W00']
+['W01', 'W01']
+['T05', 'X0f', 'X0f', 'X0f']
+['vCont;c;C;s;S', 'T05', 'X1f', 'X1f']
+['X0f', 'X0f']
+['X0a', 'X0a']
+['T05', 'E01', 'E01', 'E01', 'E01', 'T05']
+EOF
+RUN

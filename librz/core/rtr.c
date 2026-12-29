@@ -236,6 +236,40 @@ static int write_all_registers(libgdbr_t *g, RzReg *reg, bool big_endian, char *
 	return end;
 }
 
+/**
+ * Select a thread of the program, so that a client is told if it does not exist
+ */
+static bool select_thread(RzDebug *dbg, int tid) {
+	RzList *threads = dbg->cur->threads ? dbg->cur->threads(dbg, dbg->pid) : NULL;
+	bool found = false;
+	RzListIter *iter;
+	RzDebugPid *thread;
+	rz_list_foreach (threads, iter, thread) {
+		found |= thread->pid == tid;
+	}
+	rz_list_free(threads);
+	return found && rz_debug_select(dbg, dbg->pid, tid);
+}
+
+/**
+ * Run dc, dck, ds or `dsk <signal>`, which is a step that passes the signal
+ */
+static int resume_program(RzCore *core, const char *cmd) {
+	RzDebug *dbg = core->dbg;
+	int ret;
+	if (rz_str_startswith(cmd, "dsk")) {
+		rz_reg_arena_swap(dbg->reg, true);
+		ret = rz_debug_step_kill(dbg, atoi(cmd + 3)) ? 0 : -1;
+	} else {
+		ret = rz_core_cmd(core, cmd, 0);
+	}
+	if (dbg->reason.type == RZ_DEBUG_REASON_EXIT_PID && !rz_debug_is_dead(dbg)) {
+		// The protocol has no stop for a program that is about to exit, only for its end
+		rz_debug_continue(dbg);
+	}
+	return ret;
+}
+
 static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 	char *out_buf, size_t max_len) {
 	int ret;
@@ -253,6 +287,10 @@ static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 	case '?': // Stop reason
 		if (!out_buf) {
 			return -1;
+		}
+		if (rz_debug_is_dead(core->dbg)) {
+			ret = core->dbg->reason.exit_status;
+			return snprintf(out_buf, max_len - 1, "%c%02x", ret < 0 ? 'X' : 'W', ret < 0 ? gdbr_signal_from_host(-ret) : ret);
 		}
 		// Breakpoints, steps and debuggers without signals are reported as SIGTRAP
 		ret = core->dbg->reason.signum > 0 ? gdbr_signal_from_host(core->dbg->reason.signum) : GDBR_SIGNAL_TRAP;
@@ -300,7 +338,7 @@ static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 				case 'r': // dptr -> return current tid as int
 					return core->dbg->tid;
 				case '=': // dpt=<tid>
-					return rz_debug_select(core->dbg, core->dbg->pid, atoi(cmd + 4)) ? 0 : -1;
+					return select_thread(core->dbg, atoi(cmd + 4)) ? 0 : -1;
 				default:
 					return rz_core_cmd(core, cmd, 0);
 				}
@@ -339,6 +377,9 @@ static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 				return -1;
 			}
 			return write_all_registers(g, core->dbg->reg, be, out_buf, max_len);
+		case 'c': // dc and dck
+		case 's': // ds and dsk
+			return resume_program(core, cmd);
 		default:
 			return rz_core_cmd(core, cmd, 0);
 		}

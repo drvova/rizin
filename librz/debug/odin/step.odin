@@ -283,9 +283,38 @@ rz_debug_step :: proc "c" (debug: ^Debug, steps: c.int) -> c.int {
 			debug.session.bp = hit
 		}
 		debug.steps += 1
-		debug.reason.type = .Step
+		if debug.reason.type != .Exit_Pid {
+			debug.reason.type = .Step
+		}
 	}
 	return taken
+}
+
+// Steps one instruction like rz_debug_step() and passes a signal to the program,
+// or none if it is 0. If the program handles it, the step ends in the handler. There
+// is a warning if the plugin can not pass the signal with a step.
+@(export)
+rz_debug_step_kill :: proc "c" (debug: ^Debug, signal: c.int) -> c.int {
+	if !util.precondition(debug != nil) {
+		return 0
+	}
+	debug.step_signum = signal
+	steps := rz_debug_step(debug, 1)
+	if debug.step_signum != 0 {
+		debug.step_signum = 0
+		if steps != 0 {
+			util.rz_log(
+				#procedure,
+				#file,
+				#line,
+				.Warn,
+				nil,
+				"debug: the signal %d is not passed to the program with a step\n",
+				signal,
+			)
+		}
+	}
+	return steps
 }
 
 // Whether the last step ended with a fault of the instruction at pc. Steps do not

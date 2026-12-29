@@ -317,6 +317,7 @@ wait_for_reason :: proc "contextless" (debug: ^Debug, wait_tid: c.int) -> (reaso
 		case .Exited:
 			if tid == debug.main_pid {
 				free_native_threads(debug)
+				debug.reason.exit_status = decoded.value
 				util.rz_log(#procedure, #file, #line, .Warn, nil, "(%d) Process terminated with status %d\n", tid, decoded.value)
 				return .Dead, tid
 			}
@@ -324,6 +325,9 @@ wait_for_reason :: proc "contextless" (debug: ^Debug, wait_tid: c.int) -> (reaso
 			remove_native_thread(debug, tid)
 		case .Signalled:
 			util.rz_log(#procedure, #file, #line, .Warn, nil, "child received signal %d\n", decoded.value)
+			if tid == debug.main_pid {
+				debug.reason.exit_status = -decoded.value
+			}
 			return .Signal, tid
 		case .Continued:
 			util.rz_log(#procedure, #file, #line, .Warn, nil, "child continued...\n")

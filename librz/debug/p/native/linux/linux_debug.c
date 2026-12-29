@@ -344,12 +344,13 @@ static RzDebugReasonType linux_handle_new_task(RzDebug *dbg, int tid) {
 int linux_step(RzDebug *dbg) {
 	int ret = false;
 	int pid = dbg->tid;
-	ret = rz_debug_ptrace(dbg, PTRACE_SINGLESTEP, pid, 0, 0);
+	ret = rz_debug_ptrace(dbg, PTRACE_SINGLESTEP, pid, 0, (rz_ptrace_data_t)(size_t)dbg->step_signum);
 	// XXX(jjd): why?? //linux_handle_signals (dbg);
 	if (ret == -1) {
 		perror("native-singlestep");
 		ret = false;
 	} else {
+		dbg->step_signum = 0;
 		ret = true;
 	}
 	return ret;
@@ -547,6 +548,7 @@ RzDebugReasonType linux_dbg_wait(RzDebug *dbg, int pid) {
 					rz_list_free(dbg->threads);
 					dbg->threads = NULL;
 					reason = RZ_DEBUG_REASON_DEAD;
+					dbg->reason.exit_status = WEXITSTATUS(status);
 					RZ_LOG_WARN("(%d) Process terminated with status %d\n", tid, WEXITSTATUS(status));
 					break;
 				} else {
@@ -556,6 +558,9 @@ RzDebugReasonType linux_dbg_wait(RzDebug *dbg, int pid) {
 				}
 			} else if (WIFSIGNALED(status)) {
 				RZ_LOG_WARN("child received signal %d\n", WTERMSIG(status));
+				if (tid == dbg->main_pid) {
+					dbg->reason.exit_status = -WTERMSIG(status);
+				}
 				reason = RZ_DEBUG_REASON_SIGNAL;
 			} else if (WIFSTOPPED(status)) {
 				// If tid is not in the thread list and stopped by SIGSTOP,

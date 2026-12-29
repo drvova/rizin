@@ -133,6 +133,7 @@ typedef struct rz_debug_reason_t {
 	int /*RzDebugReasonType*/ type;
 	int tid;
 	int signum;
+	int exit_status; ///< Status of a program that has exited, or the negative number of the signal that terminated it. 0 if the plugin does not tell it.
 	ut64 bp_addr;
 	ut64 timestamp;
 	ut64 addr;
@@ -279,6 +280,7 @@ typedef struct rz_debug_t {
 	int steps; /* counter of steps done */
 	RzDebugReason reason; /* stop reason */
 	RzDebugRecoilMode recoil_mode; /* what did the user want to do? */
+	int step_signum; ///< Signal for the program with the next step, see rz_debug_step_kill(). A plugin that has passed it sets this to 0.
 	ut64 stopaddr; /* stop address  */
 
 	/* tracing vars */
@@ -477,6 +479,7 @@ RZ_API RzDebugReasonType rz_debug_wait(RzDebug *dbg, RzBreakpointItem **bp);
 
 /* continuations */
 RZ_API int rz_debug_step(RzDebug *dbg, int steps);
+RZ_API int rz_debug_step_kill(RZ_NONNULL RzDebug *dbg, int sig);
 RZ_API bool rz_debug_step_advance(RZ_NONNULL RzDebug *dbg, bool over);
 RZ_API int rz_debug_step_over(RzDebug *dbg, int steps);
 RZ_API int rz_debug_continue_until(RzDebug *dbg, ut64 addr);
