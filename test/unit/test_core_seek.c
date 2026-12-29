@@ -356,6 +356,11 @@ bool test_core_block_is_read_when_used(void) {
 	mu_assert_streq_free(bytes, "[34,34,34,34]\n", "bytes of now");
 	mu_assert_eq(counted_reads, 1, "one read for a command which uses the block");
 
+	core->block_stale = true;
+	counted_reads = 0;
+	rz_analysis_op_free(rz_core_analysis_op(core, 0x200, RZ_ANALYSIS_OP_MASK_BASIC));
+	mu_assert_eq(counted_reads, 1, "an instruction outside of the block does not need it");
+
 	rz_core_free(core);
 	mu_end;
 }
