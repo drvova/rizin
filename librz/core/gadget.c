@@ -113,7 +113,18 @@ static bool gadget_is_valid_end_gadget(const RzGadgetType gadget_type, const RzA
 	}
 }
 
-static bool gadget_process_asm_op(const RzCore *core, const RzCoreAsmHit *hit, RzAsmOp *asmop, RzAnalysisOp *aop, unsigned int *size, char **asmop_str, char **asmop_hex_str) {
+/**
+ * \brief Prepare the assembler for the instruction at \p addr
+ *
+ * The mode depends on the address, as for ARM and Thumb code, and some decoders keep a state for each
+ * address, like the one for IT blocks.
+ */
+static void seek_asm(RzCore *core, ut64 addr) {
+	rz_core_seek_arch_bits(core, addr);
+	rz_asm_set_pc(core->rasm, addr);
+}
+
+static bool gadget_process_asm_op(RzCore *core, const RzCoreAsmHit *hit, RzAsmOp *asmop, RzAnalysisOp *aop, unsigned int *size, char **asmop_str, char **asmop_hex_str) {
 	ut8 *buf = malloc(hit->len);
 	if (!buf) {
 		return false;
@@ -122,7 +133,7 @@ static bool gadget_process_asm_op(const RzCore *core, const RzCoreAsmHit *hit, R
 		free(buf);
 		return false;
 	}
-	rz_asm_set_pc(core->rasm, hit->addr);
+	seek_asm(core, hit->addr);
 	if (rz_asm_disassemble(core->rasm, asmop, buf, hit->len) < 0) {
 		free(buf);
 		return false;
@@ -148,7 +159,7 @@ static bool gadget_process_asm_op(const RzCore *core, const RzCoreAsmHit *hit, R
 	return true;
 }
 
-static bool gadget_hitlist_print_table_mode(const RzCore *core, const RzCoreAsmHit *hit, const RzPVector /*<RzCoreAsmHit *>*/ *hitlist,
+static bool gadget_hitlist_print_table_mode(RzCore *core, const RzCoreAsmHit *hit, const RzPVector /*<RzCoreAsmHit *>*/ *hitlist,
 	ut32 *size, char **asmop_str, char **asmop_hex_str, RzGadgetSearchContext *context) {
 	rz_return_val_if_fail(core && hitlist, false);
 	RzAnalysisOp aop = RZ_EMPTY;
@@ -173,7 +184,7 @@ static bool gadget_hitlist_print_table_mode(const RzCore *core, const RzCoreAsmH
 	return true;
 }
 
-static bool gadget_prepare_asm_op(const RzCore *core, const RzCoreAsmHit *hit, RzAsmOp **asmop_out, RzAnalysisOp *aop, ut32 *size) {
+static bool gadget_prepare_asm_op(RzCore *core, const RzCoreAsmHit *hit, RzAsmOp **asmop_out, RzAnalysisOp *aop, ut32 *size) {
 	RzAsmOp *asmop = rz_asm_op_new();
 	if (!asmop) {
 		return false;
@@ -210,7 +221,7 @@ static RZ_OWN char *get_colored_asm(const RzCore *core, RzAsmOp *asmop, RzAnalys
 	return ret_str_asm;
 }
 
-static bool gadget_hitlist_print_quiet_mode(const RzCore *core, const RzCoreAsmHit *hit, ut32 *size, RzGadgetSearchContext *context) {
+static bool gadget_hitlist_print_quiet_mode(RzCore *core, const RzCoreAsmHit *hit, ut32 *size, RzGadgetSearchContext *context) {
 	if (!core || !context) {
 		return false;
 	}
@@ -239,7 +250,7 @@ static bool gadget_hitlist_print_quiet_mode(const RzCore *core, const RzCoreAsmH
 	return true;
 }
 
-static bool gadget_hitlist_print_standard_mode(const RzCore *core, const RzCoreAsmHit *hit, ut32 *size, RzGadgetSearchContext *context, bool is_conditional) {
+static bool gadget_hitlist_print_standard_mode(RzCore *core, const RzCoreAsmHit *hit, ut32 *size, RzGadgetSearchContext *context, bool is_conditional) {
 	rz_return_val_if_fail(core && context, false);
 	RzAnalysisOp aop = RZ_EMPTY;
 	RzAsmOp *asmop = NULL;
@@ -292,7 +303,7 @@ static bool gadget_hitlist_print_standard_mode(const RzCore *core, const RzCoreA
 	return true;
 }
 
-static bool gadget_hitlist_print_json_mode(const RzCore *core, const RzCoreAsmHit *hit, unsigned int *size, PJ *pj) {
+static bool gadget_hitlist_print_json_mode(RzCore *core, const RzCoreAsmHit *hit, unsigned int *size, PJ *pj) {
 	rz_return_val_if_fail(core && hit && pj, false);
 	RzAnalysisOp aop = RZ_EMPTY;
 	RzAsmOp *asmop = rz_asm_op_new();
@@ -949,7 +960,7 @@ static bool analyze_gadget(RzCore *core, const RzPVector /*<RzCoreAsmHit *>*/ *h
 	return is_ready;
 }
 
-static void gadget_print_standard_mode(const RzCore *core, const RzGadgetInfo *gadget_info, bool is_conditional) {
+static void gadget_print_standard_mode(RzCore *core, const RzGadgetInfo *gadget_info, bool is_conditional) {
 	rz_return_if_fail(core && core->analysis && gadget_info);
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
 	if (!rreg) {
@@ -999,7 +1010,7 @@ static void gadget_print_standard_mode(const RzCore *core, const RzGadgetInfo *g
 	rz_cons_printf(core->cons, "\n");
 }
 
-static void gadget_print_json_mode(const RzCore *core, const RzGadgetInfo *gadget_info, PJ *pj, bool is_conditional) {
+static void gadget_print_json_mode(RzCore *core, const RzGadgetInfo *gadget_info, PJ *pj, bool is_conditional) {
 	rz_return_if_fail(gadget_info && pj);
 
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
@@ -1131,7 +1142,7 @@ static void print_gadget_long_info(RzCons *cons, const RzGadgetInfo *gadget_info
 	}
 }
 
-static void gadget_print_long_mode(const RzCore *core, const RzGadgetInfo *gadget_info, const RzGadgetSearchContext *context, bool is_conditional) {
+static void gadget_print_long_mode(RzCore *core, const RzGadgetInfo *gadget_info, const RzGadgetSearchContext *context, bool is_conditional) {
 	rz_return_if_fail(core && core->analysis);
 
 	ut64 addr = gadget_info->address;
@@ -1169,7 +1180,7 @@ static void gadget_print_long_mode(const RzCore *core, const RzGadgetInfo *gadge
 	RzAsmOp asmop = RZ_EMPTY;
 	RzAnalysisOp aop = RZ_EMPTY;
 	for (size_t idx = 0; idx < size;) {
-		rz_asm_set_pc(core->rasm, addr + idx);
+		seek_asm(core, addr + idx);
 		int len = rz_asm_disassemble(core->rasm, &asmop, buf + idx, size - idx);
 		if (len < 1) {
 			break;
@@ -1205,7 +1216,7 @@ static void gadget_print_long_mode(const RzCore *core, const RzGadgetInfo *gadge
 	rz_cons_newline(core->cons);
 }
 
-static void print_gadget_info(const RzCore *core, const RzGadgetInfo *gadget_info, const RzGadgetSearchContext *context, bool is_conditional) {
+static void print_gadget_info(RzCore *core, const RzGadgetInfo *gadget_info, const RzGadgetSearchContext *context, bool is_conditional) {
 	rz_return_if_fail(gadget_info && context);
 	if (!context->state) {
 		return;
@@ -1233,7 +1244,7 @@ static void print_gadget_info(const RzCore *core, const RzGadgetInfo *gadget_inf
 	}
 }
 
-static bool print_gadget_hitlist(const RzCore *core, RzPVector /*<RzCoreAsmHit *>*/ *hitlist, size_t start_idx, RzGadgetSearchContext *context, bool is_conditional) {
+static bool print_gadget_hitlist(RzCore *core, RzPVector /*<RzCoreAsmHit *>*/ *hitlist, size_t start_idx, RzGadgetSearchContext *context, bool is_conditional) {
 	rz_return_val_if_fail(core && hitlist && context, false);
 	RzCmdStateOutput *state = context->state;
 	if (!state) {
@@ -1540,6 +1551,7 @@ static RzPVector /*<RzCoreAsmHit *>*/ *build_gadget_hitlist_raw(RzCore *core, ut
 		}
 
 		char *opst = aop.mnemonic;
+		seek_asm(core, addr);
 		int ret = rz_asm_disassemble(core->rasm, &asmop, buf + idx, delta - idx);
 		if (ret < 0) {
 			valid = false;
@@ -2084,12 +2096,12 @@ static bool process_disassembly(RzCore *core, ut8 *buf, const ssize_t idx, RzGad
 	bool status = false;
 	ut64 orig_pc = rz_asm_get_pc(core->rasm);
 
+	seek_asm(core, context->from + idx);
 	const int ret = rz_asm_disassemble(core->rasm, asmop, buf + idx, context->to - context->from - idx);
 	if (!ret) {
 		goto fini;
 	}
 
-	rz_asm_set_pc(core->rasm, context->from + idx);
 	RzPVector *hitlist = construct_gadget(core, buf, idx, context, rx_list, end_gadget);
 	if (!hitlist) {
 		goto fini;

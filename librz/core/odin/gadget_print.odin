@@ -192,12 +192,21 @@ free_line :: proc "c" (value: rawptr, _: rawptr) {
 	util.free(rawptr(line.text))
 }
 
+// Prepares the assembler for the instruction at the address. The mode depends on the address, as
+// for ARM and Thumb code, and some decoders keep a state for each address, like the one for IT
+// blocks.
+@(private)
+seek_assembler :: proc "contextless" (core: ^Core, addr: u64) {
+	rz_core_seek_arch_bits(core, addr)
+	arch.rz_asm_set_pc(core.rasm, addr)
+}
+
 @(private = "file")
 disassemble_lines :: proc "contextless" (core: ^Core, lines: ^util.Vector, addr: u64, data: []u8) {
 	for offset := 0; offset < len(data); {
 		rest := data[offset:]
 		at := addr + u64(offset)
-		arch.rz_asm_set_pc(core.rasm, at)
+		seek_assembler(core, at)
 		op: arch.Asm_Op
 		defer arch.rz_asm_op_fini(&op)
 		size := int(arch.rz_asm_disassemble(core.rasm, &op, raw_data(rest), c.int(len(rest))))
@@ -358,7 +367,7 @@ print_instruction :: proc "contextless" (
 	if data == nil || io.rz_io_nread_at(core.io, hit.addr, data, c.size_t(hit.len)) < 0 {
 		return false
 	}
-	arch.rz_asm_set_pc(core.rasm, hit.addr)
+	seek_assembler(core, hit.addr)
 	op: arch.Asm_Op
 	defer arch.rz_asm_op_fini(&op)
 	if arch.rz_asm_disassemble(core.rasm, &op, data, hit.len) < 0 {
