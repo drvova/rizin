@@ -134,6 +134,28 @@ redirect_output :: proc "contextless" (state: ^Shell_State, node: TS_Node) -> Co
 	return status
 }
 
+// Applies the filter to the output since the last rz_cons_push() and appends the result to the
+// output before it. Without it, the next flush applies the filter, which would come after the
+// output of other commands and with the filter of an outer command, if the output is captured.
+@(private = "file")
+filter_captured_output :: proc "contextless" (console: ^cons.Cons) {
+	// The outer command converts the whole output to HTML.
+	is_html := console.is_html
+	console.is_html = false
+	cons.rz_cons_filter(console)
+	console.is_html = is_html
+	length := cons.rz_cons_get_buffer_len(console)
+	output: [^]u8
+	if length > 0 {
+		output = util.rz_str_newlen(cstring(cons.rz_cons_get_buffer(console)), length)
+	}
+	defer util.free(output)
+	cons.rz_cons_pop(console)
+	if output != nil {
+		cons.rz_cons_memcat(console, output, length)
+	}
+}
+
 // `cmd~filter`
 @(private)
 grep_output :: proc "contextless" (state: ^Shell_State, node: TS_Node) -> Command_Status {
@@ -146,10 +168,13 @@ grep_output :: proc "contextless" (state: ^Shell_State, node: TS_Node) -> Comman
 	was_pipe := core.is_pipe
 	core.is_pipe = true
 	// Macros, scripts, iterators and some handlers flush their output before the filter is known.
-	was_flushing := !core.cons.current.noflush
+	is_captured := core.cons.current.noflush
+	if is_captured {
+		cons.rz_cons_push(core.cons)
+	}
 	cons.rz_cons_set_flush(core.cons, false)
 	status := run_statement(state, types.child_by_field(node, "command"))
-	cons.rz_cons_set_flush(core.cons, was_flushing)
+	cons.rz_cons_set_flush(core.cons, !is_captured)
 	core.is_pipe = was_pipe
 
 	filter := util.rz_str_newf("~%s", specifier)
@@ -158,6 +183,9 @@ grep_output :: proc "contextless" (state: ^Shell_State, node: TS_Node) -> Comman
 	defer util.free(stripped)
 	// It takes the ownership of the text.
 	cons.rz_cons_grep_process(core.cons, ([^]u8)(rz_cmd_unescape_arg(cstring(stripped), .Multi_Arg)))
+	if is_captured {
+		filter_captured_output(core.cons)
+	}
 	return status
 }
 

@@ -428,3 +428,39 @@ first
 second
 EOF
 RUN
+
+NAME=filters inside of captured and filtered commands
+FILE==
+CMDS=<<EOF
+(two; echo first; echo second~nothing; echo third~thi)
+echo --macro
+.(two)
+echo --macro with a filter
+.(two)~i
+.(two)~second
+.(two)~?
+echo --macro in a macro
+(outer; echo before; .(two)~first; echo after)
+.(outer)
+.(outer)~e
+echo --captured
+echo `.(two)~third`
+EOF
+EXPECT=<<EOF
+--macro
+first
+third
+--macro with a filter
+first
+third
+2
+--macro in a macro
+before
+first
+after
+before
+after
+--captured
+third
+EOF
+RUN

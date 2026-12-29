@@ -2777,6 +2777,27 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(iter_threads_stmt) {
 	return res;
 }
 
+/**
+ * \brief Applies the filter to the output since the last rz_cons_push() and appends the result to the output before it
+ *
+ * Without it, the next flush applies the filter, which would come after the output of other commands and
+ * with the filter of an outer command, if the output is captured.
+ */
+static void filter_captured_output(RzCons *cons) {
+	// the outer command converts the whole output to HTML
+	const bool is_html = cons->is_html;
+	cons->is_html = false;
+	rz_cons_filter(cons);
+	cons->is_html = is_html;
+	int length = rz_cons_get_buffer_len(cons);
+	char *output = length > 0 ? rz_str_newlen(rz_cons_get_buffer(cons), length) : NULL;
+	rz_cons_pop(cons);
+	if (output) {
+		rz_cons_memcat(cons, output, length);
+	}
+	free(output);
+}
+
 DEFINE_HANDLE_TS_FCN_AND_SYMBOL(grep_stmt) {
 	TSNode command = ts_node_child_by_field_name(node, "command", strlen("command"));
 	TSNode arg = ts_node_child_by_field_name(node, "specifier", strlen("specifier"));
@@ -2788,10 +2809,13 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(grep_stmt) {
 	state->core->is_pipe = true;
 	// macros, scripts, iterators and some handlers flush their output before the filter is known
 	RzCons *cons = state->core->cons;
-	const bool noflush = cons->context->noflush;
+	const bool is_captured = cons->context->noflush;
+	if (is_captured) {
+		rz_cons_push(cons);
+	}
 	rz_cons_set_flush(cons, false);
 	RzCmdStatus res = handle_ts_stmt(state, command);
-	rz_cons_set_flush(cons, !noflush);
+	rz_cons_set_flush(cons, !is_captured);
 	state->core->is_pipe = is_pipe;
 	RZ_LOG_DEBUG("grep_stmt specifier: '%s'\n", arg_str);
 	RzStrBuf *sb = rz_strbuf_new(arg_str);
@@ -2800,7 +2824,10 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(grep_stmt) {
 	rz_strbuf_free(sb);
 	char *specifier_str = rz_cmd_unescape_arg(specifier_str_es, true);
 	RZ_LOG_DEBUG("grep_stmt processed specifier: '%s'\n", specifier_str);
-	rz_cons_grep_process(state->core->cons, specifier_str);
+	rz_cons_grep_process(cons, specifier_str);
+	if (is_captured) {
+		filter_captured_output(cons);
+	}
 	free(specifier_str_es);
 	free(arg_str);
 	return res;
