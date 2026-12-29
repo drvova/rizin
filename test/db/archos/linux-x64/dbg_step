@@ -238,7 +238,27 @@ RUN
 NAME=dbg.dsei
 FILE=bins/elf/analysis/calls_x64
 ARGS=-a x86 -d
-BROKEN=1
+CMDS=<<EOF
+dcu main
+aei
+ar r13=0x77
+dsue '0,eax,==,$z'
+dr rip
+dr rax
+ar r13
+dc
+EOF
+EXPECT=<<EOF
+rip = 0x0000000000400529
+rax = 0x0000000000000000
+r13 = 0x0000000000000077
+Hello world
+EOF
+RUN
+
+NAME=dsue with an expression without a value
+FILE=bins/elf/analysis/calls_x64
+ARGS=-a x86 -d
 CMDS=<<EOF
 dcu main
 aei
@@ -246,8 +266,11 @@ dsue 0,eax,==
 dr rip
 EOF
 EXPECT=<<EOF
-0x0000000000400529
-Hello world
+rip = 0x0000000000400575
+EOF
+REGEXP_FILTER_ERR=ERROR: core: [^\n]*
+EXPECT_ERR=<<EOF
+ERROR: core: The ESIL expression '0,eax,==' has no value
 EOF
 RUN
 

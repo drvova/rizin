@@ -122,8 +122,15 @@ Step_Options :: struct {
 Step_Result :: enum {
 	// Stopped because of an error, a trap or because the target is reached
 	Stopped,
+	// The expression to stop at has no value
+	No_Value,
 	Done,
 	Continue,
+}
+
+log_no_value :: proc "contextless" (expression: cstring) {
+	message := cstring("core: The ESIL expression '%s' has no value\n")
+	util.rz_log(#procedure, #file, #line, .Error, nil, message, expression)
 }
 
 @(private = "file")
@@ -212,7 +219,12 @@ emulate_instruction :: proc "contextless" (
 		return .Stopped
 	}
 	if options.until_expression != nil {
-		if arch.rz_analysis_esil_condition(esil, options.until_expression) == 0 {
+		condition := arch.rz_analysis_esil_condition(esil, options.until_expression)
+		if condition < 0 {
+			log_no_value(options.until_expression)
+			return .No_Value
+		}
+		if condition == 0 {
 			return .Continue
 		}
 		if esil.config.verbose != 0 {
@@ -225,7 +237,7 @@ emulate_instruction :: proc "contextless" (
 
 // Emulates one instruction, or as many as needed until the address or until the expression is true.
 // previous_addr gets the address of the last emulated instruction. Returns 0 if the emulation
-// stopped, 1 if it can go on.
+// stopped, 1 if it can go on, -1 if the expression has no value.
 @(export)
 rz_core_esil_step :: proc "c" (
 	core: ^Core,
@@ -309,7 +321,13 @@ rz_core_esil_step :: proc "c" (
 		arch.rz_analysis_op_fini(&op)
 	}
 	util.rz_interrupt_break_pop(core.intr)
-	return 1 if result == .Done else 0
+	#partial switch result {
+	case .Done:
+		return 1
+	case .No_Value:
+		return -1
+	}
+	return 0
 }
 
 // Restores the state before the last step of the trace. Returns 0 if there is none.
@@ -450,7 +468,9 @@ rz_core_analysis_esil_step_over_until :: proc "c" (core: ^Core, addr: u64) {
 	rz_core_reg_update_flags(core)
 }
 
-rz_core_analysis_esil_step_over_untilexpr :: proc "c" (core: ^Core, expression: cstring) {
-	rz_core_esil_step(core, max(u64), expression, nil, true)
+// Returns false if the expression has no value.
+rz_core_analysis_esil_step_over_untilexpr :: proc "c" (core: ^Core, expression: cstring) -> c.bool {
+	result := rz_core_esil_step(core, max(u64), expression, nil, true)
 	rz_core_reg_update_flags(core)
+	return result >= 0
 }

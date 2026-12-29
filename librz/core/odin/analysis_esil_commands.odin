@@ -96,9 +96,9 @@ esil_or_new :: proc "contextless" (core: ^Core) -> ^arch.Esil {
 // Runs until the address or until the expression is true.
 @(private = "file")
 step_until :: proc "contextless" (core: ^Core, addr: u64, expression: cstring = nil) -> Command_Status {
-	rz_core_esil_step(core, addr, expression, nil, false)
+	result := rz_core_esil_step(core, addr, expression, nil, false)
 	rz_core_reg_update_flags(core)
-	return .Ok
+	return status_of(result >= 0)
 }
 
 // aeC: calls the function at the current address with the arguments.
@@ -279,8 +279,7 @@ rz_il_step_skip_until_expr_handler :: proc "c" (
 	argc: c.int,
 	argv: [^]cstring,
 ) -> Command_Status {
-	rz_core_analysis_esil_step_over_untilexpr(core, argv[1])
-	return .Ok
+	return status_of(bool(rz_core_analysis_esil_step_over_untilexpr(core, argv[1])))
 }
 
 rz_il_step_until_addr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
@@ -288,9 +287,7 @@ rz_il_step_until_addr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cs
 }
 
 rz_il_step_until_expr_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	rz_core_analysis_esil_step_over_untilexpr(core, argv[1])
-	rz_core_reg_update_flags(core)
-	return .Ok
+	return status_of(bool(rz_core_analysis_esil_step_over_untilexpr(core, argv[1])))
 }
 
 rz_il_step_until_opt_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {

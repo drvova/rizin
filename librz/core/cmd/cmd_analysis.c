@@ -1093,9 +1093,9 @@ RZ_IPI RzCmdStatus rz_analysis_continue_until_addr_handler(RzCore *core, int arg
 
 // aecue
 RZ_IPI RzCmdStatus rz_analysis_continue_until_esil_handler(RzCore *core, int argc, const char **argv) {
-	rz_core_esil_step(core, UT64_MAX, argv[1], NULL, false);
+	const int result = rz_core_esil_step(core, UT64_MAX, argv[1], NULL, false);
 	rz_core_reg_update_flags(core);
-	return RZ_CMD_STATUS_OK;
+	return bool2status(result >= 0);
 }
 
 // aei
@@ -1197,8 +1197,7 @@ RZ_IPI RzCmdStatus rz_il_step_skip_until_addr_handler(RzCore *core, int argc, co
 
 // aessue
 RZ_IPI RzCmdStatus rz_il_step_skip_until_expr_handler(RzCore *core, int argc, const char **argv) {
-	rz_core_analysis_esil_step_over_untilexpr(core, argv[1]);
-	return RZ_CMD_STATUS_OK;
+	return bool2status(rz_core_analysis_esil_step_over_untilexpr(core, argv[1]));
 }
 
 // aesu
@@ -1211,9 +1210,7 @@ RZ_IPI RzCmdStatus rz_il_step_until_addr_handler(RzCore *core, int argc, const c
 
 // aesue
 RZ_IPI RzCmdStatus rz_il_step_until_expr_handler(RzCore *core, int argc, const char **argv) {
-	rz_core_analysis_esil_step_over_untilexpr(core, argv[1]);
-	rz_core_reg_update_flags(core);
-	return RZ_CMD_STATUS_OK;
+	return bool2status(rz_core_analysis_esil_step_over_untilexpr(core, argv[1]));
 }
 
 // aesuo

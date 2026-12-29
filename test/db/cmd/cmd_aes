@@ -226,3 +226,29 @@ EOF
 EXPECT=<<EOF
 EOF
 RUN
+
+NAME=aesue, aessue and aecue with an expression without a value
+FILE=malloc://64
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+wx 9090909090909090
+aei
+aeip
+aesue 0,rax,==
+aessue 0,rax,==
+aecue 0,rax,==
+ar rip
+aecue 6,rip,-,!
+ar rip
+EOF
+EXPECT=<<EOF
+rip = 0x0000000000000003
+rip = 0x0000000000000006
+EOF
+REGEXP_FILTER_ERR=ERROR: core: [^\n]*
+EXPECT_ERR=<<EOF
+ERROR: core: The ESIL expression '0,rax,==' has no value
+ERROR: core: The ESIL expression '0,rax,==' has no value
+ERROR: core: The ESIL expression '0,rax,==' has no value
+EOF
+RUN

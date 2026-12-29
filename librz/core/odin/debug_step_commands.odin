@@ -58,14 +58,37 @@ step_until_address :: proc "contextless" (core: ^Core, addr: u64) {
 	rz_core_reg_update_flags(core)
 }
 
+// Evaluates an expression with the registers of the debugged program. Returns like
+// rz_analysis_esil_condition(). The registers of the emulation have the same values afterwards
+// as before.
 @(private = "file")
-step_until_esil :: proc "contextless" (core: ^Core, expression: cstring) {
+debug_esil_condition :: proc "contextless" (core: ^Core, esil: ^arch.Esil, expression: cstring) -> c.int {
+	emulated := arch.rz_analysis_get_reg(core.analysis)
+	regs.rz_reg_arena_push(emulated)
+	defer regs.rz_reg_arena_pop(emulated)
+	for type in ([?]regs.Register_Type{.Gpr, .Flg}) {
+		items := regs.rz_reg_get_list(emulated, c.int(type))
+		for node := items.head if items != nil else nil; node != nil; node = node.next {
+			item := (^regs.Item)(node.val)
+			debugged := regs.rz_reg_get(core.dbg.reg, item.name, c.int(REGISTER_TYPE_ANY))
+			if debugged != nil {
+				regs.rz_reg_set_value(emulated, item, regs.rz_reg_get_value(core.dbg.reg, debugged))
+			}
+		}
+	}
+	return arch.rz_analysis_esil_condition(esil, expression)
+}
+
+// Returns false if the expression cannot be evaluated.
+@(private = "file")
+step_until_esil :: proc "contextless" (core: ^Core, expression: cstring) -> bool {
 	esil := arch.rz_analysis_get_esil(core.analysis)
 	if esil == nil || core.dbg.analysis == nil {
 		message := cstring("core: Not initialized %p. Run 'aei' first.\n")
 		util.rz_log(#procedure, #file, #line, .Error, nil, message, esil)
-		return
+		return false
 	}
+	condition: c.int
 	util.rz_interrupt_break_push(core.intr, nil, nil)
 	defer util.rz_interrupt_break_pop(core.intr)
 	for !is_interrupted(core) {
@@ -74,12 +97,18 @@ step_until_esil :: proc "contextless" (core: ^Core, expression: cstring) {
 			break
 		}
 		debug.rz_debug_reg_sync(core.dbg, REGISTER_TYPE_ANY, 0)
-		if arch.rz_analysis_esil_condition(esil, expression) != 0 {
+		condition = debug_esil_condition(core, esil, expression)
+		if condition < 0 {
+			log_no_value(expression)
+			break
+		}
+		if condition != 0 {
 			util.rz_log(#procedure, #file, #line, .Warn, nil, "core: esil condition breakpoint!\n")
 			break
 		}
 	}
 	rz_core_reg_update_flags(core)
+	return condition >= 0
 }
 
 @(private = "file")
@@ -466,9 +495,9 @@ rz_cmd_debug_step_until_optype_handler :: proc "c" (core: ^Core, argc: c.int, ar
 
 // dsue
 rz_cmd_debug_step_until_esil_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
-	step_until_esil(core, argv[1])
+	ok := step_until_esil(core, argv[1])
 	rz_core_dbg_follow_seek_register(core)
-	return .Ok
+	return status_of(ok)
 }
 
 // dsuf
