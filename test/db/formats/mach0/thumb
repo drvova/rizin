@@ -40,3 +40,29 @@ EXPECT=<<EOF
   0x00015e24      push  {r4, r5, r6, r7, lr}
 EOF
 RUN
+
+NAME=mach0 ARM functions with a thumb entrypoint
+FILE=bins/mach0/BatteryLife.arm_32.0
+CMDS=<<EOF
+e asm.bits
+pi 3 @ func.00015e80
+echo --
+pi 3 @ func.00016018
+echo --
+pi 3 @ func.00008361
+EOF
+EXPECT=<<EOF
+16
+push {r7, lr}
+mov r7, sp
+sub sp, sp, 0x1c
+--
+push {r4, r5, r6, r7, lr}
+add r7, sp, 0xc
+sub sp, sp, 0x34
+--
+push {r4, r5, r6, r7, lr}
+add r7, sp, 0xc
+push.w {r8, sl, fp}
+EOF
+RUN
