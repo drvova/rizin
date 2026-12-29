@@ -238,18 +238,6 @@ read_memory :: proc "contextless" (il_context: ^Analysis_IL_Context, request: ^R
 		util.warn_if_reached()
 		return .Top
 	}
-	if request.addr.len == 64 && util.rz_bv_msb(request.addr) {
-		// See https://github.com/rizinorg/rizin/issues/5806
-		util.rz_log(
-			#procedure,
-			#file,
-			#line,
-			.Error,
-			nil,
-			"Due to the Unix seek() implementation, addresses with the 63 bit set can't be addresses.\n",
-		)
-		return .Top
-	}
 	buffer := ([^]Analysis_IL_Memory)(il_context.memory.a)[request.memory].buffer
 	if buffer == nil {
 		return .Top

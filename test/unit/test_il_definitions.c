@@ -3,6 +3,7 @@
 
 #include <rz_il.h>
 #include <rz_util.h>
+#include <rz_io.h>
 #include "minunit.h"
 
 static bool is_equal_bool(RzILBool *x, RzILBool *y) {
@@ -205,6 +206,95 @@ static bool test_il_mem_loadw() {
 
 	rz_bv_free(addr);
 	rz_il_mem_free(mem);
+	mu_end;
+}
+
+static bool test_il_mem_wrap(void) {
+	// The byte behind the last address of the key is the one at address 0
+	ut8 *data = calloc(0x10010, 1);
+	RzBuffer *buf = rz_buf_new_with_pointers(data, 0x10010, true);
+	RzILMem *mem = rz_il_mem_new_owned(buf, 16);
+	memcpy(data + 0xfffe, "\x11\x22", 2);
+	memcpy(data, "\x33\x44\x55", 3);
+	RzBitVector *addr = rz_bv_new_from_ut64(16, 0xfffe);
+	RzBitVector *val = rz_il_mem_loadw(mem, addr, 32, false);
+	mu_assert_eq(rz_bv_to_ut64(val), 0x44332211, "load le");
+	rz_bv_free(val);
+	val = rz_il_mem_loadw(mem, addr, 32, true);
+	mu_assert_eq(rz_bv_to_ut64(val), 0x11223344, "load be");
+	mu_assert_true(rz_il_mem_loadw_into(mem, val, addr, 24, false), "load into");
+	mu_assert_eq(rz_bv_to_ut64(val), 0x332211, "load into a larger vector");
+	mu_assert_true(rz_il_mem_loadw_into(mem, val, addr, 16, false), "load into");
+	mu_assert_eq(rz_bv_to_ut64(val), 0x2211, "load the last bytes");
+
+	rz_bv_set_from_ut64(val, 0xa1b2c3d4);
+	mu_assert_true(rz_il_mem_storew(mem, addr, val, false), "store le");
+	mu_assert_memeq(data + 0xfffe, (const ut8 *)"\xd4\xc3\0\0", 4, "end of the address space");
+	mu_assert_memeq(data, (const ut8 *)"\xb2\xa1\x55", 3, "start of the address space");
+	mu_assert_true(rz_il_mem_storew(mem, addr, val, true), "store be");
+	mu_assert_memeq(data + 0xfffe, (const ut8 *)"\xa1\xb2\0\0", 4, "end of the address space");
+	mu_assert_memeq(data, (const ut8 *)"\xc3\xd4\x55", 3, "start of the address space");
+
+	// Words of more than 64 bits have another representation
+	RzBitVector *wide = rz_il_mem_loadw(mem, addr, 72, false);
+	RzBitVector *expect = rz_bv_new_from_bytes_le((const ut8 *)"\xa1\xb2\xc3\xd4\x55\0\0\0\0", 0, 72);
+	mu_assert_true(rz_bv_eq(wide, expect), "load 72 bits");
+	rz_bv_free(expect);
+	rz_bv_free(wide);
+	rz_bv_free(val);
+	rz_bv_free(addr);
+	rz_il_mem_free(mem);
+	mu_end;
+}
+
+static bool test_il_mem_upper_half(void) {
+	RzIO *io = rz_io_new();
+	io->ff = true;
+	io->Oxff = 0xff;
+	io->va = true;
+	mu_assert_notnull(rz_io_open_at(io, "hex://3344", RZ_PERM_RW, 0644, 0, NULL), "open");
+	mu_assert_notnull(rz_io_open_at(io, "hex://0102030405061122", RZ_PERM_RW, 0644, UT64_MAX - 7, NULL), "open");
+	RzIOBind bnd;
+	rz_io_bind(io, &bnd);
+	RzBuffer *base = rz_buf_new_with_io(&bnd);
+	RzBuffer *overlay = rz_buf_new_sparse_overlay(base, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	RzBuffer *bufs[] = { base, overlay };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(bufs); i++) {
+		rz_buf_seek(bufs[i], 5, RZ_BUF_SET);
+		RzBitVector *addr = rz_bv_new_from_ut64(64, UT64_MAX - 7);
+		RzBitVector *val = rz_bv_new_zero(32);
+		mu_assert_true(rz_il_loadw_into(bufs[i], val, addr, 32, false), "load from the upper half");
+		mu_assert_eq(rz_bv_to_ut64(val), 0x04030201, "loaded");
+		rz_bv_set_from_ut64(addr, UT64_MAX - 1);
+		mu_assert_true(rz_il_loadw_into(bufs[i], val, addr, 32, false), "load over the end");
+		mu_assert_eq(rz_bv_to_ut64(val), 0x44332211, "loaded");
+		mu_assert_eq(rz_buf_tell(bufs[i]), 5, "position is kept");
+		rz_bv_free(val);
+		rz_bv_free(addr);
+	}
+
+	// the overlay keeps the writes
+	RzBitVector *addr = rz_bv_new_from_ut64(64, UT64_MAX - 1);
+	RzBitVector *val = rz_bv_new_from_ut64(32, 0xa1b2c3d4);
+	mu_assert_true(rz_il_storew(overlay, addr, val, false), "store over the end");
+	rz_bv_set_from_ut64(val, 0);
+	mu_assert_true(rz_il_loadw_into(overlay, val, addr, 32, false), "load it again");
+	mu_assert_eq(rz_bv_to_ut64(val), 0xa1b2c3d4, "loaded from the overlay");
+	mu_assert_true(rz_il_loadw_into(base, val, addr, 32, false), "load the base");
+	mu_assert_eq(rz_bv_to_ut64(val), 0x44332211, "the base is unchanged");
+
+	// other buffers end before the upper half
+	RzBuffer *bytes = rz_buf_new_with_bytes((const ut8 *)"abcd", 4);
+	mu_assert_false(rz_il_loadw_into(bytes, val, addr, 32, false), "no such address");
+	mu_assert_eq(rz_bv_to_ut64(val), 0x44332211, "unchanged");
+	mu_assert_false(rz_il_storew(bytes, addr, val, false), "no such address to store to");
+	rz_buf_free(bytes);
+
+	rz_bv_free(val);
+	rz_bv_free(addr);
+	rz_buf_free(overlay);
+	rz_buf_free(base);
+	rz_io_free(io);
 	mu_end;
 }
 
@@ -610,6 +700,8 @@ bool all_tests() {
 	mu_run_test(test_il_mem_store);
 	mu_run_test(test_il_mem_loadw);
 	mu_run_test(test_il_mem_storew);
+	mu_run_test(test_il_mem_wrap);
+	mu_run_test(test_il_mem_upper_half);
 	mu_run_test(test_il_seqn);
 	mu_run_test(test_il_sort_pure_eq);
 	mu_run_test(test_il_value_eq);

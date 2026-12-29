@@ -6208,6 +6208,8 @@ Stack change: 0x20
 Changed registers: x0 x19 x29 x30 sp 
 Register dependencies:
 Memory Read: x0 Value: 0x10
+Memory Write: x2 Initial Value: 0xffffffffffffffff New Value: 0x0
+Memory Write: x0 Initial Value: 0xffffffffffffffff New Value: 0x0
 
 Gadget 0x44f444
 Stack change: 0x20
@@ -6228,6 +6230,8 @@ Stack change: 0x20
 Changed registers: x1 x19 x29 x30 sp 
 Register dependencies:
 Memory Read: x19 Value: 0x10
+Memory Write: x0 Initial Value: 0xffffffffffffffff New Value: 0x0
+Memory Write: x1 Initial Value: 0xffffffffffffffff New Value: 0x0
 
 Gadget 0x44f494
 Stack change: 0x20
@@ -12399,6 +12403,8 @@ Stack change: 0x20
 Changed registers: x0 x19 x29 x30 sp 
 Register dependencies:
 Memory Read: x0 Value: 0x10
+Memory Write: x2 Initial Value: 0xffffffffffffffff New Value: 0x0
+Memory Write: x0 Initial Value: 0xffffffffffffffff New Value: 0x0
 
 Gadget 0x44f444
 Stack change: 0x20
@@ -12419,6 +12425,8 @@ Stack change: 0x20
 Changed registers: x1 x19 x29 x30 sp 
 Register dependencies:
 Memory Read: x19 Value: 0x10
+Memory Write: x0 Initial Value: 0xffffffffffffffff New Value: 0x0
+Memory Write: x1 Initial Value: 0xffffffffffffffff New Value: 0x0
 
 Gadget 0x44f494
 Stack change: 0x20
@@ -15273,6 +15281,26 @@ Memory Write: rax Initial Value: 0xffffffffffffffff New Value: 0x0
   0x0000001e               89d9  mov ecx, ebx
   0x00000020                 c3  ret
 Gadget size: 17
+
+EOF
+RUN
+
+NAME=a gadget reads over the end of the address space
+FILE=malloc://0x100
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+e search.in=range
+e search.from=0x10
+e search.to=0x15
+wx 11223344
+wx 488b58fcc3 @ 0x10
+/Rk rbx=0x44332211ffffffff
+EOF
+EXPECT=<<EOF
+  0x00000010           488b58fc  mov rbx, qword [rax-0x04]
+  0x00000014                 c3  ret
+Gadget size: 5
 
 EOF
 RUN

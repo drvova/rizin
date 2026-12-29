@@ -134,6 +134,50 @@ RZ_API bool rz_il_mem_store(RzILMem *mem, RzBitVector *key, RzBitVector *value) 
 	return rz_buf_write_at(mem->buf, rz_bv_to_ut64(key), &v, 1) == 1;
 }
 
+/**
+ * \return How many of the next \p len bytes from \p addr on are before the end of the address space, at least 1.
+ *
+ * Addresses have as many bits as the key and wrap around, so the byte behind the last address is the one at 0.
+ */
+static ut64 len_until_wrap(ut64 addr, const RzBitVector *key, ut64 len) {
+	const ut32 key_len = RZ_MIN(rz_bv_len(key), KEY_LEN_MAX);
+	const ut64 last = UT64_MAX >> (KEY_LEN_MAX - key_len);
+	return RZ_MIN(len - 1, last - addr) + 1;
+}
+
+/**
+ * \brief Read \p n_bits at \p key into \p out_bv.
+ * \return false if the buffer does not have the address. Then \p out_bv is unchanged.
+ *
+ * The buffer position remains changed.
+ */
+static bool load_bits(RzBuffer *buf, RzBitVector *out_bv, const RzBitVector *key, ut32 n_bits, bool big_endian) {
+	ut64 address = rz_bv_to_ut64(key);
+	if (rz_buf_seek(buf, address, RZ_BUF_SET) < 0) {
+		return false;
+	}
+	const size_t n_bytes = ((size_t)RZ_MIN(n_bits, rz_bv_len(out_bv)) + 7) / 8;
+	if (!n_bytes || len_until_wrap(address, key, n_bytes) == n_bytes) {
+		rz_bv_set_from_buffer_ble(out_bv, buf, n_bits, big_endian);
+		return true;
+	}
+
+	ut8 *data = calloc(n_bytes, 1);
+	if (!data) {
+		return false;
+	}
+	for (size_t done = 0; done < n_bytes;) {
+		const ut64 len = len_until_wrap(address, key, n_bytes - done);
+		rz_buf_seek(buf, address, RZ_BUF_SET);
+		rz_buf_read(buf, data + done, len);
+		done += len;
+		address = 0;
+	}
+	rz_bv_set_from_bytes_ble(out_bv, data, 0, n_bits, big_endian);
+	free(data);
+	return true;
+}
+
 static RzBitVector *read_n_bits(RzBuffer *buf, ut32 n_bits, RzBitVector *key, bool big_endian) {
 	RzBitVector *value = rz_bv_new_zero(n_bits);
 
@@ -142,42 +186,32 @@ static RzBitVector *read_n_bits(RzBuffer *buf, ut32 n_bits, RzBitVector *key, bo
 		return NULL;
 	}
 
-	if (rz_buf_seek(buf, rz_bv_to_ut64(key), RZ_BUF_SET) < 0) {
-		// Seek failed
-		RZ_LOG_WARN("Attempted read beyond ST64_MAX. See issue #5806.");
-		return value;
+	if (!load_bits(buf, value, key, n_bits, big_endian)) {
+		RZ_LOG_WARN("RzIL: The memory has no address 0x%" PFMT64x "\n", rz_bv_to_ut64(key));
 	}
-
-	rz_bv_set_from_buffer_ble(value, buf, rz_bv_len(value), big_endian);
 	return value;
 }
 
 /**
  * \brief Low-level reading function used in rz_il_mem_loadw_into
+ * \param key Address, whose size is the one of the address space. A word at its end continues at address 0.
+ * \return false if the buffer does not have the address.
  */
 RZ_API bool rz_il_loadw_into(RZ_NONNULL RzBuffer *mem_buf, RZ_NONNULL RZ_OUT RzBitVector *out_bv, RZ_NONNULL const RzBitVector *key, ut32 n_bits, bool big_endian) {
 	rz_return_val_if_fail(mem_buf && out_bv && key, false);
-	ut64 address = rz_bv_to_ut64(key);
-	size_t n_bytes = rz_bv_len_bytes(out_bv);
-	ut8 *data = calloc(n_bytes, 1);
-	if (!data) {
-		return false;
-	}
 	st64 cur_pos = rz_buf_tell(mem_buf);
-	if (rz_buf_seek(mem_buf, address, RZ_BUF_SET) != address) {
-		rz_buf_seek(mem_buf, cur_pos, RZ_BUF_SET);
-		free(data);
-		RZ_LOG_INFO("rz_il_loadw_into: OOB read from invalid address: 0x%" PFMT64x "\n", address);
-		return false;
-	}
-	rz_bv_set_from_buffer_ble(out_bv, mem_buf, n_bits, big_endian);
+	const bool success = load_bits(mem_buf, out_bv, key, n_bits, big_endian);
 	rz_buf_seek(mem_buf, cur_pos, RZ_BUF_SET);
-	free(data);
-	return true;
+	if (!success) {
+		RZ_LOG_INFO("rz_il_loadw_into: OOB read from invalid address: 0x%" PFMT64x "\n", rz_bv_to_ut64(key));
+	}
+	return success;
 }
 
 /**
  * \brief Low-level writing function used in rz_il_mem_storew
+ * \param key Address, whose size is the one of the address space. A word at its end continues at address 0.
+ * \return whether all bytes were written.
  */
 RZ_API bool rz_il_storew(RZ_NONNULL RzBuffer *buf, RZ_NONNULL const RzBitVector *key, RZ_NONNULL const RzBitVector *value, bool big_endian) {
 	rz_return_val_if_fail(buf && key && value, false);
@@ -195,7 +229,13 @@ RZ_API bool rz_il_storew(RZ_NONNULL RzBuffer *buf, RZ_NONNULL const RzBitVector 
 		rz_bv_set_to_bytes_le(value, data);
 	}
 
-	bool succ = rz_buf_write_at(buf, address, data, n_bytes) == n_bytes;
+	bool succ = true;
+	for (ut32 done = 0; done < n_bytes;) {
+		const ut64 len = len_until_wrap(address, key, n_bytes - done);
+		succ &= rz_buf_write_at(buf, address, data + done, len) == len;
+		done += len;
+		address = 0;
+	}
 	free(data);
 	return succ;
 }

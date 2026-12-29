@@ -130,8 +130,52 @@ rz_il_mem_store :: proc "c" (memory: ^Memory, key, value: ^util.Bit_Vector) -> c
 	return util.rz_buf_write_at(memory.buffer, util.rz_bv_to_ut64(key), &data, 1) == 1
 }
 
+// The number of the next size bytes from address on before the end of the address
+// space, at least 1. Addresses have as many bits as the key and wrap around, so the
+// byte behind the last address is the one at 0.
+@(private = "file")
+size_until_wrap :: #force_inline proc "contextless" (address: u64, key: ^util.Bit_Vector, size: u64) -> u64 {
+	last := max(u64) >> (MAX_KEY_SIZE - min(key.len, MAX_KEY_SIZE))
+	return min(size - 1, last - address) + 1
+}
+
+// Read n_bits at the key into result, and move the position of the buffer. If the
+// buffer does not have the address, false is returned and result is unchanged.
+@(private = "file")
+load_bits :: proc "contextless" (
+	buffer: ^util.Buffer,
+	result, key: ^util.Bit_Vector,
+	n_bits: u32,
+	big_endian: c.bool,
+) -> bool {
+	address := util.rz_bv_to_ut64(key)
+	if util.rz_buf_seek(buffer, i64(address), util.BUFFER_SEEK_SET) < 0 {
+		return false
+	}
+	size := (u64(min(n_bits, result.len)) + 7) / 8
+	if size == 0 || size_until_wrap(address, key, size) == size {
+		util.rz_bv_set_from_buffer_ble(result, buffer, n_bits, big_endian)
+		return true
+	}
+
+	data := ([^]u8)(util.calloc(c.size_t(size), 1))
+	if data == nil {
+		return false
+	}
+	for done: u64 = 0; done < size; address = 0 {
+		count := size_until_wrap(address, key, size - done)
+		util.rz_buf_seek(buffer, i64(address), util.BUFFER_SEEK_SET)
+		util.rz_buf_read(buffer, data[done:], count)
+		done += count
+	}
+	util.rz_bv_set_from_bytes_ble(result, data, 0, n_bits, big_endian)
+	util.free(data)
+	return true
+}
+
 // Read n_bits at the address into result, without a change of the position of
-// the buffer.
+// the buffer. The size of the key is the one of the address space, a word at its
+// end continues at address 0. Returns false if the buffer does not have the address.
 @(export)
 rz_il_loadw_into :: proc "c" (
 	buffer: ^util.Buffer,
@@ -143,10 +187,10 @@ rz_il_loadw_into :: proc "c" (
 	if !util.precondition(buffer != nil && result != nil && key != nil) {
 		return false
 	}
-	address := util.rz_bv_to_ut64(key)
 	position := i64(util.rz_buf_tell(buffer))
-	defer util.rz_buf_seek(buffer, position, util.BUFFER_SEEK_SET)
-	if u64(util.rz_buf_seek(buffer, i64(address), util.BUFFER_SEEK_SET)) != address {
+	success := load_bits(buffer, result, key, n_bits, big_endian)
+	util.rz_buf_seek(buffer, position, util.BUFFER_SEEK_SET)
+	if !success {
 		util.rz_log(
 			#procedure,
 			#file,
@@ -154,14 +198,14 @@ rz_il_loadw_into :: proc "c" (
 			.Info,
 			nil,
 			"rz_il_loadw_into: OOB read from invalid address: 0x%llx\n",
-			address,
+			util.rz_bv_to_ut64(key),
 		)
-		return false
 	}
-	util.rz_bv_set_from_buffer_ble(result, buffer, n_bits, big_endian)
-	return true
+	return c.bool(success)
 }
 
+// Returns whether all bytes were written. A word at the end of the address space,
+// which has the size of the key, continues at address 0.
 @(export)
 rz_il_storew :: proc "c" (buffer: ^util.Buffer, key, value: ^util.Bit_Vector, big_endian: c.bool) -> c.bool {
 	if !util.precondition(buffer != nil && key != nil && value != nil) {
@@ -177,11 +221,17 @@ rz_il_storew :: proc "c" (buffer: ^util.Buffer, key, value: ^util.Bit_Vector, bi
 		}
 	}
 	util.rz_bv_set_to_bytes_ble(value, data, big_endian)
-	written := util.rz_buf_write_at(buffer, util.rz_bv_to_ut64(key), data, u64(size))
+	success := true
+	address := util.rz_bv_to_ut64(key)
+	for done: u32 = 0; done < size; address = 0 {
+		count := size_until_wrap(address, key, u64(size - done))
+		success &= util.rz_buf_write_at(buffer, address, data[done:], count) == i64(count)
+		done += u32(count)
+	}
 	if size > len(inline_data) {
 		util.free(data)
 	}
-	return written == i64(size)
+	return c.bool(success)
 }
 
 // Returns zero if the address is out of the range of a buffer.
@@ -203,18 +253,17 @@ rz_il_mem_loadw :: proc "c" (
 		util.warn_if_reached()
 		return nil
 	}
-	if util.rz_buf_seek(memory.buffer, i64(util.rz_bv_to_ut64(key)), util.BUFFER_SEEK_SET) < 0 {
+	if !load_bits(memory.buffer, value, key, n_bits, big_endian) {
 		util.rz_log(
 			#procedure,
 			#file,
 			#line,
 			.Warn,
 			nil,
-			"Attempted read beyond ST64_MAX. See issue #5806.",
+			"RzIL: The memory has no address 0x%llx\n",
+			util.rz_bv_to_ut64(key),
 		)
-		return value
 	}
-	util.rz_bv_set_from_buffer_ble(value, memory.buffer, n_bits, big_endian)
 	return value
 }
 
