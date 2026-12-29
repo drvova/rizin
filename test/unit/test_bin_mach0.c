@@ -969,6 +969,59 @@ bool test_mach0_section_perm_at_end_of_address_space(void) {
 	mu_end;
 }
 
+bool test_mach0_mode_of_arm_constructors(void) {
+	// the pointer to a constructor tells ARM from Thumb code, whatever the mode of the entrypoint is
+	for (ut32 thumb_entry = 0; thumb_entry < 2; thumb_entry++) {
+		ut8 raw[0x400] = { 0 };
+		rz_write_le32(raw + 0x00, MH_MAGIC);
+		rz_write_le32(raw + 0x04, CPU_TYPE_ARM);
+		rz_write_le32(raw + 0x08, CPU_SUBTYPE_ARM_V7);
+		rz_write_le32(raw + 0x0c, MH_EXECUTE);
+		rz_write_le32(raw + 0x10, 2);
+		rz_write_le32(raw + 0x14, 56 + 68 + 84);
+		ut8 *cmd = raw + 28;
+		rz_write_le32(cmd + 0x00, LC_SEGMENT);
+		rz_write_le32(cmd + 0x04, 56 + 68);
+		memcpy(cmd + 0x08, "__DATA", 6);
+		rz_write_le32(cmd + 0x18, 0x1000); // vmaddr
+		rz_write_le32(cmd + 0x1c, 0x400); // vmsize
+		rz_write_le32(cmd + 0x24, 0x400); // filesize
+		rz_write_le32(cmd + 0x28, 7); // maxprot
+		rz_write_le32(cmd + 0x2c, 7); // initprot
+		rz_write_le32(cmd + 0x30, 1); // nsects
+		memcpy(cmd + 56, "__mod_init_func", 15);
+		memcpy(cmd + 56 + 16, "__DATA", 6);
+		rz_write_le32(cmd + 56 + 0x20, 0x1300); // addr
+		rz_write_le32(cmd + 56 + 0x24, 8); // size
+		rz_write_le32(cmd + 56 + 0x28, 0x300); // offset
+		cmd += 56 + 68;
+		rz_write_le32(cmd + 0x00, LC_UNIXTHREAD);
+		rz_write_le32(cmd + 0x04, 84);
+		rz_write_le32(cmd + 0x08, 1); // ARM_THREAD_STATE
+		rz_write_le32(cmd + 0x0c, 17); // number of registers
+		rz_write_le32(cmd + 0x10 + 15 * 4, 0x1200 + thumb_entry); // pc
+		rz_write_le32(raw + 0x300, 0x1210);
+		rz_write_le32(raw + 0x304, 0x1221);
+
+		OpenedBin o;
+		mu_assert_true(open_raw(&o, raw, sizeof(raw)), "open");
+		const RzPVector *entries = o.bf->o->entries;
+		mu_assert_eq(rz_pvector_len(entries), 3, "entrypoint and constructors");
+		const RzBinAddr *entry = rz_pvector_at(entries, 0);
+		mu_assert_eq(entry->vaddr, 0x1200, "address of the entrypoint");
+		mu_assert_eq(entry->bits, thumb_entry ? 16 : 32, "mode of the entrypoint");
+		entry = rz_pvector_at(entries, 1);
+		mu_assert_eq(entry->vaddr, 0x1210, "address of the ARM constructor");
+		mu_assert_eq(entry->bits, 32, "mode of the ARM constructor");
+		entry = rz_pvector_at(entries, 2);
+		mu_assert_eq(entry->vaddr, 0x1220, "address of the Thumb constructor");
+		mu_assert_eq(entry->paddr, 0x220, "offset of the Thumb constructor");
+		mu_assert_eq(entry->bits, 16, "mode of the Thumb constructor");
+		close_raw(&o);
+	}
+	mu_end;
+}
+
 bool test_mach0_ptr_auth_of_arm64e(void) {
 	ut8 raw[0x400] = { 0 };
 	// arm64e binaries for the user space have the ABI version in the capability bits
@@ -1475,6 +1528,7 @@ bool all_tests() {
 	mu_run_test(test_xnu_kernelcache_detection_bad_cmdsize);
 	mu_run_test(test_mach0_section_names_without_nul);
 	mu_run_test(test_mach0_section_perm_at_end_of_address_space);
+	mu_run_test(test_mach0_mode_of_arm_constructors);
 	mu_run_test(test_mach0_ptr_auth_of_arm64e);
 	mu_run_test(test_mach0_symbol_after_import_without_stub);
 	mu_run_test(test_mach0_chained_fixups_shared_chain);
