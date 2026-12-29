@@ -111,7 +111,12 @@ part_color :: proc "contextless" (core: ^Core, addr: u64) -> cstring {
 print_overview :: proc "contextless" (core: ^Core, overview: Overview) {
 	has_color := config.rz_config_get_i(core.config, "scr.color") != 0
 	cons.rz_cons_printf(core.cons, "0x%08llx [", overview.start)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for &part, i in parts_of(overview) {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		start, end := part_range(overview, i)
 		if core.offset >= start && core.offset < end {
 			print_text(core, "^")
@@ -172,13 +177,18 @@ has_content :: proc "contextless" (part: ^Statistics_Item) -> bool {
 }
 
 @(private = "file")
-add_overview :: proc "contextless" (pj: ^util.Pj, overview: Overview) {
+add_overview :: proc "contextless" (core: ^Core, pj: ^util.Pj, overview: Overview) {
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	util.pj_o(pj)
 	util.pj_kn(pj, "from", overview.start)
 	util.pj_kn(pj, "to", overview.end)
 	util.pj_ki(pj, "blocksize", c.int(overview.part_size))
 	util.pj_ka(pj, "blocks")
 	for &part, i in parts_of(overview) {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		start, end := part_range(overview, i)
 		add_part(pj, &part, start, end - start)
 	}
@@ -199,7 +209,7 @@ rz_print_minus_handler :: proc "c" (
 	defer rz_core_analysis_stats_free(overview.statistics)
 	#partial switch state.mode {
 	case .Json:
-		add_overview(state.d.pj, overview)
+		add_overview(core, state.d.pj, overview)
 	case .Standard:
 		print_overview(core, overview)
 	case:
@@ -238,7 +248,12 @@ rz_print_minus_entropy_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]c
 	defer rz_core_analysis_stats_free(overview.statistics)
 	has_color := config.rz_config_get_i(core.config, "scr.color") != 0
 	cons.rz_cons_printf(core.cons, "0x%08llx [", overview.start)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for _, i in parts_of(overview) {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		start, end := part_range(overview, i)
 		print_entropy(core, start, end - start, has_color)
 	}
@@ -257,6 +272,8 @@ rz_print_minus_table_handler :: proc "c" (
 		return .Error
 	}
 	defer rz_core_analysis_stats_free(overview.statistics)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	table := state.d.t
 	rz_cmd_state_output_array_start(state)
 	names := table_columns
@@ -275,6 +292,9 @@ rz_print_minus_table_handler :: proc "c" (
 	table.show_sum = true
 	table.show_fancy = true
 	for &part, i in parts_of(overview) {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		if !has_content(&part) {
 			continue
 		}

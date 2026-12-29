@@ -244,7 +244,7 @@ rz_core_cmp_disasm :: proc "c" (core: ^Core, addr1, addr2: u64, length: u32) -> 
 		return nil
 	}
 	i, j := u32(0), u32(0)
-	for i < length && j < length {
+	for i < length && j < length && !util.rz_interrupt_is_breaked(core.intr) {
 		text1, size1 := disassemble_first(core, addr1 + u64(i), code1[i:length])
 		text2, size2 := disassemble_first(core, addr2 + u64(j), code2[j:length])
 		comparison := new_zeroed(Comparison)
@@ -329,6 +329,9 @@ rz_core_cmp_disasm_print :: proc "c" (core: ^Core, comparisons: ^util.List, unif
 	columns := c.int(config.rz_config_get_i(core.config, "hex.cols")) * 2
 	node := comparisons.head
 	for comparison in next_list_value(&node, ^Comparison) {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		if unified {
 			print_unified(core, comparison, has_color)
 		} else {

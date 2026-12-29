@@ -834,8 +834,14 @@ RZ_API bool rz_core_write_random_at(RzCore *core, ut64 addr, size_t len) {
 	}
 
 	rz_num_irand();
-	for (int i = 0; i < len; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (size_t i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i++) {
 		buf[i] = rz_num_rand32(256);
+	}
+	bool interrupted = rz_interrupt_is_breaked(core->intr);
+	rz_interrupt_break_pop(core->intr);
+	if (interrupted) {
+		goto err;
 	}
 
 	if (!rz_core_write_at(core, addr, buf, len)) {

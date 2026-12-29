@@ -11,7 +11,8 @@ static void rizin_compare_words(RzCore *core, ut64 of, ut64 od, int len, int ws)
 	bool big_endian = rz_config_get_b(core->config, "cfg.bigendian");
 	ut64 v[2];
 	RzConsPrintablePalette *pal = &core->cons->context->pal;
-	for (i = 0; i < len; i += ws) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (i = 0; i < len && !rz_interrupt_is_breaked(core->intr); i += ws) {
 		for (size_t j = 0; j < 2; j++) {
 			ut8 tmp[8] = { 0 };
 			rz_io_nread_at(core->io, (j ? od : of) + i, tmp, ws);
@@ -45,6 +46,7 @@ static void rizin_compare_words(RzCore *core, ut64 of, ut64 od, int len, int ws)
 			break;
 		}
 	}
+	rz_interrupt_break_pop(core->intr);
 }
 
 static bool rizin_compare_unified(RzCore *core, RZ_NULLABLE RzCompareData *cmp) {
@@ -217,8 +219,10 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_hex_diff_lines_handler(RzCore *core, int argc, con
 
 // ccd
 RZ_IPI RzCmdStatus rz_cmd_cmp_disasm_handler(RzCore *core, int argc, const char **argv) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	RzList *cmp = rz_core_cmp_disasm(core, core->offset, rz_num_math(core->num, argv[1]), core->blocksize);
 	bool ret = rz_core_cmp_disasm_print(core, cmp, false);
+	rz_interrupt_break_pop(core->intr);
 	rz_list_free(cmp);
 	return ret ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
 }
@@ -288,8 +292,10 @@ RZ_IPI RzCmdStatus rz_cmd_cmp_unified8_handler(RzCore *core, int argc, const cha
 
 // cud
 RZ_IPI RzCmdStatus rz_cmd_cmp_unified_disasm_handler(RzCore *core, int argc, const char **argv) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	RzList *cmp = rz_core_cmp_disasm(core, core->offset, rz_num_math(core->num, argv[1]), core->blocksize);
 	bool ret = rz_core_cmp_disasm_print(core, cmp, true);
+	rz_interrupt_break_pop(core->intr);
 	rz_list_free(cmp);
 	return ret ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
 }

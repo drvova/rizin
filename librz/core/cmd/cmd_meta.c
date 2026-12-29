@@ -382,9 +382,11 @@ RZ_IPI RzCmdStatus rz_meta_data_handler(RzCore *core, int argc, const char **arg
 		RZ_LOG_ERROR("Data size or repeat count cannot be zero\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	for (i = 0; i < repeat; i++, addr += size) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (i = 0; i < repeat && !rz_interrupt_is_breaked(core->intr); i++, addr += size) {
 		meta_set_flag(core, RZ_META_TYPE_DATA, addr, size, argv[1]);
 	}
+	rz_interrupt_break_pop(core->intr);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -411,9 +413,11 @@ RZ_IPI RzCmdStatus rz_meta_data_remove_handler(RzCore *core, int argc, const cha
 			RZ_LOG_ERROR("Data size or repeat count cannot be zero\n");
 			return RZ_CMD_STATUS_ERROR;
 		}
-		for (i = 0; i < repeat; i++, addr += size) {
+		rz_interrupt_break_push(core->intr, NULL, NULL);
+		for (i = 0; i < repeat && !rz_interrupt_is_breaked(core->intr); i++, addr += size) {
 			meta_remove_size(core, RZ_META_TYPE_DATA, addr, size);
 		}
+		rz_interrupt_break_pop(core->intr);
 	} else {
 		meta_remove(core, RZ_META_TYPE_DATA, core->offset);
 	}

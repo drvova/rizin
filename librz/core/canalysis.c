@@ -2658,7 +2658,8 @@ static void analysis_data_print(RzCore *core, ut64 addr, ut32 count, ut32 depth,
 	ut64 base = addr;
 	ut64 at = addr;
 	rz_io_read_at_mapped(core->io, base, buf, p.window);
-	for (ut32 j = 0; j < count; j++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut32 j = 0; j < count && !rz_interrupt_is_breaked(core->intr); j++) {
 		// Leave each item at least half of the window, for its strings
 		if (at - base > p.window / 2) {
 			base = at;
@@ -2667,6 +2668,7 @@ static void analysis_data_print(RzCore *core, ut64 addr, ut32 count, ut32 depth,
 		ut32 off = at - base;
 		at += analysis_data_print_item(&p, at, buf + off, p.window - off, word, depth, false);
 	}
+	rz_interrupt_break_pop(core->intr);
 	free(buf);
 }
 
@@ -6450,6 +6452,8 @@ RZ_API bool rz_core_analysis_continue_until_syscall(RZ_NONNULL RzCore *core) {
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
 	const char *pc = rz_reg_get_name(rreg, RZ_REG_NAME_PC);
 	RzAnalysisOp *op = NULL;
+	// Each step has its own break scope, which would forget a SIGINT when it ends
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	while (!rz_interrupt_is_breaked(core->intr)) {
 		if (!rz_core_esil_step(core, UT64_MAX, NULL, NULL, false)) {
 			break;
@@ -6475,6 +6479,7 @@ RZ_API bool rz_core_analysis_continue_until_syscall(RZ_NONNULL RzCore *core) {
 			break;
 		}
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_analysis_op_free(op);
 	return true;
 }
@@ -6489,6 +6494,8 @@ RZ_API bool rz_core_analysis_continue_until_call(RZ_NONNULL RzCore *core) {
 	RzReg *rreg = rz_analysis_get_reg(core->analysis);
 	const char *pc = rz_reg_get_name(rreg, RZ_REG_NAME_PC);
 	RzAnalysisOp *op = NULL;
+	// Each step has its own break scope, which would forget a SIGINT when it ends
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	while (!rz_interrupt_is_breaked(core->intr)) {
 		if (!rz_core_esil_step(core, UT64_MAX, NULL, NULL, false)) {
 			break;
@@ -6511,6 +6518,7 @@ RZ_API bool rz_core_analysis_continue_until_call(RZ_NONNULL RzCore *core) {
 			break;
 		}
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_analysis_op_free(op);
 	return true;
 }

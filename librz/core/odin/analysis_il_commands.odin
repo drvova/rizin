@@ -42,8 +42,10 @@ rz_il_vm_step_with_events_handler :: proc "c" (
 		}
 		util.pj_a(pj)
 	}
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	ok := true
-	for step := u64(0); ok && step < count; step += 1 {
+	for step := u64(0); ok && step < count && !util.rz_interrupt_is_breaked(core.intr); step += 1 {
 		ok = bool(rz_core_analysis_il_step_with_events(core, pj))
 	}
 	if pj != nil {

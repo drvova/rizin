@@ -653,6 +653,7 @@ RZ_IPI void rz_core_analysis_esil_emulate(RzCore *core, ut64 addr, ut64 until_ad
 	ut64 cursp = rz_reg_getv(rreg, "SP");
 	ut64 oldoff = core->offset;
 	const ut64 flags = RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_HINT | RZ_ANALYSIS_OP_MASK_ESIL | RZ_ANALYSIS_OP_MASK_DISASM;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	for (i = 0, j = 0; j < off; i++, j++) {
 		if (rz_interrupt_is_breaked(core->intr)) {
 			break;
@@ -688,6 +689,7 @@ RZ_IPI void rz_core_analysis_esil_emulate(RzCore *core, ut64 addr, ut64 until_ad
 		addr += ret; // aop.size;
 		rz_analysis_op_fini(&aop);
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_core_seek(core, oldoff, true);
 	rz_reg_setv(rreg, "SP", cursp);
 	free(buf);

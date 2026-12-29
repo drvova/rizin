@@ -209,7 +209,12 @@ rz_cmd_disassemble_recursively_no_function_handler :: proc "c" (
 	previous := core.offset
 	addr := core.offset
 	rz_cmd_state_output_array_start(state)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for _ in 0 ..< core.blocksize {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
 		rz_core_seek(core, addr, true)
 		op: arch.Analysis_Op
 		arch.rz_analysis_op_init(&op)

@@ -73,3 +73,72 @@ EXPECT=<<EOF
 0
 EOF
 RUN
+
+NAME=SIGINT at the prompt ends the commands for opcodes
+FILE==
+CMDS=<<EOF
+# the shell sends a SIGINT each 0.3 seconds until the end, because one which arrives before the prompt has no effect
+# a command which goes on after 20 of them is killed, and the status is 137
+!sh -c 'for c in "ao 0x300000" "aoj 0x300000" "aos 0x300000" "aoe 0x300000" "aoi 0x300000" "pdp @! 0x3000000" "piu 0x7fffffff" "pdR @! 0x1000000" "so 0x7fffffff"; do echo "$c" | { rizin -N -q malloc://0x4000000 <&3 > /dev/null 2>&1 & i=0; while sleep 0.3; kill -INT $!; do i=$((i+1)); test $i -lt 20 || kill -KILL $!; done 2> /dev/null; wait $!; echo "$? $c"; } 3<&0; done'
+EOF
+EXPECT=<<EOF
+0 ao 0x300000
+0 aoj 0x300000
+0 aos 0x300000
+0 aoe 0x300000
+0 aoi 0x300000
+0 pdp @! 0x3000000
+0 piu 0x7fffffff
+0 pdR @! 0x1000000
+0 so 0x7fffffff
+EOF
+RUN
+
+NAME=SIGINT at the prompt ends the emulation after a count of steps
+FILE==
+CMDS=<<EOF
+# the shell sends a SIGINT each 0.3 seconds until the end, because one which arrives before the prompt has no effect
+# a command which goes on after 20 of them is killed, and the status is 137
+!sh -c 'for c in "aes 0x7fffffff" "aesp 0x7fffffff" "aezi; aezs 0x7fffffff" "aezi; aezse 0x7fffffff" "aezi; aezsu 0x3fffffff"; do echo "$c" | { rizin -N -q malloc://0x4000000 <&3 > /dev/null 2>&1 & i=0; while sleep 0.3; kill -INT $!; do i=$((i+1)); test $i -lt 20 || kill -KILL $!; done 2> /dev/null; wait $!; echo "$? $c"; } 3<&0; done'
+EOF
+EXPECT=<<EOF
+0 aes 0x7fffffff
+0 aesp 0x7fffffff
+0 aezi; aezs 0x7fffffff
+0 aezi; aezse 0x7fffffff
+0 aezi; aezsu 0x3fffffff
+EOF
+RUN
+
+NAME=SIGINT at the prompt ends the commands for data, comparisons and charts
+FILE==
+CMDS=<<EOF
+# the shell sends a SIGINT each 0.3 seconds until the end, because one which arrives before the prompt has no effect
+# a command which goes on after 20 of them is killed, and the status is 137
+!sh -c 'for c in "ad 0x3000000" "Cd 1 0x3000000" "cud 0x100 @! 0x3000000" "cu1 0x100 @! 0x3000000" "pt @! 0x3000000" "p= 0x4000000" "p=e 0x2000000" "p=c 1" "p-e 0x4000000" "wr 0x40000000"; do echo "$c" | { rizin -N -q malloc://0x4000000 <&3 > /dev/null 2>&1 & i=0; while sleep 0.3; kill -INT $!; do i=$((i+1)); test $i -lt 20 || kill -KILL $!; done 2> /dev/null; wait $!; echo "$? $c"; } 3<&0; done'
+EOF
+EXPECT=<<EOF
+0 ad 0x3000000
+0 Cd 1 0x3000000
+0 cud 0x100 @! 0x3000000
+0 cu1 0x100 @! 0x3000000
+0 pt @! 0x3000000
+0 p= 0x4000000
+0 p=e 0x2000000
+0 p=c 1
+0 p-e 0x4000000
+0 wr 0x40000000
+EOF
+RUN
+
+NAME=SIGINT keeps the JSON of opcodes closed and shows no partial sum
+FILE==
+CMDS=<<EOF
+!sh -c 'echo "aoj 0x300000" | { rizin -N -q malloc://0x4000000 <&3 & while sleep 0.3; kill -INT $!; do :; done 2> /dev/null; } 3<&0 | tail -c 3'
+!sh -c 'echo "aos 0x300000" | { rizin -N -q malloc://0x4000000 <&3 & while sleep 0.3; kill -INT $!; do :; done 2> /dev/null; } 3<&0 | wc -l'
+EOF
+EXPECT=<<EOF
+}]
+0
+EOF
+RUN

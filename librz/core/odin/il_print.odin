@@ -392,9 +392,11 @@ rz_core_il_cons_print :: proc "c" (core: ^Core, iterator: ^util.Iterator, pretty
 	palette := &core.cons.current.pal
 	buffer: util.String_Buffer
 
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for {
 		op := (^arch.Analysis_Op)(util.rz_iterator_next(iterator))
-		if op == nil {
+		if op == nil || util.rz_interrupt_is_breaked(core.intr) {
 			break
 		}
 		if op.il_op == nil {

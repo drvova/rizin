@@ -340,6 +340,8 @@ rz_core_analysis_esil_emulate :: proc "c" (core: ^Core, addr, until_addr: u64, c
 	stack_pointer := regs.rz_reg_getv(reg, "SP")
 	offset := core.offset
 	position := 0
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for _ in 0 ..< count {
 		if util.rz_interrupt_is_breaked(core.intr) {
 			break

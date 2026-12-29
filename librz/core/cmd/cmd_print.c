@@ -451,7 +451,8 @@ RZ_IPI RzCmdStatus rz_cmd_print_timestamp_unix_handler(RzCore *core, int argc, c
 		return RZ_CMD_STATUS_ERROR;
 	}
 
-	for (ut64 i = 0; i + sizeof(ut32) <= len; i += sizeof(ut32)) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut64 i = 0; i + sizeof(ut32) <= len && !rz_interrupt_is_breaked(core->intr); i += sizeof(ut32)) {
 		ut32 dt = rz_read_ble32(block + i, big_endian);
 		// add timezone
 		dt += (ut32)timezone * (60 * 60);
@@ -459,6 +460,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_timestamp_unix_handler(RzCore *core, int argc, c
 		rz_cons_printf(core->cons, "%s\n", date);
 		free(date);
 	}
+	rz_interrupt_break_pop(core->intr);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -477,12 +479,14 @@ RZ_IPI RzCmdStatus rz_cmd_print_timestamp_dos_handler(RzCore *core, int argc, co
 		RZ_LOG_ERROR("The block size is less than 4.\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	for (ut64 i = 0; i + sizeof(ut32) <= len; i += sizeof(ut32)) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut64 i = 0; i + sizeof(ut32) <= len && !rz_interrupt_is_breaked(core->intr); i += sizeof(ut32)) {
 		ut32 dt = rz_read_le32(block + i);
 		date = rz_time_date_dos_to_string(dt);
 		rz_cons_printf(core->cons, "%s\n", date);
 		free(date);
 	}
+	rz_interrupt_break_pop(core->intr);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -497,7 +501,8 @@ RZ_IPI RzCmdStatus rz_cmd_print_timestamp_hfs_handler(RzCore *core, int argc, co
 		return RZ_CMD_STATUS_ERROR;
 	}
 
-	for (ut64 i = 0; i + sizeof(ut32) <= len; i += sizeof(ut32)) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut64 i = 0; i + sizeof(ut32) <= len && !rz_interrupt_is_breaked(core->intr); i += sizeof(ut32)) {
 		ut32 dt = rz_read_ble32(block + i, big_endian);
 		// add timezone
 		dt += (ut32)timezone * (60 * 60);
@@ -505,6 +510,7 @@ RZ_IPI RzCmdStatus rz_cmd_print_timestamp_hfs_handler(RzCore *core, int argc, co
 		rz_cons_printf(core->cons, "%s\n", date);
 		free(date);
 	}
+	rz_interrupt_break_pop(core->intr);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -518,12 +524,14 @@ RZ_IPI RzCmdStatus rz_cmd_print_timestamp_ntfs_handler(RzCore *core, int argc, c
 		return RZ_CMD_STATUS_ERROR;
 	}
 
-	for (ut64 i = 0; i + sizeof(ut64) <= len; i += sizeof(ut64)) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut64 i = 0; i + sizeof(ut64) <= len && !rz_interrupt_is_breaked(core->intr); i += sizeof(ut64)) {
 		ut64 dt = rz_read_ble64(block + i, big_endian);
 		date = rz_time_date_w32_to_string(dt);
 		rz_cons_printf(core->cons, "%s\n", date);
 		free(date);
 	}
+	rz_interrupt_break_pop(core->intr);
 	return RZ_CMD_STATUS_OK;
 }
 
@@ -927,7 +935,8 @@ static bool cmd_print_pxA(RzCore *core, int len, RzOutputMode mode) {
 			cols -= ((strlen(offstr) - 12) * 2);
 		}
 	}
-	for (oi = i = c = 0; i < len; c++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (oi = i = c = 0; i < len && !rz_interrupt_is_breaked(core->intr); c++) {
 		if (i && (cols != 0) && !(c % cols)) {
 			show_offset = true;
 			rz_cons_printf(core->cons, "  %" PFMT64u "\n", i - oi);
@@ -1136,6 +1145,7 @@ static bool cmd_print_pxA(RzCore *core, int len, RzOutputMode mode) {
 		i += opsz;
 		rz_analysis_op_fini(&op);
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_cons_printf(core->cons, "  %" PFMT64d "\n", i - oi);
 	if (bgcolor_in_heap) {
 		free(bgcolor);
@@ -1201,7 +1211,9 @@ RZ_IPI RzCmdStatus rz_cmd_print_hash_cfg_algo_list_handler(RzCore *core, int arg
 }
 
 RZ_IPI RzCmdStatus rz_cmd_print_magic_handler(RzCore *core, int argc, const char **argv, RzOutputMode mode) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	RzList *hits = rz_core_search_magic(core, NULL, argc > 1 ? argv[1] : NULL);
+	rz_interrupt_break_pop(core->intr);
 	if (!hits) {
 		RZ_LOG_ERROR("Searching for magics failed.\n");
 		return RZ_CMD_STATUS_ERROR;
@@ -1367,10 +1379,12 @@ static bool disasm_until_ret(RzCore *core, ut64 addr, int limit, RzOutputMode mo
 	if (pj) {
 		pj_a(pj);
 	}
-	for (int i = 0; i < limit; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (int i = 0; i < limit && !rz_interrupt_is_breaked(core->intr); i++) {
 		RzAnalysisOp *op = rz_core_analysis_op(core, addr, RZ_ANALYSIS_OP_MASK_BASIC | RZ_ANALYSIS_OP_MASK_DISASM);
 		if (!op) {
 			RZ_LOG_ERROR("Cannot get op at 0x%08" PFMT64x "\n", addr);
+			rz_interrupt_break_pop(core->intr);
 			return false;
 		}
 		if (pj) {
@@ -1408,6 +1422,7 @@ static bool disasm_until_ret(RzCore *core, ut64 addr, int limit, RzOutputMode mo
 		rz_analysis_op_free(op);
 	}
 end:
+	rz_interrupt_break_pop(core->intr);
 	if (pj) {
 		pj_end(pj);
 	}
@@ -3447,7 +3462,8 @@ RZ_IPI RzCmdStatus rz_cmd_disassemble_ropchain_handler(RzCore *core, int argc, c
 	(void)rz_io_read_at_mapped(core->io, core->offset, bytes, core->blocksize);
 
 	rz_cmd_state_output_array_start(state);
-	for (ut32 i = 0; i + asm_bytes <= core->blocksize; i += asm_bytes) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut32 i = 0; i + asm_bytes <= core->blocksize && !rz_interrupt_is_breaked(core->intr); i += asm_bytes) {
 		ut64 number = rz_read_ble(bytes + i, big_endian, asm_bits);
 		switch (state->mode) {
 		case RZ_OUTPUT_MODE_QUIET:
@@ -3473,6 +3489,7 @@ RZ_IPI RzCmdStatus rz_cmd_disassemble_ropchain_handler(RzCore *core, int argc, c
 			break;
 		}
 	}
+	rz_interrupt_break_pop(core->intr);
 	free(bytes);
 	rz_cmd_state_output_array_end(state);
 
@@ -3581,7 +3598,8 @@ RZ_IPI RzCmdStatus rz_cmd_disassemble_recursively_no_function_handler(RzCore *co
 	int aop_size;
 
 	rz_cmd_state_output_array_start(state);
-	for (ut64 count = core->blocksize, offset = core->offset; count > 0; count--) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (ut64 count = core->blocksize, offset = core->offset; count > 0 && !rz_interrupt_is_breaked(core->intr); count--) {
 		rz_core_seek(core, offset, true);
 
 		rz_analysis_op_init(&aop);
@@ -3614,6 +3632,7 @@ RZ_IPI RzCmdStatus rz_cmd_disassemble_recursively_no_function_handler(RzCore *co
 		}
 		offset += aop_size;
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_cmd_state_output_array_end(state);
 
 	rz_core_seek(core, old_offset, true);
@@ -4811,6 +4830,7 @@ RZ_IPI RzCmdStatus rz_print_minus_handler(RzCore *core, int argc, const char **a
 		RZ_LOG_ERROR("Cannot find valid range for calculating the analysis information\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	bool use_color = rz_config_get_i(core->config, "scr.color");
 	switch (state->mode) {
 	case RZ_OUTPUT_MODE_JSON:
@@ -4819,7 +4839,7 @@ RZ_IPI RzCmdStatus rz_print_minus_handler(RzCore *core, int argc, const char **a
 		pj_kn(state->d.pj, "to", srange->to);
 		pj_ki(state->d.pj, "blocksize", srange->piece);
 		pj_ka(state->d.pj, "blocks");
-		for (size_t i = 0; i < rz_vector_len(&srange->as->blocks); i++) {
+		for (size_t i = 0; i < rz_vector_len(&srange->as->blocks) && !rz_interrupt_is_breaked(core->intr); i++) {
 			RzCoreAnalysisStatsItem *sitem = rz_vector_index_ptr(&srange->as->blocks, i);
 			analysis_stats_json_info(core, srange->as, sitem, i, state);
 		}
@@ -4828,7 +4848,7 @@ RZ_IPI RzCmdStatus rz_print_minus_handler(RzCore *core, int argc, const char **a
 		break;
 	case RZ_OUTPUT_MODE_STANDARD:
 		rz_cons_printf(core->cons, "0x%08" PFMT64x " [", srange->from);
-		for (size_t i = 0; i < rz_vector_len(&srange->as->blocks); i++) {
+		for (size_t i = 0; i < rz_vector_len(&srange->as->blocks) && !rz_interrupt_is_breaked(core->intr); i++) {
 			RzCoreAnalysisStatsItem *sitem = rz_vector_index_ptr(&srange->as->blocks, i);
 			analysis_stats_standard_info(core, srange, sitem, i, use_color);
 		}
@@ -4838,6 +4858,7 @@ RZ_IPI RzCmdStatus rz_print_minus_handler(RzCore *core, int argc, const char **a
 		rz_warn_if_reached();
 		break;
 	}
+	rz_interrupt_break_pop(core->intr);
 	analysis_stats_range_free(srange);
 	return RZ_CMD_STATUS_OK;
 }
@@ -4849,12 +4870,14 @@ RZ_IPI RzCmdStatus rz_print_minus_entropy_handler(RzCore *core, int argc, const 
 		RZ_LOG_ERROR("Cannot find valid range for calculating the analysis information\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	bool use_color = rz_config_get_i(core->config, "scr.color");
 	rz_cons_printf(core->cons, "0x%08" PFMT64x " [", srange->from);
-	for (size_t i = 0; i < rz_vector_len(&srange->as->blocks); i++) {
+	for (size_t i = 0; i < rz_vector_len(&srange->as->blocks) && !rz_interrupt_is_breaked(core->intr); i++) {
 		analysis_stats_entropy_info(core, srange->as, i, use_color);
 	}
 	rz_cons_printf(core->cons, "] 0x%08" PFMT64x "\n", srange->to);
+	rz_interrupt_break_pop(core->intr);
 	analysis_stats_range_free(srange);
 	return RZ_CMD_STATUS_OK;
 }
@@ -4870,10 +4893,12 @@ RZ_IPI RzCmdStatus rz_print_minus_table_handler(RzCore *core, int argc, const ch
 	rz_cmd_state_output_set_columnsf(state, "xddddddd", "offset", "flags", "funcs", "cmts", "syms", "str", "sigs", "imps");
 	state->d.t->showSum = true;
 	state->d.t->showFancy = true;
-	for (size_t i = 0; i < rz_vector_len(&srange->as->blocks); i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (size_t i = 0; i < rz_vector_len(&srange->as->blocks) && !rz_interrupt_is_breaked(core->intr); i++) {
 		RzCoreAnalysisStatsItem *sitem = rz_vector_index_ptr(&srange->as->blocks, i);
 		analysis_stats_table_info(core, srange->as, sitem, i, state);
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_cmd_state_output_array_end(state);
 	analysis_stats_range_free(srange);
 	return RZ_CMD_STATUS_OK;
@@ -5351,12 +5376,9 @@ static ut8 *analysis_histogram_data(RzCore *core, CoreBlockRange *brange, CoreAn
 		RZ_LOG_ERROR("core: Failed to allocate memory\n");
 		return NULL;
 	}
-	for (i = 0; i < brange->nblocks; i++) {
-		if (rz_interrupt_is_breaked(core->intr)) {
-			break;
-		}
+	for (i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 off = brange->from + (i + brange->skipblocks) * brange->blocksize;
-		for (j = 0; j < brange->blocksize; j++) {
+		for (j = 0; j < brange->blocksize && !rz_interrupt_is_breaked(core->intr); j++) {
 			if (hist_type == HISTOGRAM_ANALYSIS_BASIC_BLOCKS) {
 				RzAnalysisFunction *fcn = rz_analysis_get_fcn_in(core->analysis, off + j, 0);
 				if (fcn) {
@@ -5659,6 +5681,17 @@ static CoreBlockRange *parse_args_calculate_range(RzCore *core, int argc, const 
 	return brange;
 }
 
+/**
+ * \brief Ends the break scope in which the blocks of a histogram were measured
+ *
+ * \return Whether a SIGINT ended it. The blocks after it have no value then, so no chart must be drawn.
+ */
+static bool measuring_was_interrupted(RzCore *core) {
+	bool interrupted = rz_interrupt_is_breaked(core->intr);
+	rz_interrupt_break_pop(core->intr);
+	return interrupted;
+}
+
 static RzCmdStatus print_histogram_bytes(RzCore *core, int argc, const char **argv, bool vertical, bool isinteractive) {
 	CoreBlockRange *brange = parse_args_calculate_range(core, argc, argv);
 	if (!brange) {
@@ -5673,12 +5706,18 @@ static RzCmdStatus print_histogram_bytes(RzCore *core, int argc, const char **ar
 	// Sample one byte at the start of each block (not nblocks contiguous bytes
 	// from core->offset, which for blocksize > 1 rendered only the file's first
 	// bytes; #4431). Byte-by-byte keeps huge/sparse files cheap.
-	for (size_t i = 0; i < brange->nblocks; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (size_t i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 off = brange->from + (ut64)i * brange->blocksize;
 		if (!rz_io_read_at_mapped(core->io, off, &data[i], 1)) {
 			// Render an unreadable block as a zero sample.
 			data[i] = 0;
 		}
+	}
+	if (measuring_was_interrupted(core)) {
+		free(data);
+		free(brange);
+		return RZ_CMD_STATUS_OK;
 	}
 	if (isinteractive) {
 		RzHistogramOptions *opts = default_visual_opts(core, brange->from);
@@ -5757,12 +5796,19 @@ static RzCmdStatus print_histogram_metric(RzCore *core, int argc, const char **a
 		free(brange);
 		return RZ_CMD_STATUS_ERROR;
 	}
-	for (size_t i = 0; i < brange->nblocks; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (size_t i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
 		rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize);
 		fdata[i] = spec->fn(tmp, brange->blocksize);
 	}
 	free(tmp);
+	if (measuring_was_interrupted(core)) {
+		free(fdata);
+		free(data);
+		free(brange);
+		return RZ_CMD_STATUS_OK;
+	}
 	double vmin = spec->range_min;
 	double vmax = spec->range_max;
 	if (spec->autoscale) {
@@ -5850,7 +5896,7 @@ static bool print_rising_and_falling_entropy_table(RzCore *core, RzCmdStateOutpu
 	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_NUMBER, "index");
 	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_STRING, "edge_type");
 	rz_table_add_column(t, RZ_TABLE_COLUMN_TYPE_NUMBER, "entropy_value");
-	for (int i = 0; i < brange->nblocks; i++) {
+	for (int i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 off = brange->from + (brange->blocksize * (i));
 		if (!rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize))
 			return false;
@@ -5884,7 +5930,7 @@ static bool print_rising_and_falling_entropy_JSON(RzCore *core, RzCmdStateOutput
 	st8 lastEdge = 0;
 	PJ *pj = state->d.pj;
 	pj_a(pj);
-	for (int i = 0; i < brange->nblocks; i++) {
+	for (int i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 off = brange->from + (brange->blocksize * (i));
 		if (!rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize))
 			return false;
@@ -5932,7 +5978,7 @@ static bool print_rising_and_falling_entropy_quiet(RzCore *core, CoreBlockRange 
 	}
 	bool resetFlag = 1;
 	st8 lastEdge = 0;
-	for (int i = 0; i < brange->nblocks; i++) {
+	for (int i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 off = brange->from + (brange->blocksize * (i));
 		if (!rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize)) {
 			rz_strbuf_free(buf);
@@ -5974,7 +6020,7 @@ static bool print_rising_and_falling_entropy_standard(RzCore *core, CoreBlockRan
 	}
 	bool resetFlag = 1;
 	st8 lastEdge = 0;
-	for (int i = 0; i < brange->nblocks; i++) {
+	for (int i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 off = brange->from + (brange->blocksize * (i));
 		if (!rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize)) {
 			rz_strbuf_free(buf);
@@ -6016,7 +6062,7 @@ static bool print_rising_and_falling_entropy_long(RzCore *core, CoreBlockRange *
 	}
 	bool resetFlag = 1;
 	st8 lastEdge = 0;
-	for (int i = 0; i < brange->nblocks; i++) {
+	for (int i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 off = brange->from + (brange->blocksize * (i));
 		if (!rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize)) {
 			rz_strbuf_free(buf);
@@ -6081,51 +6127,32 @@ static RzCmdStatus print_rising_and_falling_entropy(RzCore *core, int argc, cons
 		free(brange);
 		return RZ_CMD_STATUS_ERROR;
 	}
+	bool is_read = false;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	switch (state->mode) {
 	case RZ_OUTPUT_MODE_TABLE:
-		if (!print_rising_and_falling_entropy_table(core, state, brange, tmp, fallingthreshold, risingthreshold)) {
-			free(tmp);
-			free(brange);
-			return RZ_CMD_STATUS_ERROR;
-		}
+		is_read = print_rising_and_falling_entropy_table(core, state, brange, tmp, fallingthreshold, risingthreshold);
 		break;
 	case RZ_OUTPUT_MODE_JSON:
-		if (!print_rising_and_falling_entropy_JSON(core, state, brange, tmp, fallingthreshold, risingthreshold)) {
-			free(tmp);
-			free(brange);
-			return RZ_CMD_STATUS_ERROR;
-		}
+		is_read = print_rising_and_falling_entropy_JSON(core, state, brange, tmp, fallingthreshold, risingthreshold);
 		break;
 	case RZ_OUTPUT_MODE_QUIET:
-		if (!print_rising_and_falling_entropy_quiet(core, brange, tmp, fallingthreshold, risingthreshold)) {
-			free(tmp);
-			free(brange);
-			return RZ_CMD_STATUS_ERROR;
-		}
+		is_read = print_rising_and_falling_entropy_quiet(core, brange, tmp, fallingthreshold, risingthreshold);
 		break;
 	case RZ_OUTPUT_MODE_STANDARD:
-		if (!print_rising_and_falling_entropy_standard(core, brange, tmp, fallingthreshold, risingthreshold)) {
-			free(tmp);
-			free(brange);
-			return RZ_CMD_STATUS_ERROR;
-		}
+		is_read = print_rising_and_falling_entropy_standard(core, brange, tmp, fallingthreshold, risingthreshold);
 		break;
 	case RZ_OUTPUT_MODE_LONG:
-		if (!print_rising_and_falling_entropy_long(core, brange, tmp, fallingthreshold, risingthreshold)) {
-			free(tmp);
-			free(brange);
-			return RZ_CMD_STATUS_ERROR;
-		}
+		is_read = print_rising_and_falling_entropy_long(core, brange, tmp, fallingthreshold, risingthreshold);
 		break;
 	default:
 		rz_warn_if_reached();
-		free(tmp);
-		free(brange);
-		return RZ_CMD_STATUS_ERROR;
+		break;
 	}
+	rz_interrupt_break_pop(core->intr);
 	free(tmp);
 	free(brange);
-	return RZ_CMD_STATUS_OK;
+	return is_read ? RZ_CMD_STATUS_OK : RZ_CMD_STATUS_ERROR;
 }
 
 RZ_IPI RzCmdStatus rz_print_equal_entropy_handler(RzCore *core, int argc, const char **argv) {
@@ -6214,15 +6241,21 @@ static RzCmdStatus print_histogram_marks(RzCore *core, int argc, const char **ar
 		RZ_LOG_ERROR("core: failed to malloc memory\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	for (size_t i = 0; i < brange->nblocks; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (size_t i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
-		for (size_t j = 0; j < brange->blocksize; j++) {
+		for (size_t j = 0; j < brange->blocksize && !rz_interrupt_is_breaked(core->intr); j++) {
 			if (rz_flag_get_at(core->flags, off + j, false)) {
 				data_array_increment_element(data, i);
 			}
 		}
 	}
 	free(tmp);
+	if (measuring_was_interrupted(core)) {
+		free(data);
+		free(brange);
+		return RZ_CMD_STATUS_OK;
+	}
 	if (isinteractive) {
 		RzHistogramOptions *opts = default_visual_opts(core, brange->from);
 		if (!opts) {
@@ -6277,7 +6310,8 @@ static RzCmdStatus print_histogram_0x00(RzCore *core, int argc, const char **arg
 		RZ_LOG_ERROR("core: failed to malloc memory\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	for (size_t i = 0; i < brange->nblocks; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (size_t i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		int k = 0;
 		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
 		rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize);
@@ -6289,6 +6323,11 @@ static RzCmdStatus print_histogram_0x00(RzCore *core, int argc, const char **arg
 		data[i] = RZ_MIN(UT8_MAX, (st64)256 * k / brange->blocksize);
 	}
 	free(tmp);
+	if (measuring_was_interrupted(core)) {
+		free(data);
+		free(brange);
+		return RZ_CMD_STATUS_OK;
+	}
 	if (isinteractive) {
 		RzHistogramOptions *opts = default_visual_opts(core, brange->from);
 		if (!opts) {
@@ -6344,7 +6383,8 @@ static RzCmdStatus print_histogram_0xff(RzCore *core, int argc, const char **arg
 		RZ_LOG_ERROR("core: failed to malloc memory\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	for (size_t i = 0; i < brange->nblocks; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (size_t i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		int k = 0;
 		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
 		rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize);
@@ -6356,6 +6396,11 @@ static RzCmdStatus print_histogram_0xff(RzCore *core, int argc, const char **arg
 		data[i] = RZ_MIN(UT8_MAX, (st64)256 * k / brange->blocksize);
 	}
 	free(tmp);
+	if (measuring_was_interrupted(core)) {
+		free(data);
+		free(brange);
+		return RZ_CMD_STATUS_OK;
+	}
 	if (isinteractive) {
 		RzHistogramOptions *opts = default_visual_opts(core, brange->from);
 		if (!opts) {
@@ -6411,7 +6456,8 @@ static RzCmdStatus print_histogram_printable(RzCore *core, int argc, const char 
 		RZ_LOG_ERROR("core: failed to malloc memory\n");
 		return RZ_CMD_STATUS_ERROR;
 	}
-	for (size_t i = 0; i < brange->nblocks; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (size_t i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		int k = 0;
 		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
 		rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize);
@@ -6423,6 +6469,11 @@ static RzCmdStatus print_histogram_printable(RzCore *core, int argc, const char 
 		data[i] = RZ_MIN(UT8_MAX, (st64)256 * k / brange->blocksize);
 	}
 	free(tmp);
+	if (measuring_was_interrupted(core)) {
+		free(data);
+		free(brange);
+		return RZ_CMD_STATUS_OK;
+	}
 	if (isinteractive) {
 		RzHistogramOptions *opts = default_visual_opts(core, brange->from);
 		if (!opts) {
@@ -6479,7 +6530,8 @@ static RzCmdStatus print_histogram_z(RzCore *core, int argc, const char **argv, 
 		return RZ_CMD_STATUS_ERROR;
 	}
 	size_t len = 0;
-	for (size_t i = 0; i < brange->nblocks; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (size_t i = 0; i < brange->nblocks && !rz_interrupt_is_breaked(core->intr); i++) {
 		int k = 0;
 		ut64 off = brange->from + (brange->blocksize * (i + brange->skipblocks));
 		rz_io_read_at_mapped(core->io, off, tmp, brange->blocksize);
@@ -6499,6 +6551,11 @@ static RzCmdStatus print_histogram_z(RzCore *core, int argc, const char **argv, 
 		data[i] = RZ_MIN(UT8_MAX, (st64)256 * k / brange->blocksize);
 	}
 	free(tmp);
+	if (measuring_was_interrupted(core)) {
+		free(data);
+		free(brange);
+		return RZ_CMD_STATUS_OK;
+	}
 	if (isinteractive) {
 		RzHistogramOptions *opts = default_visual_opts(core, brange->from);
 		if (!opts) {
@@ -6596,7 +6653,13 @@ static RzCmdStatus analysis_hist_handler(RzCore *core, int argc, const char **ar
 	if (!brange) {
 		return RZ_CMD_STATUS_ERROR;
 	}
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	ut8 *data = analysis_histogram_data(core, brange, hist_type);
+	if (measuring_was_interrupted(core)) {
+		free(data);
+		free(brange);
+		return RZ_CMD_STATUS_OK;
+	}
 	if (!data) {
 		free(brange);
 		RZ_LOG_ERROR("core: failed to access analyzed instructions for specified range");

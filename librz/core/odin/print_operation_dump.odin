@@ -188,7 +188,9 @@ print_operation_cells :: proc "contextless" (core: ^Core, data: []u8) {
 		columns -= 2
 	}
 	row_start, index := 0, 0
-	for count := 0; index < len(data); count += 1 {
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
+	for count := 0; index < len(data) && !util.rz_interrupt_is_breaked(core.intr); count += 1 {
 		is_row_start := index == 0
 		if index != 0 && columns > 0 && count % int(columns) == 0 {
 			cons.rz_cons_printf(core.cons, "  %llu\n", u64(index - row_start))

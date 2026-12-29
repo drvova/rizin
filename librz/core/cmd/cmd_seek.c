@@ -35,7 +35,8 @@ RZ_IPI int rz_core_seek_opcode_backward(RzCore *core, int numinstr, bool silent)
 	} else {
 		addr = core->offset;
 		const int mininstrsize = rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_MIN_OP_SIZE);
-		for (i = 0; i < numinstr; i++) {
+		rz_interrupt_break_push(core->intr, NULL, NULL);
+		for (i = 0; i < numinstr && !rz_interrupt_is_breaked(core->intr); i++) {
 			ut64 prev_addr = rz_core_prevop_addr_force(core, addr, 1);
 			if (prev_addr == UT64_MAX) {
 				prev_addr = addr - mininstrsize;
@@ -56,6 +57,7 @@ RZ_IPI int rz_core_seek_opcode_backward(RzCore *core, int numinstr, bool silent)
 			addr = prev_addr;
 			rz_asm_op_fini(&op);
 		}
+		rz_interrupt_break_pop(core->intr);
 	}
 	rz_core_seek_opt(core, addr, true, !silent);
 	val += ret;
@@ -68,7 +70,8 @@ RZ_IPI int rz_core_seek_opcode_forward(RzCore *core, int n, bool silent) {
 	if (!silent) {
 		rz_core_seek_mark(core);
 	}
-	for (val = i = 0; i < n; i++) {
+	rz_interrupt_break_push(core->intr, NULL, NULL);
+	for (val = i = 0; i < n && !rz_interrupt_is_breaked(core->intr); i++) {
 		RzAnalysisOp op = { 0 };
 		rz_analysis_op_init(&op);
 		ret = rz_analysis_op(core->analysis, &op, core->offset, rz_core_block_get(core),
@@ -80,6 +83,7 @@ RZ_IPI int rz_core_seek_opcode_forward(RzCore *core, int n, bool silent) {
 		rz_analysis_op_fini(&op);
 		val += ret;
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_core_seek_save(core);
 	return val;
 }

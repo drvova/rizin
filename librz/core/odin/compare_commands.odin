@@ -29,7 +29,9 @@ compare_words :: proc "contextless" (core: ^Core, addr1, addr2: u64, $T: typeid)
 	is_big_endian := bool(config.rz_config_get_b(core.config, "cfg.bigendian"))
 	palette := &core.cons.current.pal
 	reset: cstring = cons.ANSI_RESET if is_colored else ""
-	for i := 0; i < int(core.blocksize); i += WORD_SIZE {
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
+	for i := 0; i < int(core.blocksize) && !util.rz_interrupt_is_breaked(core.intr); i += WORD_SIZE {
 		words: [2]T
 		for addr, j in ([2]u64{addr1, addr2}) {
 			bytes: [WORD_SIZE]u8
@@ -239,6 +241,8 @@ rz_cmd_cmp_hex_diff_lines_handler :: proc "c" (core: ^Core, argc: c.int, argv: [
 
 @(private = "file")
 compare_disassembly :: proc "contextless" (core: ^Core, addr: u64, is_unified: c.bool) -> Command_Status {
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	comparisons := rz_core_cmp_disasm(core, core.offset, addr, core.blocksize)
 	ok := rz_core_cmp_disasm_print(core, comparisons, is_unified)
 	util.rz_list_free(comparisons)

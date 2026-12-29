@@ -17,7 +17,7 @@ import util "rz:util/odin"
 @(private = "file")
 OP_DETAILS :: arch.OP_MASK_ESIL | arch.OP_MASK_IL | arch.OP_MASK_OPEX | arch.OP_MASK_HINT
 
-// Decodes the instructions of some bytes one after the other.
+// Decodes the instructions of some bytes one after the other until a SIGINT arrives.
 @(private = "file")
 Op_Reader :: struct {
 	core:  ^Core,
@@ -42,7 +42,9 @@ read_op :: proc "contextless" (reader: ^Op_Reader) -> bool {
 	arch.rz_analysis_op_fini(&reader.op)
 	reader.data = reader.data[reader.size:]
 	reader.addr += u64(reader.size)
-	if len(reader.data) == 0 || (reader.limit != 0 && reader.count == reader.limit) {
+	if len(reader.data) == 0 ||
+	   (reader.limit != 0 && reader.count == reader.limit) ||
+	   util.rz_interrupt_is_breaked(reader.core.intr) {
 		return false
 	}
 	reader.count += 1
@@ -67,16 +69,22 @@ read_op :: proc "contextless" (reader: ^Op_Reader) -> bool {
 
 @(private = "file")
 print_total_size :: proc "contextless" (core: ^Core, data: []u8, limit: int) {
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	reader := op_reader(core, data, limit)
 	total := c.int(0)
 	for read_op(&reader) {
 		total += reader.op.size
 	}
-	cons.rz_cons_printf(core.cons, "%d\n", total)
+	if !util.rz_interrupt_is_breaked(core.intr) {
+		cons.rz_cons_printf(core.cons, "%d\n", total)
+	}
 }
 
 @(private = "file")
 print_descriptions :: proc "contextless" (core: ^Core, data: []u8, limit: int) {
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	reader := op_reader(core, data, limit)
 	for read_op(&reader) {
 		op: arch.Asm_Op
@@ -100,6 +108,8 @@ print_descriptions :: proc "contextless" (core: ^Core, data: []u8, limit: int) {
 
 @(private = "file")
 print_esil :: proc "contextless" (core: ^Core, data: []u8, limit: int) {
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	reader := op_reader(core, data, limit)
 	for read_op(&reader) {
 		esil := buffer_text(&reader.op.esil)
@@ -216,9 +226,11 @@ print_instructions_json :: proc "contextless" (core: ^Core, data: []u8, limit: i
 	if !rz_core_analysis_bytes(core, core.offset, raw_data(data), u64(len(data)), u64(limit), &iterator) {
 		return
 	}
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	util.pj_a(pj)
 	for item := (^Decoded_Bytes)(util.rz_iterator_next(&iterator));
-	    item != nil;
+	    item != nil && !util.rz_interrupt_is_breaked(core.intr);
 	    item = (^Decoded_Bytes)(util.rz_iterator_next(&iterator)) {
 		put_instruction(pj, item)
 	}
@@ -383,8 +395,10 @@ print_instructions :: proc "contextless" (core: ^Core, data: []u8, limit: int) {
 		return
 	}
 	printer := Field_Printer{core.cons, core.cons.current.pal.label if is_colored(core) else nil}
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for item := (^Decoded_Bytes)(util.rz_iterator_next(&iterator));
-	    item != nil;
+	    item != nil && !util.rz_interrupt_is_breaked(core.intr);
 	    item = (^Decoded_Bytes)(util.rz_iterator_next(&iterator)) {
 		print_instruction(printer, item)
 	}

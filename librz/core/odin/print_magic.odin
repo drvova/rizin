@@ -30,7 +30,9 @@ rz_cmd_print_magic_handler :: proc "c" (
 	argv: [^]cstring,
 	mode: Output_Mode,
 ) -> Command_Status {
+	util.rz_interrupt_break_push(core.intr, nil, nil)
 	hits := rz_core_search_magic(core, nil, argv[1] if argc > 1 else nil)
+	util.rz_interrupt_break_pop(core.intr)
 	if hits == nil {
 		report_error("Searching for magics failed.\n")
 		return .Error

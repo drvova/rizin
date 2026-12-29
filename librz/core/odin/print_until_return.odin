@@ -24,10 +24,10 @@ Path :: struct {
 	is_broken: bool,
 }
 
-// The result is released with rz_analysis_op_free().
+// A SIGINT ends the path. The result is released with rz_analysis_op_free().
 @(private = "file")
 next_path_op :: proc "contextless" (path: ^Path) -> (op: ^arch.Analysis_Op, addr: u64, ok: bool) {
-	if path.remaining <= 0 {
+	if path.remaining <= 0 || util.rz_interrupt_is_breaked(path.core.intr) {
 		return
 	}
 	addr = path.addr
@@ -150,6 +150,8 @@ rz_core_disasm_until_ret :: proc "c" (
 	if limit < 0 || (output == nil && bool(is_returned)) {
 		return false
 	}
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	path := Path {
 		core      = core,
 		addr      = addr,
@@ -198,6 +200,8 @@ rz_print_instr_until_handler :: proc "c" (
 		)
 		return .Wrong_Args
 	}
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	path := Path {
 		core      = core,
 		addr      = core.offset,
@@ -327,7 +331,9 @@ rz_cmd_disassemble_ropchain_handler :: proc "c" (
 	io.rz_io_read_at_mapped(core.io, core.offset, bytes, c.size_t(size))
 	is_big_endian := bool(config.rz_config_get_b(core.config, "cfg.bigendian"))
 	rz_cmd_state_output_array_start(state)
-	for i := 0; i + word_size <= size; i += word_size {
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
+	for i := 0; i + word_size <= size && !util.rz_interrupt_is_breaked(core.intr); i += word_size {
 		word := read_word(bytes[i:i + word_size], is_big_endian)
 		print_chain_word(core, core.offset + u64(i), word, word_size, int(limit), state)
 	}

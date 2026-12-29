@@ -261,8 +261,10 @@ RZ_API bool rz_core_il_step(RZ_NONNULL RzCore *core, ut64 n) {
 		.core = core,
 		.val = n
 	};
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	RzAnalysisILStepResult r = rz_analysis_il_vm_step_while(core->analysis, il_vm, rreg, core->cons,
 		step_cond_n, &ctx);
+	rz_interrupt_break_pop(core->intr);
 	return step_handle_result(core, r);
 }
 
@@ -302,6 +304,7 @@ static bool core_il_step_until(RZ_NONNULL RzCore *core, ut64 until, bool with_ev
 		.has_limit = max_steps > 0,
 	};
 	RzAnalysisILStepResult r;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	if (with_events) {
 		r = rz_analysis_il_vm_step_while_with_events(core->analysis, il_vm, rreg, core->cons,
 			step_cond_until, &ctx);
@@ -309,6 +312,7 @@ static bool core_il_step_until(RZ_NONNULL RzCore *core, ut64 until, bool with_ev
 		r = rz_analysis_il_vm_step_while(core->analysis, il_vm, rreg, core->cons,
 			step_cond_until, &ctx);
 	}
+	rz_interrupt_break_pop(core->intr);
 	if (!step_handle_result(core, r)) {
 		return false;
 	}
@@ -885,7 +889,11 @@ RZ_IPI void rz_core_il_cons_print(RZ_NONNULL RzCore *core, RZ_NONNULL RZ_BORROW 
 					    : NULL;
 
 	RzAnalysisOp *op = NULL;
+	rz_interrupt_break_push(core->intr, NULL, NULL);
 	rz_iterator_foreach(iter, op) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
 		if (!op->il_op) {
 			RZ_LOG_DEBUG("Empty IL at 0x%08" PFMT64x "...\n", op->addr);
 			break;
@@ -926,6 +934,7 @@ RZ_IPI void rz_core_il_cons_print(RZ_NONNULL RzCore *core, RZ_NONNULL RZ_BORROW 
 		}
 		rz_strbuf_fini(&sb);
 	}
+	rz_interrupt_break_pop(core->intr);
 	rz_analysis_il_vm_free(vm);
 	rz_il_validate_global_context_free(ctx);
 }

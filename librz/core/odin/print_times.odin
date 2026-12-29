@@ -45,7 +45,9 @@ print_dates :: proc "contextless" (core: ^Core, format: Time_Format) -> Command_
 		util.rz_log(#procedure, #file, #line, .Error, nil, "The block size is less than %d.\n", c.int(size))
 		return .Error
 	}
-	for ; len(block) >= size; block = block[size:] {
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
+	for ; len(block) >= size && !util.rz_interrupt_is_breaked(core.intr); block = block[size:] {
 		date := date_text(format, read_word(block[:size], is_big_endian), zone)
 		defer util.free(rawptr(date))
 		cons.rz_cons_printf(core.cons, "%s\n", date)
