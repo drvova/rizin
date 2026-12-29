@@ -365,9 +365,6 @@ define_label :: proc "contextless" (state: ^Assembler, info: ^Line, line: [^]u8)
 	// A ':' alone, which AVR operands can start with, is no label.
 	if line[1] != 0 {
 		address := state.a.pc
-		if alignment := u64(state.code.code_align); state.code.code_align > 1 {
-			address += alignment - address % alignment
-		}
 		value := util.rz_str_newf("0x%llx", c.ulonglong(address))
 		if value != nil {
 			util.ht_ss_insert(state.a.flags, cstring(line), value)
@@ -384,26 +381,6 @@ define_label :: proc "contextless" (state: ^Assembler, info: ^Line, line: [^]u8)
 	return colon[1:]
 }
 
-// Extend the instruction in the op from size to full_size bytes with instructions
-// without effect.
-@(private = "file")
-fill_with_nops :: proc "contextless" (state: ^Assembler, size, full_size: c.int) -> bool {
-	nop: Asm_Op
-	nop_size := rz_asm_assemble(state.a, &nop, "nop")
-	defer rz_asm_op_fini(&nop)
-	if nop_size <= 0 || (full_size - size) % nop_size != 0 {
-		return false
-	}
-	if util.rz_strbuf_length(&state.op.buf) != c.size_t(size) ||
-	   util.rz_strbuf_length(&nop.buf) != c.size_t(nop_size) {
-		return false
-	}
-	for _ in 0 ..< (full_size - size) / nop_size {
-		util.rz_strbuf_append_n(&state.op.buf, ([^]u8)(util.rz_strbuf_get(&nop.buf)), c.size_t(nop_size))
-	}
-	return true
-}
-
 // Update the size of the line, and extend the instruction in the op if its size must
 // not change any more. Returns the size, or 0 if it cannot be extended.
 @(private = "file")
@@ -415,7 +392,10 @@ settle_size :: proc "contextless" (state: ^Assembler, info: ^Line, size: c.int) 
 		info.shrunk = false
 	} else if size < info.size {
 		if info.regrown == MAX_REGROWN {
-			return info.size if fill_with_nops(state, size, info.size) else 0
+			extended :=
+				util.rz_strbuf_length(&state.op.buf) == c.size_t(size) &&
+				append_nops(state.a, &state.op.buf, info.size - size)
+			return info.size if extended else 0
 		}
 		info.shrunk = true
 	}
@@ -559,11 +539,64 @@ assemble_stage :: proc "contextless" (state: ^Assembler, lines: []Line, start: u
 	return true
 }
 
+// The settings which directives can change.
+@(private = "file")
+Mode :: struct {
+	plugin:                   ^Asm_Plugin,
+	cpu, features, platforms: cstring,
+	bits:                     c.int,
+	syntax:                   c.int,
+	big_endian:               c.int,
+}
+
+@(private = "file")
+save_mode :: proc "contextless" (a: ^Asm) -> Mode {
+	return {
+		plugin = a.cur,
+		cpu = util.rz_str_dup(a.cpu),
+		features = util.rz_str_dup(a.features),
+		platforms = util.rz_str_dup(a.platforms),
+		bits = a.bits,
+		syntax = a.syntax,
+		big_endian = a.big_endian,
+	}
+}
+
+@(private = "file")
+free_mode :: proc "contextless" (mode: ^Mode) {
+	util.free(rawptr(mode.cpu))
+	util.free(rawptr(mode.features))
+	util.free(rawptr(mode.platforms))
+}
+
+// Set the mode at the start of the source again, which the directives of the last
+// stage changed.
+@(private = "file")
+restore_mode :: proc "contextless" (a: ^Asm, mode: Mode) {
+	if a.cur != mode.plugin && mode.plugin != nil {
+		// rz_asm_use() would keep a plugin whose architecture has this name.
+		finish_asm_plugin(a)
+		a.cur = nil
+		rz_asm_use(a, mode.plugin.name)
+	}
+	rz_asm_set_cpu(a, mode.cpu)
+	rz_asm_set_features(a, mode.features)
+	rz_asm_set_platforms(a, mode.platforms)
+	a.bits = mode.bits
+	a.syntax = mode.syntax
+	a.big_endian = mode.big_endian
+}
+
 // Assemble all lines again until the addresses of the labels do not change any more.
 @(private = "file")
 assemble_lines :: proc "contextless" (state: ^Assembler, lines: []Line) -> bool {
 	start := state.a.pc
+	mode := save_mode(state.a)
+	defer free_mode(&mode)
 	for stage in 0 ..< MAX_STAGES {
+		if stage > 0 {
+			restore_mode(state.a, mode)
+		}
 		// The first stage does not know the names which are defined behind their use.
 		state.settled = stage > 0
 		if !assemble_stage(state, lines, start) {

@@ -1176,3 +1176,30 @@ EXPECT_ERR=<<EOF
 ERROR: Cannot assemble 'foo' at line 4
 EOF
 RUN
+
+NAME=rz-asm directives change the mode only behind them
+TOOL=rz-asm
+ARGS=-a x86 -b 32
+FILE=mov ax, 1;.bits 16;mov ax, 1;.arch arm;.bits 32;mov r0, r1
+EXPECT=<<EOF
+66b80100b801000100a0e1
+EOF
+RUN
+
+NAME=rz-asm align pads the code
+TOOL=rz-asm
+ARGS=-a x86 -b 32
+FILE=a:;jmp b;.align 8;b:;.align 8;jmp a;.byte 1;.align 4;c:;jmp c
+EXPECT=<<EOF
+eb06909090909090ebf60190ebfe
+EOF
+RUN
+
+NAME=rz-asm align with zeros if no instruction fits
+TOOL=rz-asm
+ARGS=-a arm -b 32
+FILE=.byte 1;.align 4;mov r0, r1
+EXPECT=<<EOF
+010000000100a0e1
+EOF
+RUN

@@ -116,9 +116,40 @@ static void parseHeap(RzParse *p, RzStrBuf *s) {
 }
 
 /* pseudo.c - private api */
-static int rz_asm_pseudo_align(RzAsmCode *acode, const char *input) {
-	acode->code_align = rz_num_math(NULL, input);
-	return 0;
+/**
+ * \brief Append \p size bytes of instructions without effect to \p buf, if their size divides \p size
+ */
+static bool append_nops(const RzAsm *a, RzStrBuf *buf, int size) {
+	RzAsmOp nop = { 0 };
+	rz_asm_op_init(&nop);
+	const int nop_size = rz_asm_assemble(a, &nop, "nop");
+	const bool fits = nop_size > 0 && size % nop_size == 0 && rz_strbuf_length(&nop.buf) == nop_size;
+	for (; fits && size > 0; size -= nop_size) {
+		rz_strbuf_append_n(buf, rz_strbuf_get(&nop.buf), nop_size);
+	}
+	rz_asm_op_fini(&nop);
+	return fits;
+}
+
+/**
+ * \brief Set the bytes of \p op to the padding up to the next multiple of the number in \p input
+ *
+ * These are instructions without effect, or zeros if none fit.
+ */
+static int rz_asm_pseudo_align(const RzAsm *a, RzAsmCode *acode, RzAsmOp *op, const char *input) {
+	const ut64 alignment = rz_num_math(NULL, input);
+	if (alignment > ST32_MAX) {
+		return -1;
+	}
+	acode->code_align = (int)alignment;
+	const int size = alignment > 1 ? (int)((alignment - a->pc % alignment) % alignment) : 0;
+	rz_strbuf_fini(&op->buf);
+	rz_strbuf_init(&op->buf);
+	// The bytes behind the ones of the op are zeros.
+	if (size) {
+		append_nops(a, &op->buf, size);
+	}
+	return size;
 }
 
 /**
@@ -1185,20 +1216,39 @@ typedef struct {
 	bool shrunk;
 } AsmLine;
 
+/// The settings which directives can change.
+typedef struct {
+	RzAsmPlugin *plugin;
+	char *cpu;
+	char *features;
+	char *platforms;
+	int bits;
+	int syntax;
+	int big_endian;
+} AsmMode;
+
+static void mode_fini(AsmMode *mode) {
+	free(mode->cpu);
+	free(mode->features);
+	free(mode->platforms);
+}
+
 /**
- * \brief Extend the instruction in \p op from \p size to \p full_size bytes with instructions without effect
+ * \brief Set the mode at the start of the source again, which the directives of the last stage changed
  */
-static bool fill_with_nops(RzAsm *a, RzAsmOp *op, int size, int full_size) {
-	RzAsmOp nop = { 0 };
-	rz_asm_op_init(&nop);
-	const int nop_size = rz_asm_assemble(a, &nop, "nop");
-	const bool fits = nop_size > 0 && (full_size - size) % nop_size == 0 &&
-		rz_strbuf_length(&op->buf) == size && rz_strbuf_length(&nop.buf) == nop_size;
-	for (; fits && size < full_size; size += nop_size) {
-		rz_strbuf_append_n(&op->buf, rz_strbuf_get(&nop.buf), nop_size);
+static void restore_mode(RzAsm *a, const AsmMode *mode) {
+	if (a->cur != mode->plugin && mode->plugin) {
+		// rz_asm_use() would keep a plugin whose architecture has this name.
+		plugin_fini(a);
+		a->cur = NULL;
+		rz_asm_use(a, mode->plugin->name);
 	}
-	rz_asm_op_fini(&nop);
-	return fits;
+	rz_asm_set_cpu(a, mode->cpu);
+	rz_asm_set_features(a, mode->features);
+	rz_asm_set_platforms(a, mode->platforms);
+	a->bits = mode->bits;
+	a->syntax = mode->syntax;
+	a->big_endian = mode->big_endian;
 }
 
 /**
@@ -1211,7 +1261,8 @@ static int settle_size(RzAsm *a, RzAsmOp *op, AsmLine *line, int size) {
 		line->shrunk = false;
 	} else if (size < line->size) {
 		if (line->regrown == MAX_REGROWN) {
-			return fill_with_nops(a, op, size, line->size) ? line->size : 0;
+			const bool extended = rz_strbuf_length(&op->buf) == size && append_nops(a, &op->buf, line->size - size);
+			return extended ? line->size : 0;
 		}
 		line->shrunk = true;
 	}
@@ -1234,6 +1285,7 @@ RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *assembly) {
 	char *lbuf = NULL, *ptr2, *ptr = NULL, *ptr_start = NULL;
 	RzAsmCode *acode = NULL;
 	RzAsmOp op = { 0 };
+	AsmMode mode = { 0 };
 	ut64 off, pc;
 
 	char *buf_token = NULL;
@@ -1323,6 +1375,15 @@ RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *assembly) {
 		goto fail;
 	}
 	pc = a->pc;
+	mode = (AsmMode){
+		.plugin = a->cur,
+		.cpu = rz_str_dup(a->cpu),
+		.features = rz_str_dup(a->features),
+		.platforms = rz_str_dup(a->platforms),
+		.bits = a->bits,
+		.syntax = a->syntax,
+		.big_endian = a->big_endian,
+	};
 	bool inComment = false;
 	// The first stage does not know the names which are defined behind their use.
 	bool settled = false;
@@ -1338,6 +1399,9 @@ RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *assembly) {
 		acode->len = 0;
 		inComment = false;
 		rz_asm_set_pc(a, pc);
+		if (stage > 0) {
+			restore_mode(a, &mode);
+		}
 		for (idx = ret = i = 0; i <= ctr; i++, idx += ret) {
 			rz_asm_set_pc(a, a->pc + ret);
 			ret = 0;
@@ -1409,9 +1473,6 @@ RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *assembly) {
 						*ptr = 0;
 						char *p = rz_str_dup(ptr_start);
 						*ptr = ':';
-						if (acode->code_align > 1) {
-							off += (acode->code_align - (off % acode->code_align));
-						}
 						char *food = rz_str_newf("0x%" PFMT64x, off);
 						ht_ss_insert(a->flags, ptr_start, food);
 						asm_equ_index_set(&equs, p, food);
@@ -1450,7 +1511,7 @@ RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *assembly) {
 				} else if (!strncmp(ptr, ".ascii", 6)) {
 					ret = rz_asm_pseudo_string(&op, directive_arg(ptr, 6), 0);
 				} else if (!strncmp(ptr, ".align", 6)) {
-					ret = rz_asm_pseudo_align(acode, directive_arg(ptr, 6));
+					ret = rz_asm_pseudo_align(a, acode, &op, directive_arg(ptr, 6));
 				} else if (!strncmp(ptr, ".arm", 4)) {
 					rz_asm_use(a, "arm");
 					rz_asm_set_bits(a, 32);
@@ -1573,6 +1634,7 @@ RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *assembly) {
 	memset(acode->bytes + acode->len, 0, capacity - acode->len);
 	asm_equ_index_fini(&equs);
 	free(lines);
+	mode_fini(&mode);
 	rz_asm_op_fini(&op);
 	free(lbuf);
 	free(tokens);
@@ -1583,6 +1645,7 @@ fail:
 		asm_equ_index_fini(&equs);
 	}
 	free(lines);
+	mode_fini(&mode);
 	free(lbuf);
 	free(tokens);
 	return rz_asm_code_free(acode);
