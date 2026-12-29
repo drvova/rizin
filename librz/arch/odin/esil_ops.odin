@@ -598,7 +598,7 @@ assign_packed :: proc "contextless" (esil: ^Esil, name, source: cstring) -> bool
 	buffer: [32]c.char
 	return(
 		rz_analysis_esil_reg_write(esil, half_name(&buffer, name, "l"), low) != 0 &&
-		rz_analysis_esil_reg_write(esil, half_name(&buffer, name, "h"), high) != 0 
+		rz_analysis_esil_reg_write(esil, half_name(&buffer, name, "h"), high) != 0
 	)
 }
 
