@@ -315,7 +315,7 @@ static bool test_debug_gdb_not_connected(void) {
 	mu_assert_true(rz_debug_use(dbg, "gdb"), "use");
 	ut8 data[64] = { 0 };
 	RzBreakpointItem item = { .addr = 0x5678, .size = 1, .perm = RZ_PERM_X };
-	mu_assert_false(dbg->cur->attach(dbg, 1), "attach");
+	mu_assert_eq(dbg->cur->attach(dbg, 1), -1, "attach");
 	mu_assert_false(dbg->cur->step(dbg), "step");
 	mu_assert_eq(dbg->cur->reg_read(dbg, RZ_REG_TYPE_GPR, data, sizeof(data)), -1, "read registers");
 	mu_assert_true(rz_reg_set_profile_string(dbg->reg, "=PC\trip\ngpr\trip\t8\t0\t0\n"), "set profile");

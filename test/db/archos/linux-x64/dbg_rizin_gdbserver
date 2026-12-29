@@ -59,3 +59,25 @@ Hg7fffffff E01
 OK 0100000000000000
 EOF
 RUN
+
+NAME=Rg: write registers with rizin as client
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py gdb-client
+EOF
+EXPECT=<<EOF
+rbp = 0x1122334455667788
+eflags = 0x00000246
+xmm3 = 0x00000000000000001122334455667788
+st0 = 0x00001122334455667788
+ERROR: No such register or register type: "nosuch"
+ERROR: Failed to write registers.
+rbp = 0x1122334455667788
+eflags = 0x00000246
+xmm3 = 0x00000000000000001122334455667788
+st0 = 0x00001122334455667788
+ERROR: No such register or register type: "nosuch"
+ERROR: Failed to write registers.
+EOF
+RUN
