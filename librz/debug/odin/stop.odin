@@ -204,9 +204,6 @@ stop_at_breakpoint :: proc "contextless" (
 	ok: bool,
 ) {
 	pc := pc
-	if debug.trace.enabled != 0 {
-		rz_debug_trace_pc(debug, pc)
-	}
 	// The breakpoints must not be visible for an analysis while stopped.
 	rz_debug_bp_update(debug)
 	if rz_bp_restore(debug.bp, false) == 0 {

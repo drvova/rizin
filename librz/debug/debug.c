@@ -75,11 +75,6 @@ static int rz_debug_bp_hit(RzDebug *dbg, RzRegItem *pc_ri, ut64 pc, RzBreakpoint
 	/* initialize the output parameter */
 	*pb = NULL;
 
-	/* if we are tracing, update the tracing data */
-	if (dbg->trace->enabled) {
-		rz_debug_trace_pc(dbg, pc);
-	}
-
 	/* remove all sw breakpoints for now. we'll set them back in stage 2
 	 *
 	 * this is necessary because while stopped we don't want any breakpoints in
@@ -1007,6 +1002,12 @@ RZ_API int rz_debug_step_hard(RzDebug *dbg, RzBreakpointItem **pb) {
 	return true;
 }
 
+static void trace_next_instruction(RzDebug *dbg) {
+	if (dbg->trace->enabled) {
+		rz_debug_trace_pc(dbg, rz_debug_reg_get_by_role(dbg, RZ_REG_NAME_PC));
+	}
+}
+
 RZ_API int rz_debug_step(RzDebug *dbg, int steps) {
 	RzBreakpointItem *bp = NULL;
 	int ret, steps_taken = 0;
@@ -1042,6 +1043,10 @@ RZ_API int rz_debug_step(RzDebug *dbg, int steps) {
 			}
 		}
 
+		// Otherwise this is a part of a step that is already traced
+		if (dbg->recoil_mode != RZ_DBG_RECOIL_STEP) {
+			trace_next_instruction(dbg);
+		}
 		if (dbg->swstep) {
 			ret = rz_debug_step_soft(dbg);
 		} else {
@@ -1121,6 +1126,7 @@ RZ_API int rz_debug_step_over(RzDebug *dbg, int steps) {
 				dbg->session->maxcnum++;
 				rz_debug_trace_ins_before(dbg);
 			}
+			trace_next_instruction(dbg);
 			if (!dbg->cur->step_over(dbg)) {
 				return steps_taken;
 			}
@@ -1159,6 +1165,11 @@ RZ_API int rz_debug_step_over(RzDebug *dbg, int steps) {
 			// Use op.fail here instead of pc+op.size to enforce analysis backends to fill in this field
 			ins_size = op.fail;
 		}
+		const bool is_repeated = op.prefix & (RZ_ANALYSIS_OP_PREFIX_REP | RZ_ANALYSIS_OP_PREFIX_REPNE | RZ_ANALYSIS_OP_PREFIX_LOCK);
+		if ((isStepOverable(op.type) || is_repeated) && !dbg->reason.bp_addr) {
+			// All other instructions are executed by rz_debug_step(), which traces them
+			trace_next_instruction(dbg);
+		}
 		// Skip over all the subroutine calls
 		if (isStepOverable(op.type)) {
 			if (!debug_continue_until(dbg, ins_size, true, true)) {
@@ -1166,7 +1177,7 @@ RZ_API int rz_debug_step_over(RzDebug *dbg, int steps) {
 				eprintf("Could not step over call @ 0x%" PFMT64x "\n", pc);
 				return steps_taken;
 			}
-		} else if ((op.prefix & (RZ_ANALYSIS_OP_PREFIX_REP | RZ_ANALYSIS_OP_PREFIX_REPNE | RZ_ANALYSIS_OP_PREFIX_LOCK))) {
+		} else if (is_repeated) {
 			// eprintf ("REP: skip to next instruction...\n");
 			if (!debug_continue_until(dbg, ins_size, true, true)) {
 				eprintf("step over failed over rep\n");

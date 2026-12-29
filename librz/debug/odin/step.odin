@@ -246,6 +246,13 @@ is_recording :: proc "contextless" (debug: ^Debug) -> bool {
 	return debug.session != nil && debug.recoil_mode == .None
 }
 
+@(private = "file")
+trace_next_instruction :: proc "contextless" (debug: ^Debug) {
+	if debug.trace.enabled != 0 {
+		rz_debug_trace_pc(debug, rz_debug_reg_get_by_role(debug, ROLE_PC))
+	}
+}
+
 // Returns the number of steps that were taken, which is less on failure. In the
 // past of a session, the steps are taken from its record.
 @(export)
@@ -269,6 +276,10 @@ rz_debug_step :: proc "c" (debug: ^Debug, steps: c.int) -> c.int {
 			if !rz_debug_trace_ins_before(debug) {
 				util.rz_log(#procedure, #file, #line, .Error, nil, "debug: trace insert before has failed\n")
 			}
+		}
+		// Otherwise this is a part of a step that is already traced.
+		if debug.recoil_mode != .Step {
+			trace_next_instruction(debug)
 		}
 		result := rz_debug_step_soft(debug) if debug.swstep else rz_debug_step_hard(debug, &hit)
 		if result == 0 {
@@ -352,6 +363,7 @@ step_over_with_plugin :: proc "contextless" (debug: ^Debug, steps: c.int) -> c.i
 			debug.session.maxcnum += 1
 			rz_debug_trace_ins_before(debug)
 		}
+		trace_next_instruction(debug)
 		if !debug.cur.step_over(debug) {
 			return i
 		}
@@ -366,15 +378,24 @@ step_over_with_plugin :: proc "contextless" (debug: ^Debug, steps: c.int) -> c.i
 step_over_op :: proc "contextless" (debug: ^Debug, op: ^Analysis_Op, pc: u64) -> bool {
 	// Some analysis plugins only set the size, and others only the address.
 	next := op.fail if op.fail != max(u64) else pc + u64(op.size)
+	is_repeated := op.prefix & (OP_PREFIX_REP | OP_PREFIX_REPNE | OP_PREFIX_LOCK) != 0
+	is_call: bool
 	switch op.type & OP_TYPE_MASK {
 	case OP_TYPE_SWI, OP_TYPE_CALL, OP_TYPE_UCALL:
+		is_call = true
+	}
+	if (is_call || is_repeated) && debug.reason.bp_addr == 0 {
+		// All other instructions are executed by rz_debug_step(), which traces them.
+		trace_next_instruction(debug)
+	}
+	if is_call {
 		if !continue_until(debug, next, stops_at_breakpoints = true, leaves = true) {
 			libc.fprintf(libc.stderr, "Could not step over call @ 0x%llx\n", c.ulonglong(pc))
 			return false
 		}
 		return true
 	}
-	if op.prefix & (OP_PREFIX_REP | OP_PREFIX_REPNE | OP_PREFIX_LOCK) != 0 {
+	if is_repeated {
 		if !continue_until(debug, next, stops_at_breakpoints = true, leaves = true) {
 			libc.fprintf(libc.stderr, "step over failed over rep\n")
 			return false
