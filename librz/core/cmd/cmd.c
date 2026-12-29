@@ -2789,7 +2789,12 @@ DEFINE_HANDLE_TS_FCN_AND_SYMBOL(grep_stmt) {
 	}
 	bool is_pipe = state->core->is_pipe;
 	state->core->is_pipe = true;
+	// macros, scripts, iterators and some handlers flush their output before the filter is known
+	RzCons *cons = state->core->cons;
+	const bool noflush = cons->context->noflush;
+	rz_cons_set_flush(cons, false);
 	RzCmdStatus res = handle_ts_stmt(state, command);
+	rz_cons_set_flush(cons, !noflush);
 	state->core->is_pipe = is_pipe;
 	RZ_LOG_DEBUG("grep_stmt specifier: '%s'\n", arg_str);
 	RzStrBuf *sb = rz_strbuf_new(arg_str);

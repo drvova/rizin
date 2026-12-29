@@ -145,7 +145,11 @@ grep_output :: proc "contextless" (state: ^Shell_State, node: TS_Node) -> Comman
 	defer util.free(rawptr(specifier))
 	was_pipe := core.is_pipe
 	core.is_pipe = true
+	// Macros, scripts, iterators and some handlers flush their output before the filter is known.
+	was_flushing := !core.cons.current.noflush
+	cons.rz_cons_set_flush(core.cons, false)
 	status := run_statement(state, types.child_by_field(node, "command"))
+	cons.rz_cons_set_flush(core.cons, was_flushing)
 	core.is_pipe = was_pipe
 
 	filter := util.rz_str_newf("~%s", specifier)

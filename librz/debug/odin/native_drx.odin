@@ -7,6 +7,7 @@ package rz_debug
 
 import "core:c"
 import "core:c/libc"
+import cons "rz:cons/odin"
 import reg "rz:reg/odin"
 import util "rz:util/odin"
 
@@ -87,14 +88,15 @@ find_breakpoint :: proc "contextless" (registers: ^Registers, addr: u64) -> c.in
 }
 
 @(private = "file")
-print_breakpoints :: proc "contextless" (registers: ^Registers) {
+print_breakpoints :: proc "contextless" (console: ^cons.Cons, registers: ^Registers) {
 	control := registers[CONTROL]
 	access_names := "xwir"
 	for register in debug_registers {
 		i := register.index
 		enabled := control >> (uint(i) * 2) & 3
 		field := control >> (16 + uint(i) * 4) & 0xf
-		libc.printf(
+		cons.rz_cons_printf(
+			console,
 			"%c dr%d %c%c 0x%08llx %d\n",
 			c.int('*' if enabled != 0 else '-'),
 			c.int(i),
@@ -115,7 +117,7 @@ native_drx :: proc "c" (debug: ^Debug, index: c.int, addr: u64, size, rwx, globa
 	result := c.int(0)
 	switch operation {
 	case DRX_LIST:
-		print_breakpoints(&registers)
+		print_breakpoints(debug.cons, &registers)
 	case DRX_GET_BP:
 		result = find_breakpoint(&registers, addr)
 	case DRX_REMOVE_BP:

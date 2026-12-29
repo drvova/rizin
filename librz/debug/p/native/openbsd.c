@@ -489,7 +489,7 @@ static int rz_debug_native_drx(RzDebug *dbg, int n, ut64 addr, int sz, int rwx, 
 
 	switch (api_type) {
 	case DRX_API_LIST:
-		drx_list(regs);
+		drx_list(dbg->cons, regs);
 		retval = false;
 		break;
 	case DRX_API_GET_BP:
