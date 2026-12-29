@@ -236,15 +236,13 @@ list_threads :: proc "contextless" (core: ^Core, output: []u8) -> c.int {
 	return 0
 }
 
-// Selects a thread of the program, so that a client is told if it does not exist.
+// Selects a thread of the program, so that a client is told if it does not exist. Any
+// thread is accepted if the debugger can not list them.
 @(private = "file")
 select_thread :: proc "contextless" (dbg: ^debug.Debug, tid: c.int) -> bool {
-	if dbg.cur.threads == nil {
-		return false
-	}
-	threads := dbg.cur.threads(dbg, dbg.pid)
+	threads := dbg.cur.threads(dbg, dbg.pid) if dbg.cur != nil && dbg.cur.threads != nil else nil
 	if threads == nil {
-		return false
+		return bool(debug.rz_debug_select(dbg, dbg.pid, tid))
 	}
 	defer util.rz_list_free(threads)
 	for node := threads.head; node != nil; node = node.next {

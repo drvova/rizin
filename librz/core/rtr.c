@@ -229,9 +229,14 @@ static int write_all_registers(libgdbr_t *g, RzReg *reg, bool big_endian, char *
 
 /**
  * Select a thread of the program, so that a client is told if it does not exist
+ *
+ * Any thread is accepted if the debugger can not list them.
  */
 static bool select_thread(RzDebug *dbg, int tid) {
-	RzList *threads = dbg->cur->threads ? dbg->cur->threads(dbg, dbg->pid) : NULL;
+	RzList *threads = dbg->cur && dbg->cur->threads ? dbg->cur->threads(dbg, dbg->pid) : NULL;
+	if (!threads) {
+		return rz_debug_select(dbg, dbg->pid, tid);
+	}
 	bool found = false;
 	RzListIter *iter;
 	RzDebugPid *thread;
