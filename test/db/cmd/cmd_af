@@ -909,9 +909,9 @@ e asm.arch=x86
 e asm.bits=64
 wx c3 @ 0x10
 wx c3 @ 0x20
-f sym.b @ 0x20
 af @ 0x10
 afn sym.b @ 0x10
+f sym.b @ 0x20
 af @ 0x20
 afl
 fl~sym
