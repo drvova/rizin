@@ -1,5 +1,4 @@
 
-# undefined behaviour somehow
 NAME=create mach0 x86-64
 FILE==
 CMDS=<<EOF
