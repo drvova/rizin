@@ -10,14 +10,14 @@ import "core:c/libc"
 import syscall "rz:syscall/odin"
 import util "rz:util/odin"
 
-// All lines are assembled this often, because the addresses of labels depend on
-// the sizes of the instructions, which depend on these addresses. Only the last
-// stage writes the bytes, and errors in the ones before are ignored.
+// The sizes of the instructions depend on the addresses of the labels, which depend on
+// these sizes. An instruction which got longer again this often keeps its size, because
+// some programs have no solution with the shortest instructions.
 @(private = "file")
-STAGE_COUNT :: 5
-// These stages are only needed if there are labels.
+MAX_REGROWN :: 8
+// Each stage can shorten only one of a chain of jumps.
 @(private = "file")
-LABEL_STAGE_COUNT :: 2
+MAX_STAGES :: 8192
 
 @(private = "file")
 Assemble :: type_of(Asm_Plugin{}.assemble)
@@ -244,10 +244,10 @@ prepare_source :: proc "contextless" (a: ^Asm, source: cstring) -> [^]u8 {
 	return text
 }
 
-// Cut text at each line end and ';'. Returns the number of lines, whose starts
-// are in the result, or nil if there is not enough memory.
+// Cut text at each line end and ';'. Returns the lines and their number, or nil if
+// there is not enough memory.
 @(private = "file")
-split_lines :: proc "contextless" (text: [^]u8) -> (lines: [^][^]u8, count: int) {
+split_lines :: proc "contextless" (text: [^]u8) -> (lines: [^]Line, count: int) {
 	SEPARATORS :: ";\n\r"
 	count = 1
 	for index := 0; text[index] != 0; index += 1 {
@@ -256,13 +256,13 @@ split_lines :: proc "contextless" (text: [^]u8) -> (lines: [^][^]u8, count: int)
 			count += 1
 		}
 	}
-	lines = ([^][^]u8)(util.malloc(c.size_t(count) * size_of([^]u8)))
+	lines = ([^]Line)(util.calloc(c.size_t(count), size_of(Line)))
 	if lines == nil {
 		return nil, 0
 	}
 	line := text
 	for index in 0 ..< count {
-		lines[index] = line
+		lines[index].text = line
 		line = line[libc.strcspn(cstring(line), SEPARATORS):]
 		if index + 1 < count {
 			line[0] = 0
@@ -312,15 +312,37 @@ cut_comment :: proc "contextless" (line: [^]u8) {
 	hash[0] = 0
 }
 
-// The bytes, equs and offsets of the source which is assembled.
+// What the last stage found out about a line.
+@(private = "file")
+Line :: struct {
+	text:    [^]u8,
+	// The address of the label.
+	label:   u64,
+	// The size of the instruction or the directive.
+	size:    c.int,
+	// The number of times it got longer after it had got shorter.
+	regrown: u8,
+	shrunk:  bool,
+}
+
+// The state of the source which is assembled.
 @(private = "file")
 Assembler :: struct {
-	a:           ^Asm,
-	code:        ^Asm_Code,
+	a:             ^Asm,
+	code:          ^Asm_Code,
+	equs:          Equ_Index,
+	// The size of the memory for the bytes of the code.
+	capacity:      int,
 	// The bytes of the last instruction or directive.
-	op:          Asm_Op,
-	has_labels:  bool,
-	line_number: c.int,
+	op:            Asm_Op,
+	has_labels:    bool,
+	line_number:   c.int,
+	// This stage changed no address of a label.
+	settled:       bool,
+	// The first instruction with an error, which may be only one until the labels
+	// are known.
+	failed:        [^]u8,
+	failed_number: c.int,
 }
 
 @(private = "file")
@@ -328,12 +350,14 @@ Line_Status :: enum {
 	// The line has no bytes.
 	Empty,
 	Assembled,
+	// The instruction has an error.
+	Invalid,
 	Failed,
 }
 
 // If line starts with a label, add it, and return the text after it.
 @(private = "file")
-define_label :: proc "contextless" (state: ^Assembler, line: [^]u8) -> [^]u8 {
+define_label :: proc "contextless" (state: ^Assembler, info: ^Line, line: [^]u8) -> [^]u8 {
 	colon := ([^]u8)(libc.strchr(cstring(line), ':'))
 	if colon == nil || libc.strchr(cstring(line), ' ') != nil {
 		return line
@@ -348,21 +372,63 @@ define_label :: proc "contextless" (state: ^Assembler, line: [^]u8) -> [^]u8 {
 		if value != nil {
 			util.ht_ss_insert(state.a.flags, cstring(line), value)
 			colon[0] = 0
-			rz_asm_code_set_equ(state.code, cstring(line), value)
+			equ_index_set(&state.equs, cstring(line), value)
 			colon[0] = ':'
 			util.free(rawptr(value))
+		}
+		if info.label != address {
+			info.label = address
+			state.settled = false
 		}
 	}
 	return colon[1:]
 }
 
-// Assemble one line. size is added to the address and to the number of bytes,
-// even if it is the negative error of a plugin.
+// Extend the instruction in the op from size to full_size bytes with instructions
+// without effect.
+@(private = "file")
+fill_with_nops :: proc "contextless" (state: ^Assembler, size, full_size: c.int) -> bool {
+	nop: Asm_Op
+	nop_size := rz_asm_assemble(state.a, &nop, "nop")
+	defer rz_asm_op_fini(&nop)
+	if nop_size <= 0 || (full_size - size) % nop_size != 0 {
+		return false
+	}
+	if util.rz_strbuf_length(&state.op.buf) != c.size_t(size) ||
+	   util.rz_strbuf_length(&nop.buf) != c.size_t(nop_size) {
+		return false
+	}
+	for _ in 0 ..< (full_size - size) / nop_size {
+		util.rz_strbuf_append_n(&state.op.buf, ([^]u8)(util.rz_strbuf_get(&nop.buf)), c.size_t(nop_size))
+	}
+	return true
+}
+
+// Update the size of the line, and extend the instruction in the op if its size must
+// not change any more. Returns the size, or 0 if it cannot be extended.
+@(private = "file")
+settle_size :: proc "contextless" (state: ^Assembler, info: ^Line, size: c.int) -> c.int {
+	if size > info.size {
+		if info.shrunk && info.regrown < MAX_REGROWN {
+			info.regrown += 1
+		}
+		info.shrunk = false
+	} else if size < info.size {
+		if info.regrown == MAX_REGROWN {
+			return info.size if fill_with_nops(state, size, info.size) else 0
+		}
+		info.shrunk = true
+	}
+	info.size = size
+	return size
+}
+
+// Assemble one line. size is added to the address and to the number of bytes.
 @(private = "file")
 assemble_line :: proc "contextless" (
 	state: ^Assembler,
+	info: ^Line,
 	line: [^]u8,
-	is_last_stage: bool,
 ) -> (
 	size: c.int,
 	status: Line_Status,
@@ -374,7 +440,7 @@ assemble_line :: proc "contextless" (
 	}
 	state.line_number += 1
 	if state.has_labels {
-		line = define_label(state, line)
+		line = define_label(state, info, line)
 		if line[0] == 0 {
 			return 0, .Empty
 		}
@@ -385,7 +451,7 @@ assemble_line :: proc "contextless" (
 	}
 	if line[0] == '.' {
 		ok: bool
-		size, ok = asm_directive(state.a, state.code, &state.op, line)
+		size, ok = asm_directive(state.a, &state.equs, &state.op, line)
 		if !ok {
 			return 0, .Failed
 		}
@@ -408,25 +474,20 @@ assemble_line :: proc "contextless" (
 	}
 	rz_asm_op_fini(&state.op)
 	state.op = {}
-	if state.code.equs != nil {
-		text := rz_asm_code_equ_replace(state.code, util.rz_str_dup(cstring(line)))
-		size = rz_asm_assemble(state.a, &state.op, text)
-		util.free(rawptr(text))
-	} else {
-		size = rz_asm_assemble(state.a, &state.op, cstring(line))
+	if text := ([^]u8)(util.rz_str_dup(cstring(line))); text != nil {
+		text = equ_index_replace(&state.equs, text)
+		size = rz_asm_assemble(state.a, &state.op, cstring(text))
+		util.free(text)
 	}
-	if is_last_stage && size < 1 {
-		util.rz_log(
-			#procedure,
-			#file,
-			#line,
-			.Error,
-			nil,
-			"Cannot assemble '%s' at line %d\n",
-			line,
-			state.line_number,
-		)
-		return size, .Failed
+	if size > 0 {
+		size = settle_size(state, info, size)
+	}
+	if size < 1 {
+		if state.failed == nil {
+			state.failed = line
+			state.failed_number = state.line_number
+		}
+		return info.size, .Invalid
 	}
 	return size, .Assembled
 }
@@ -436,68 +497,115 @@ assemble_line :: proc "contextless" (
 @(private = "file")
 write_bytes :: proc "contextless" (state: ^Assembler, offset, size: c.int) -> bool {
 	code := state.code
-	capacity := (offset + size) * 2
-	bytes := ([^]u8)(util.realloc(code.bytes, c.size_t(capacity)))
-	if bytes == nil {
+	end := int(offset) + int(size)
+	if end > int(max(i32)) {
+		util.rz_log(#procedure, #file, #line, .Error, nil, "The assembled code is too large.\n")
 		return false
 	}
-	code.bytes = bytes
-	code.len = offset + size
+	if end > state.capacity {
+		bytes := ([^]u8)(util.realloc(code.bytes, c.size_t(end * 2)))
+		if bytes == nil {
+			return false
+		}
+		code.bytes = bytes
+		state.capacity = end * 2
+	}
+	code.len = c.int(end)
 	source := util.rz_strbuf_get(&state.op.buf)
 	count := min(c.int(min(util.rz_strbuf_length(&state.op.buf), c.size_t(max(c.int)))), size)
-	copy(bytes[offset:][:count], source[:count])
-	for &byte in bytes[offset + count:capacity] {
+	copy(code.bytes[offset:][:count], source[:count])
+	for &byte in code.bytes[offset + count:end] {
 		byte = 0
 	}
 	return true
 }
 
+// Assemble all lines once from the address start.
 @(private = "file")
-assemble_lines :: proc "contextless" (state: ^Assembler, lines: [][^]u8) -> bool {
+assemble_stage :: proc "contextless" (state: ^Assembler, lines: []Line, start: u64) -> bool {
 	a := state.a
-	start := a.pc
-	for stage in 0 ..< STAGE_COUNT {
-		if stage < LABEL_STAGE_COUNT && !state.has_labels {
+	a.pc = start
+	state.code.len = 0
+	state.line_number = 0
+	state.failed = nil
+	in_comment := false
+	offset, size: c.int
+	for &info in lines {
+		offset += size
+		a.pc += u64(size)
+		size = 0
+		if in_comment {
+			in_comment = util.strstr(cstring(info.text), "*/") == nil
 			continue
 		}
-		is_last_stage := stage == STAGE_COUNT - 1
-		in_comment := false
-		a.pc = start
-		offset, size: c.int
-		for first in lines {
-			offset += size
-			a.pc += u64(size)
-			size = 0
-			if in_comment {
-				in_comment = util.strstr(cstring(first), "*/") == nil
-				continue
-			}
-			line := first
-			is_avr := a.cur != nil && util.rz_str_startswith(a.cur.arch, "avr")
-			for is_line_separator(line[0], is_avr) {
-				line = line[1:]
-			}
-			if line[0] == '/' && line[1] == '*' {
-				in_comment = util.strstr(cstring(line[2:]), "*/") == nil
-				continue
-			}
-			status: Line_Status
-			size, status = assemble_line(state, line, is_last_stage)
-			if status == .Failed {
-				return false
-			}
-			if is_last_stage && status == .Assembled && !write_bytes(state, offset, size) {
-				return false
-			}
+		line := info.text
+		is_avr := a.cur != nil && util.rz_str_startswith(a.cur.arch, "avr")
+		for is_line_separator(line[0], is_avr) {
+			line = line[1:]
+		}
+		if line[0] == '/' && line[1] == '*' {
+			in_comment = util.strstr(cstring(line[2:]), "*/") == nil
+			continue
+		}
+		status: Line_Status
+		size, status = assemble_line(state, &info, line)
+		if status == .Failed {
+			return false
+		}
+		if status == .Assembled && !write_bytes(state, offset, size) {
+			return false
 		}
 	}
 	return true
+}
+
+// Assemble all lines again until the addresses of the labels do not change any more.
+@(private = "file")
+assemble_lines :: proc "contextless" (state: ^Assembler, lines: []Line) -> bool {
+	start := state.a.pc
+	for stage in 0 ..< MAX_STAGES {
+		// The first stage does not know the names which are defined behind their use.
+		state.settled = stage > 0
+		if !assemble_stage(state, lines, start) {
+			return false
+		}
+		if !state.settled {
+			continue
+		}
+		if state.failed != nil {
+			util.rz_log(
+				#procedure,
+				#file,
+				#line,
+				.Error,
+				nil,
+				"Cannot assemble '%s' at line %d\n",
+				state.failed,
+				state.failed_number,
+			)
+			return false
+		}
+		for &byte in state.code.bytes[state.code.len:state.capacity] {
+			byte = 0
+		}
+		return true
+	}
+	util.rz_log(
+		#procedure,
+		#file,
+		#line,
+		.Error,
+		nil,
+		"Cannot find the addresses of the labels, because the sizes of the instructions do not settle.\n",
+	)
+	return false
 }
 
 // Assemble source, whose lines are separated by line ends or, if there is only
 // one, by ';'. Returns nil if there is an error, which is logged.
 @(export)
 rz_asm_massemble :: proc "c" (a: ^Asm, source: cstring) -> ^Asm_Code {
+	INITIAL_CAPACITY :: 64
 	if source == nil {
 		return nil
 	}
@@ -511,7 +619,7 @@ rz_asm_massemble :: proc "c" (a: ^Asm, source: cstring) -> ^Asm_Code {
 		return nil
 	}
 	code.assembly = util.rz_str_dup(source)
-	code.bytes = ([^]u8)(util.calloc(1, 64))
+	code.bytes = ([^]u8)(util.calloc(1, INITIAL_CAPACITY))
 	code.code_align = 1
 	text := prepare_source(a, source)
 	defer util.free(text)
@@ -521,12 +629,14 @@ rz_asm_massemble :: proc "c" (a: ^Asm, source: cstring) -> ^Asm_Code {
 	state := Assembler {
 		a          = a,
 		code       = code,
+		capacity   = INITIAL_CAPACITY,
 		has_labels = libc.strchr(cstring(text), ':') != nil,
 	}
+	defer equ_index_fini(&state.equs)
 	defer rz_asm_op_fini(&state.op)
 	lines, count := split_lines(text)
 	defer util.free(lines)
-	if lines == nil || !assemble_lines(&state, lines[:count]) {
+	if lines == nil || !equ_index_init(&state.equs, code) || !assemble_lines(&state, lines[:count]) {
 		return (^Asm_Code)(rz_asm_code_free(code))
 	}
 	return code

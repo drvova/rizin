@@ -1420,38 +1420,31 @@ EOF
 EXPECT_ERR=<<EOF
 ERROR: [!] avr_assembler: unsigned number '9' >= 7.
 ERROR: [!] avr_assembler: unsigned number '9' >= 7.
-ERROR: [!] avr_assembler: unsigned number '9' >= 7.
-ERROR: Cannot assemble 'sbrc r1, 9' at line 3
+ERROR: Cannot assemble 'sbrc r1, 9' at line 1
 ERROR: Fail to assemble by rz_asm_massemble()
 ERROR: [!] avr_assembler: unsigned number '0x10001' >= 255.
 ERROR: [!] avr_assembler: unsigned number '0x10001' >= 255.
-ERROR: [!] avr_assembler: unsigned number '0x10001' >= 255.
-ERROR: Cannot assemble 'ldi r16, 0x10001' at line 3
+ERROR: Cannot assemble 'ldi r16, 0x10001' at line 1
 ERROR: Fail to assemble by rz_asm_massemble()
 ERROR: [!] avr_assembler: invalid unsigned number 'foo'.
 ERROR: [!] avr_assembler: invalid unsigned number 'foo'.
-ERROR: [!] avr_assembler: invalid unsigned number 'foo'.
-ERROR: Cannot assemble 'ldi r16, foo' at line 3
+ERROR: Cannot assemble 'ldi r16, foo' at line 1
 ERROR: Fail to assemble by rz_asm_massemble()
 ERROR: [!] avr_assembler: expected register 0 <= reg <= 31 (parsed 65537).
 ERROR: [!] avr_assembler: expected register 0 <= reg <= 31 (parsed 65537).
-ERROR: [!] avr_assembler: expected register 0 <= reg <= 31 (parsed 65537).
-ERROR: Cannot assemble 'adc r65537, r1' at line 3
+ERROR: Cannot assemble 'adc r65537, r1' at line 1
 ERROR: Fail to assemble by rz_asm_massemble()
 ERROR: [!] avr_assembler: invalid register 'rx'.
 ERROR: [!] avr_assembler: invalid register 'rx'.
-ERROR: [!] avr_assembler: invalid register 'rx'.
-ERROR: Cannot assemble 'mov r1, rx' at line 3
+ERROR: Cannot assemble 'mov r1, rx' at line 1
 ERROR: Fail to assemble by rz_asm_massemble()
 ERROR: [!] avr_assembler: unsigned number '0x100000000' >= 8388606.
 ERROR: [!] avr_assembler: unsigned number '0x100000000' >= 8388606.
-ERROR: [!] avr_assembler: unsigned number '0x100000000' >= 8388606.
-ERROR: Cannot assemble 'call 0x100000000' at line 3
+ERROR: Cannot assemble 'call 0x100000000' at line 1
 ERROR: Fail to assemble by rz_asm_massemble()
 ERROR: [!] avr_assembler: 'st' requires 3 <= ntokens <= 5, but 6 tokens was provided.
 ERROR: [!] avr_assembler: 'st' requires 3 <= ntokens <= 5, but 6 tokens was provided.
-ERROR: [!] avr_assembler: 'st' requires 3 <= ntokens <= 5, but 6 tokens was provided.
-ERROR: Cannot assemble 'st X+1, r5 r6 r7' at line 3
+ERROR: Cannot assemble 'st X+1, r5 r6 r7' at line 1
 ERROR: Fail to assemble by rz_asm_massemble()
 EOF
 RUN

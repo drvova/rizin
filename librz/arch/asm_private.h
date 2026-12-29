@@ -43,4 +43,17 @@ struct rz_asm_t {
 	bool pseudo;
 };
 
+/// The names of labels and constants in an RzAsmCode, which many lines are searched for.
+typedef struct {
+	RzAsmCode *code;
+	RzPVector /*<RzAsmEqu *>*/ equs; ///< Same as in the list of the code, which owns them.
+	HtSU *numbers; ///< Position of each name in \p equs.
+	RzVector /*<size_t>*/ others; ///< Positions of the names which are no single word.
+} AsmEquIndex;
+
+RZ_IPI bool asm_equ_index_init(RZ_OUT AsmEquIndex *index, RZ_BORROW RzAsmCode *code);
+RZ_IPI void asm_equ_index_fini(AsmEquIndex *index);
+RZ_IPI bool asm_equ_index_set(AsmEquIndex *index, const char *key, const char *value);
+RZ_IPI char *asm_equ_index_replace(const AsmEquIndex *index, RZ_OWN char *str);
+
 #endif // RZ_ASM_PRIVATE_H

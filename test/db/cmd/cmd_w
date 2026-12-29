@@ -548,3 +548,28 @@ EOF
 EXPECT_ERR=<<EOF
 EOF
 RUN
+
+NAME=wa jumps which get shorter one after the other
+FILE=malloc://4096
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wa "jmp l0; .fill 30,1,0; jmp l1; l0:; .fill 30,1,0; jmp l2; l1:; .fill 30,1,0; jmp l3; l2:; .fill 30,1,0; jmp l4; l3:; .fill 30,1,0; jmp l5; l4:; .fill 30,1,0; jmp l6; l5:; .fill 30,1,0; jmp l7; l6:; .fill 30,1,0; jmp l8; l7:; .fill 30,1,0; jmp l9; l8:; .fill 30,1,0; jmp l10; l9:; .fill 30,1,0; jmp l11; l10:; .fill 30,1,0; l11:; ret"
+pi 1 @@s:0 1342 122
+pi 1 @ 1464
+EOF
+EXPECT=<<EOF
+jmp 0x7c
+jmp 0xf6
+jmp 0x170
+jmp 0x1ea
+jmp 0x264
+jmp 0x2de
+jmp 0x358
+jmp 0x3d2
+jmp 0x44c
+jmp 0x4c6
+jmp 0x540
+ret
+EOF
+RUN
