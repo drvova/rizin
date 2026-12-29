@@ -116,9 +116,40 @@ static void parseHeap(RzParse *p, RzStrBuf *s) {
 }
 
 /* pseudo.c - private api */
-static int rz_asm_pseudo_align(RzAsmCode *acode, const char *input) {
-	acode->code_align = rz_num_math(NULL, input);
-	return 0;
+/**
+ * \brief Append \p size bytes of instructions without effect to \p buf, if their size divides \p size
+ */
+static bool append_nops(const RzAsm *a, RzStrBuf *buf, int size) {
+	RzAsmOp nop = { 0 };
+	rz_asm_op_init(&nop);
+	const int nop_size = rz_asm_assemble(a, &nop, "nop");
+	const bool fits = nop_size > 0 && size % nop_size == 0 && rz_strbuf_length(&nop.buf) == nop_size;
+	for (; fits && size > 0; size -= nop_size) {
+		rz_strbuf_append_n(buf, rz_strbuf_get(&nop.buf), nop_size);
+	}
+	rz_asm_op_fini(&nop);
+	return fits;
+}
+
+/**
+ * \brief Set the bytes of \p op to the padding up to the next multiple of the number in \p input
+ *
+ * These are instructions without effect, or zeros if none fit.
+ */
+static int rz_asm_pseudo_align(const RzAsm *a, RzAsmCode *acode, RzAsmOp *op, const char *input) {
+	const ut64 alignment = rz_num_math(NULL, input);
+	if (alignment > ST32_MAX) {
+		return -1;
+	}
+	acode->code_align = (int)alignment;
+	const int size = alignment > 1 ? (int)((alignment - a->pc % alignment) % alignment) : 0;
+	rz_strbuf_fini(&op->buf);
+	rz_strbuf_init(&op->buf);
+	// The bytes behind the ones of the op are zeros.
+	if (size) {
+		append_nops(a, &op->buf, size);
+	}
+	return size;
 }
 
 /**
@@ -1170,11 +1201,91 @@ static RZ_OWN char *replace_syscalls(RzSyscall *syscall, RZ_OWN char *code) {
 	return sb ? rz_strbuf_drain(sb) : NULL;
 }
 
+// The sizes of the instructions depend on the addresses of the labels, which depend on
+// these sizes. An instruction which got longer again this often keeps its size, because
+// some programs have no solution with the shortest instructions.
+#define MAX_REGROWN 8
+// Each stage can shorten only one of a chain of jumps.
+#define MAX_STAGES 8192
+
+/// What the last stage found out about a line.
+typedef struct {
+	ut64 label; ///< Address of the label.
+	int size; ///< Size of the instruction or the directive.
+	ut8 regrown; ///< Number of times it got longer after it had got shorter.
+	bool shrunk;
+} AsmLine;
+
+/// The settings which directives can change.
+typedef struct {
+	RzAsmPlugin *plugin;
+	char *cpu;
+	char *features;
+	char *platforms;
+	int bits;
+	int syntax;
+	int big_endian;
+} AsmMode;
+
+static void mode_fini(AsmMode *mode) {
+	free(mode->cpu);
+	free(mode->features);
+	free(mode->platforms);
+}
+
+/**
+ * \brief Set the mode at the start of the source again, which the directives of the last stage changed
+ */
+static void restore_mode(RzAsm *a, const AsmMode *mode) {
+	if (a->cur != mode->plugin && mode->plugin) {
+		// rz_asm_use() would keep a plugin whose architecture has this name.
+		plugin_fini(a);
+		a->cur = NULL;
+		rz_asm_use(a, mode->plugin->name);
+	}
+	rz_asm_set_cpu(a, mode->cpu);
+	rz_asm_set_features(a, mode->features);
+	rz_asm_set_platforms(a, mode->platforms);
+	a->bits = mode->bits;
+	a->syntax = mode->syntax;
+	a->big_endian = mode->big_endian;
+}
+
+/**
+ * \brief Update the size of \p line, and extend the instruction in \p op if its size must not change any more
+ * \return The size, or 0 if the instruction can't be extended.
+ */
+static int settle_size(RzAsm *a, RzAsmOp *op, AsmLine *line, int size) {
+	if (size > line->size) {
+		line->regrown += line->shrunk && line->regrown < MAX_REGROWN;
+		line->shrunk = false;
+	} else if (size < line->size) {
+		if (line->regrown == MAX_REGROWN) {
+			const bool extended = rz_strbuf_length(&op->buf) == size && append_nops(a, &op->buf, line->size - size);
+			return extended ? line->size : 0;
+		}
+		line->shrunk = true;
+	}
+	line->size = size;
+	return size;
+}
+
+/**
+ * \brief Assemble the source \p assembly
+ * \param assembly Instructions, labels and directives, which line ends or, if there is only one line, ';' separate.
+ * \return The code to release with rz_asm_code_free(), or NULL if there is an error, which is logged.
+ *
+ * All lines are assembled again until the addresses of the labels do not change any more.
+ */
 RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *assembly) {
 	int stage, ret, idx, ctr, i, linenum = 0;
+	size_t capacity = 64;
+	AsmLine *lines = NULL;
+	AsmEquIndex equs = { 0 };
 	char *lbuf = NULL, *ptr2, *ptr = NULL, *ptr_start = NULL;
 	RzAsmCode *acode = NULL;
 	RzAsmOp op = { 0 };
+	AsmMode mode = { 0 };
 	ut64 off, pc;
 
 	char *buf_token = NULL;
@@ -1200,7 +1311,7 @@ RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *assembly) {
 		free(tokens);
 		return rz_asm_code_free(acode);
 	}
-	if (!(acode->bytes = calloc(1, 64))) {
+	if (!(acode->bytes = calloc(1, capacity))) {
 		free(tokens);
 		return rz_asm_code_free(acode);
 	}
@@ -1259,18 +1370,38 @@ RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *assembly) {
 	(x) == ',' || (x) == ';' || (x) == '[' || (x) == ']' || \
 	(x) == '(' || (x) == ')' || (x) == '{' || (x) == '}')
 
-	/* Stage 0-2: Parse labels*/
-	/* Stage 3: Assemble */
-// XXX: stages must be dynamic. until all equs have been resolved
-#define STAGES 5
+	lines = RZ_NEWS0(AsmLine, ctr + 1);
+	if (!lines || !asm_equ_index_init(&equs, acode)) {
+		goto fail;
+	}
 	pc = a->pc;
+	mode = (AsmMode){
+		.plugin = a->cur,
+		.cpu = rz_str_dup(a->cpu),
+		.features = rz_str_dup(a->features),
+		.platforms = rz_str_dup(a->platforms),
+		.bits = a->bits,
+		.syntax = a->syntax,
+		.big_endian = a->big_endian,
+	};
 	bool inComment = false;
-	for (stage = 0; stage < STAGES; stage++) {
-		if (stage < 2 && !labels) {
-			continue;
+	// The first stage does not know the names which are defined behind their use.
+	bool settled = false;
+	for (stage = 0; !settled; stage++) {
+		if (stage == MAX_STAGES) {
+			RZ_LOG_ERROR("Cannot find the addresses of the labels, because the sizes of the instructions do not settle.\n");
+			goto fail;
 		}
+		settled = stage > 0;
+		const char *failed = NULL;
+		int failed_linenum = 0;
+		linenum = 0;
+		acode->len = 0;
 		inComment = false;
 		rz_asm_set_pc(a, pc);
+		if (stage > 0) {
+			restore_mode(a, &mode);
+		}
 		for (idx = ret = i = 0; i <= ctr; i++, idx += ret) {
 			rz_asm_set_pc(a, a->pc + ret);
 			ret = 0;
@@ -1342,14 +1473,15 @@ RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *assembly) {
 						*ptr = 0;
 						char *p = rz_str_dup(ptr_start);
 						*ptr = ':';
-						if (acode->code_align > 1) {
-							off += (acode->code_align - (off % acode->code_align));
-						}
 						char *food = rz_str_newf("0x%" PFMT64x, off);
 						ht_ss_insert(a->flags, ptr_start, food);
-						rz_asm_code_set_equ(acode, p, food);
+						asm_equ_index_set(&equs, p, food);
 						free(p);
 						free(food);
+						if (lines[i].label != off) {
+							lines[i].label = off;
+							settled = false;
+						}
 					}
 					//}
 					ptr_start = ptr + 1;
@@ -1379,7 +1511,7 @@ RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *assembly) {
 				} else if (!strncmp(ptr, ".ascii", 6)) {
 					ret = rz_asm_pseudo_string(&op, directive_arg(ptr, 6), 0);
 				} else if (!strncmp(ptr, ".align", 6)) {
-					ret = rz_asm_pseudo_align(acode, directive_arg(ptr, 6));
+					ret = rz_asm_pseudo_align(a, acode, &op, directive_arg(ptr, 6));
 				} else if (!strncmp(ptr, ".arm", 4)) {
 					rz_asm_use(a, "arm");
 					rz_asm_set_bits(a, 32);
@@ -1427,7 +1559,7 @@ RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *assembly) {
 					if (ptr2) {
 						char sep = *ptr2;
 						*ptr2 = '\0';
-						rz_asm_code_set_equ(acode, ptr + 5, ptr2 + 1);
+						asm_equ_index_set(&equs, ptr + 5, ptr2 + 1);
 						*ptr2 = sep;
 					} else {
 						RZ_LOG_ERROR("Invalid syntax for '.equ': Use '.equ <word> <word>'\n");
@@ -1458,41 +1590,62 @@ RZ_API RzAsmCode *rz_asm_massemble(RzAsm *a, const char *assembly) {
 					goto fail;
 				}
 			} else { /* Instruction */
-				if (acode->equs) {
-					char *str = rz_asm_code_equ_replace(acode, rz_str_dup(ptr_start));
-					rz_asm_op_fini(&op);
-					rz_asm_op_init(&op);
-					ret = rz_asm_assemble(a, &op, str);
-					free(str);
-				} else {
-					rz_asm_op_fini(&op);
-					rz_asm_op_init(&op);
-					ret = rz_asm_assemble(a, &op, ptr_start);
+				char *str = asm_equ_index_replace(&equs, rz_str_dup(ptr_start));
+				rz_asm_op_fini(&op);
+				rz_asm_op_init(&op);
+				ret = str ? rz_asm_assemble(a, &op, str) : 0;
+				free(str);
+				if (ret > 0) {
+					ret = settle_size(a, &op, &lines[i], ret);
+				}
+				if (ret < 1) {
+					// This may be only an error until the labels are known.
+					if (!failed) {
+						failed = ptr_start;
+						failed_linenum = linenum;
+					}
+					ret = lines[i].size;
+					continue;
 				}
 			}
-			if (stage == STAGES - 1) {
-				if (ret < 1) {
-					RZ_LOG_ERROR("Cannot assemble '%s' at line %d\n", ptr_start, linenum);
-					goto fail;
-				}
-				acode->len = idx + ret;
-				char *newbuf = realloc(acode->bytes, (idx + ret) * 2);
+			const size_t len = (size_t)idx + ret;
+			if (len > ST32_MAX) {
+				RZ_LOG_ERROR("The assembled code is too large.\n");
+				goto fail;
+			}
+			if (len > capacity) {
+				ut8 *newbuf = realloc(acode->bytes, len * 2);
 				if (!newbuf) {
 					goto fail;
 				}
-				acode->bytes = (ut8 *)newbuf;
-				const size_t op_len = RZ_MIN(rz_strbuf_length(&op.buf), (size_t)ret);
-				memcpy(acode->bytes + idx, rz_strbuf_get(&op.buf), op_len);
-				memset(acode->bytes + idx + op_len, 0, (idx + ret) * 2 - idx - op_len);
+				acode->bytes = newbuf;
+				capacity = len * 2;
 			}
+			const size_t op_len = RZ_MIN(rz_strbuf_length(&op.buf), (size_t)ret);
+			memcpy(acode->bytes + idx, rz_strbuf_get(&op.buf), op_len);
+			memset(acode->bytes + idx + op_len, 0, ret - op_len);
+			acode->len = len;
+		}
+		if (settled && failed) {
+			RZ_LOG_ERROR("Cannot assemble '%s' at line %d\n", failed, failed_linenum);
+			goto fail;
 		}
 	}
+	memset(acode->bytes + acode->len, 0, capacity - acode->len);
+	asm_equ_index_fini(&equs);
+	free(lines);
+	mode_fini(&mode);
 	rz_asm_op_fini(&op);
 	free(lbuf);
 	free(tokens);
 	return acode;
 fail:
 	rz_asm_op_fini(&op);
+	if (equs.code) {
+		asm_equ_index_fini(&equs);
+	}
+	free(lines);
+	mode_fini(&mode);
 	free(lbuf);
 	free(tokens);
 	return rz_asm_code_free(acode);

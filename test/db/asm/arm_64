@@ -1104,3 +1104,14 @@ d "stilp x3, x4, [x0]" 031804d9 0x0 (seq (storew 0 (var x0) (var x3)) (storew 0 
 d "stilp w3, w4, [x0]" 03180499 0x0 (seq (storew 0 (var x0) (cast 32 false (var x3))) (storew 0 (+ (var x0) (bv 64 0x4)) (cast 32 false (var x4))))
 d "stilp x3, x4, [x0, -16]!" 030804d9 0x0 (seq (storew 0 (- (var x0) (bv 64 0x10)) (var x3)) (storew 0 (+ (- (var x0) (bv 64 0x10)) (bv 64 0x8)) (var x4)) (set x0 (- (var x0) (bv 64 0x10))))
 d "stilp w3, w4, [x0, -8]!" 03080499 0x0 (seq (storew 0 (- (var x0) (bv 64 0x8)) (cast 32 false (var x3))) (storew 0 (+ (- (var x0) (bv 64 0x8)) (bv 64 0x4)) (cast 32 false (var x4))) (set x0 (- (var x0) (bv 64 0x8))))
+d "stxr wzr, x0, [x1]" 207c1fc8 0x0 (seq (storew 0 (var x1) (var x0)) nop)
+d "cas xzr, x0, [x1]" 207cbfc8 0x0 (seq (set old (loadw 0 64 (var x1))) (branch (== (var old) (bv 64 0x0)) (storew 0 (var x1) (var x0)) nop) nop)
+d "cas wzr, w0, [x1]" 207cbf88 0x0 (seq (set old (loadw 0 32 (var x1))) (branch (== (var old) (bv 32 0x0)) (storew 0 (var x1) (cast 32 false (var x0))) nop) nop)
+d "casb wzr, w0, [x1]" 207cbf08 0x0 (seq (set old (load 0 (var x1))) (branch (== (var old) (cast 8 false (bv 32 0x0))) (store 0 (var x1) (cast 8 false (var x0))) nop) nop)
+d "casah wzr, w0, [x1]" 207cff48 0x0 (seq (set old (loadw 0 16 (var x1))) (branch (== (var old) (cast 16 false (bv 32 0x0))) (storew 0 (var x1) (cast 16 false (var x0))) nop) nop)
+d "casp lr, xzr, x2, x3, [x4]" 827c3e48 0x0 (seq (set old0 (loadw 0 64 (var x4))) (set old1 (loadw 0 64 (+ (var x4) (bv 64 0x8)))) (branch (&& (== (var old0) (var x30)) (== (var old1) (bv 64 0x0))) (seq (storew 0 (var x4) (var x2)) (storew 0 (+ (var x4) (bv 64 0x8)) (var x3))) nop) (set x30 (var old0)) nop)
+d "ngcs xzr, x1" ff0301fa 0x0 (seq (set b (var x1)) (set r (~- (+ (var x1) (ite (var cf) (bv 64 0x0) (bv 64 0x1))))) (set cf (msb (+ (+ (cast 65 false (bv 64 0x0)) (cast 65 false (~ (var b)))) (ite (var cf) (bv 65 0x1) (bv 65 0x0))))) (set vf (&& (^^ (msb (bv 64 0x0)) (msb (var b))) (^^ (msb (bv 64 0x0)) (msb (var r))))) (set zf (is_zero (var r))) (set nf (msb (var r))))
+d "neg xzr, x1" ff0301cb 0x0 nop
+d "clz xzr, x1" 3f10c0da 0x0 (seq (set v (var x1)) (set i (bv 64 0x40)) (repeat (! (is_zero (var v))) (seq (set v (>> (var v) (bv 6 0x1) false)) (set i (- (var i) (bv 64 0x1))))) nop)
+d "eon xzr, x0, x1" 1f0021ca 0x0 nop
+d "bic xzr, x0, x1" 1f00218a 0x0 nop

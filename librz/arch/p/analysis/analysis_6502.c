@@ -247,6 +247,21 @@ static void _6502_analysis_esil_arith_end(RzAnalysisOp *op) {
 	"DUP,DUP,0x0f,&,C,!,+,0x0f,a,&,-,DUP,0x8000,&,?{,6,SWAP,-,0x0f,&,0x10,SWAP,-,}," \
 	"SWAP,0xf0,&,SWAP,-,0xf0,a,&,+,DUP,0x8000,&,?{,0x60,SWAP,-,},0xff,&,SWAP"
 
+/**
+ * ROR of a after its AND with the immediate value. C and V come from the bits 6 and 5 of the result. The decimal mode
+ * of the NMOS version corrects each digit which was at least 5 before the rotation, C is set if the highest one was
+ * corrected, and V if the rotation changed bit 6. The comparison is signed for a register, but not for a sum.
+ */
+#define _6502_ESIL_ARR \
+	"a,&=,C,N,=,7,N,<<,1,a,>>,|,DUP,!,Z,=," \
+	"D,?{," \
+	"DUP,a,^,0x40,&,!,!,V,=,0x4f,0,a,+,>,C,=," \
+	"4,0x0f,a,&,>,?{,DUP,0xf0,&,SWAP,6,+,0x0f,&,|,}," \
+	"C,?{,0x60,+,},0xff,&,a,=," \
+	"}{," \
+	"a,=,6,a,>>,1,&,C,=,5,a,>>,1,&,C,^,V,=," \
+	"}"
+
 /* BIT, JMP, JMP(), STY, LDY, CPY, and CPX share this pattern */
 static void _6502_analysis_esil_get_addr_pattern3(RzAnalysisOp *op, const ut8 *data,
 	char *addrbuf, int addrsize, const char *reg,
@@ -985,6 +1000,9 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_AND;
 		op->cycles = 2;
 		op->size = 2;
+		rz_strbuf_setf(&op->esil, "0x%02x,a,&=", data[1]);
+		_6502_analysis_esil_update_flags(op, _6502_FLAGS_NZ);
+		rz_strbuf_append(&op->esil, ",7,a,>>,C,=");
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_immediate(&il_addr, data[1]);
 			op->il_op = _6502_il_op_anc(&il_addr);
@@ -995,6 +1013,8 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_AND | RZ_ANALYSIS_OP_TYPE_SHR;
 		op->cycles = 2;
 		op->size = 2;
+		rz_strbuf_setf(&op->esil, "0x%02x,a,&=,1,a,&,C,=,1,a,>>=", data[1]);
+		_6502_analysis_esil_update_flags(op, _6502_FLAGS_NZ);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_immediate(&il_addr, data[1]);
 			op->il_op = _6502_il_op_alr(&il_addr);
@@ -1005,6 +1025,7 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_AND | RZ_ANALYSIS_OP_TYPE_ROR;
 		op->cycles = 2;
 		op->size = 2;
+		rz_strbuf_setf(&op->esil, "0x%02x," _6502_ESIL_ARR, data[1]);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_immediate(&il_addr, data[1]);
 			op->il_op = _6502_il_op_arr(&il_addr);
@@ -1015,6 +1036,8 @@ static int _6502_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->type = RZ_ANALYSIS_OP_TYPE_CMP | RZ_ANALYSIS_OP_TYPE_STORE;
 		op->cycles = 2;
 		op->size = 2;
+		rz_strbuf_setf(&op->esil, "a,x,&=,0x%02x,0,x,+,>=,C,=,0x%02x,x,-=", data[1], data[1]);
+		_6502_analysis_esil_update_flags(op, _6502_FLAGS_NZ);
 		if (mask & RZ_ANALYSIS_OP_MASK_IL) {
 			_6502_il_immediate(&il_addr, data[1]);
 			op->il_op = _6502_il_op_sbx(&il_addr);

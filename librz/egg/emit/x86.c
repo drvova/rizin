@@ -5,6 +5,7 @@
 
 #include <rz_egg.h>
 #include <rz_types.h>
+#include "../egg_private.h"
 
 /* hardcoded */
 #define attsyntax 0
@@ -164,6 +165,18 @@ static void emit_string(RzEgg *egg, const char *dstvar, const char *str, int j) 
 	char *p, str2[64];
 	int i, oj = j;
 
+	if (rz_str_startswith(dstvar, ".fix")) {
+		// the pointer, the string and a zero of 4 bytes, which the next string can overwrite
+		const int end = atoi(dstvar + 4) + RZ_SZ + oj;
+		const int frame_size = egg->lang.stackframe + egg->lang.stackfixed;
+		if (frame_size > 0 && end + 4 > frame_size) {
+			RZ_LOG_ERROR("egg: no room for the string \"%s\" in the stack frame, which needs %d bytes\n", str, end + 4);
+			egg->lang.failed = 1;
+			return;
+		}
+		egg->lang.strings_end = RZ_MAX(egg->lang.strings_end, end);
+	}
+
 	int len = strlen(str);
 	char *s = calloc(1, len + 8);
 	if (!s) {
@@ -251,47 +264,56 @@ static void emit_jmp(RzEgg *egg, const char *str, int atr) {
 	}
 }
 
-static void emit_load_ptr(RzEgg *egg, const char *dst) {
-	// a register has no address
-	const char *op = strchr(dst, attsyntax ? '(' : '[') ? "lea" : "mov";
-	if (attsyntax) {
-		rz_egg_printf(egg, "  %s %s, %%" RZ_AX "\n", op, dst);
-	} else {
-		rz_egg_printf(egg, "  %s " RZ_AX ", %s\n", op, dst);
+static bool is_memory(const char *operand) {
+	return strchr(operand, attsyntax ? '(' : '[');
+}
+
+/**
+ * \brief Get the code which loads an operand of the parser into RZ_AX
+ * \param xs '*' for the value at the address in \p operand, '&' for its address or 0 for its value
+ * \param sz 'b' to load only one byte, which is extended with zeros
+ */
+static char *load_code(int xs, const char *operand, int sz) {
+	const char *byte_load = attsyntax ? "  movzb %s, %%" RZ_AX "\n" : "  movzx " RZ_AX ", byte %s\n";
+	const char *load = attsyntax ? "  mov %s, %%" RZ_AX "\n" : "  mov " RZ_AX ", %s\n";
+	switch (xs) {
+	case '*': {
+		char *address = rz_str_newf(load, operand);
+		return rz_str_appendf(address, sz == 'b' ? byte_load : load, attsyntax ? "(%" RZ_AX ")" : "[" RZ_AX "]");
+	}
+	case '&':
+		// a register has no address
+		if (is_memory(operand)) {
+			load = attsyntax ? "  lea %s, %%" RZ_AX "\n" : "  lea " RZ_AX ", %s\n";
+		}
+		return rz_str_newf(load, operand);
+	default:
+		return rz_str_newf(sz == 'b' && is_memory(operand) ? byte_load : load, operand);
 	}
 }
 
+static void emit_load_code(RzEgg *egg, int xs, const char *operand, int sz) {
+	char *code = load_code(xs, operand, sz);
+	rz_egg_printf(egg, "%s", rz_str_get(code));
+	free(code);
+}
+
+static void emit_load_ptr(RzEgg *egg, const char *dst) {
+	emit_load_code(egg, '&', dst, 'l');
+}
+
 static void emit_load(RzEgg *egg, const char *dst, int sz) {
-	if (attsyntax) {
-		switch (sz) {
-		case 'l':
-			rz_egg_printf(egg, "  movl %s, %%" RZ_AX "\n", dst);
-			rz_egg_printf(egg, "  movl (%%" RZ_AX "), %%" RZ_AX "\n");
-			break;
-		case 'b':
-			rz_egg_printf(egg, "  movl %s, %%" RZ_AX "\n", dst);
-			rz_egg_printf(egg, "  movzb (%%" RZ_AX "), %%" RZ_AX "\n");
-			break;
-		default:
-			// TODO: unhandled?!?
-			rz_egg_printf(egg, "  mov%c %s, %%" RZ_AX "\n", sz, dst);
-			rz_egg_printf(egg, "  mov%c (%%" RZ_AX "), %%" RZ_AX "\n", sz);
-		}
+	emit_load_code(egg, '*', dst, sz);
+}
+
+/**
+ * \brief Store RZ_AX in a variable or a register
+ */
+static void emit_store(RzEgg *egg, const char *dst, int sz) {
+	if (sz == 'b' && is_memory(dst)) {
+		rz_egg_printf(egg, attsyntax ? "  movb %%al, %s\n" : "  mov byte %s, al\n", dst);
 	} else {
-		switch (sz) {
-		case 'l':
-			rz_egg_printf(egg, "  mov " RZ_AX ", %s\n", dst);
-			rz_egg_printf(egg, "  mov " RZ_AX ", [" RZ_AX "]\n");
-			break;
-		case 'b':
-			rz_egg_printf(egg, "  mov " RZ_AX ", %s\n", dst);
-			rz_egg_printf(egg, "  movzx " RZ_AX ", byte [" RZ_AX "]\n");
-			break;
-		default:
-			// TODO: unhandled?!?
-			rz_egg_printf(egg, "  mov " RZ_AX ", %s\n", dst);
-			rz_egg_printf(egg, "  mov " RZ_AX ", [" RZ_AX "]\n");
-		}
+		rz_egg_printf(egg, attsyntax ? "  mov %%" RZ_AX ", %s\n" : "  mov %s, " RZ_AX "\n", dst);
 	}
 }
 
@@ -299,42 +321,17 @@ static void emit_arg(RzEgg *egg, int xs, int num, const char *str) {
 	if (!attsyntax && (*str == '$')) {
 		str = str + 1;
 	}
-	switch (xs) {
-	case 0:
-#ifdef ARCH_X86_64
-		/*	push imm64 instruction not exist, it´s translated to:
-			mov rax, 0x0102030405060708
-			push rax
-		*/
-		if (attsyntax) {
-			rz_egg_printf(egg, "  mov %s, %%" RZ_AX "\n", str);
-			rz_egg_printf(egg, "  push %%" RZ_AX "\n");
-		} else {
-			rz_egg_printf(egg, "  mov " RZ_AX ", %s\n", str);
-			rz_egg_printf(egg, "  push " RZ_AX "\n");
-		}
-#else
+	if (!xs && RZ_SZ == 4 && !(egg->lang.varsize == 'b' && is_memory(str))) {
 		rz_egg_printf(egg, "  push %s\n", str);
-#endif
-		break;
-	case '*':
-	case '&':
-		if (xs == '*') {
-			emit_load(egg, str, egg->lang.varsize);
-		} else {
-			emit_load_ptr(egg, str);
-		}
-		rz_egg_printf(egg, attsyntax ? "  push %%" RZ_AX "\n" : "  push " RZ_AX "\n");
-		break;
+		return;
 	}
+	// there is no push with an immediate operand of 64 bits
+	emit_load_code(egg, xs, str, egg->lang.varsize);
+	rz_egg_printf(egg, attsyntax ? "  push %%" RZ_AX "\n" : "  push " RZ_AX "\n");
 }
 
 static void emit_get_result(RzEgg *egg, const char *ocn) {
-	if (attsyntax) {
-		rz_egg_printf(egg, "  mov %%" RZ_AX ", %s\n", ocn);
-	} else {
-		rz_egg_printf(egg, "  mov %s, " RZ_AX "\n", ocn);
-	}
+	emit_store(egg, ocn, egg->lang.varsize);
 }
 
 static void emit_restore_stack(RzEgg *egg, int size) {
@@ -346,7 +343,14 @@ static void emit_restore_stack(RzEgg *egg, int size) {
 }
 
 static void emit_get_while_end(RzEgg *egg, char *str, const char *ctxpush, const char *label) {
-	snprintf(str, RZ_EGG_WHILE_END_SIZE, "  push %s\n  jmp %s\n", ctxpush, label);
+	const int xs = egg->lang.varxs, sz = egg->lang.varsize;
+	if (!xs && !(sz == 'b' && ctxpush && is_memory(ctxpush))) {
+		snprintf(str, RZ_EGG_WHILE_END_SIZE, "  push %s\n  jmp %s\n", ctxpush, label);
+		return;
+	}
+	char *load = load_code(xs, rz_str_get(ctxpush), sz);
+	snprintf(str, RZ_EGG_WHILE_END_SIZE, "%s  push %s" RZ_AX "\n  jmp %s\n", rz_str_get(load), attsyntax ? "%" : "", label);
+	free(load);
 }
 
 static void emit_while_end(RzEgg *egg, const char *labelback) {
@@ -434,6 +438,19 @@ static void emit_branch(RzEgg *egg, char *b, char *g, char *e, char *n, int sz, 
 	if (*arg == '=') {
 		arg++; /* for <=, >=, ... */
 	}
+	if (rz_egg_lang_must_load(arg)) {
+		egg->lang.nargs = 1; // the left side is still on the stack
+		p = rz_egg_lang_mkvar(egg, str, arg, 0);
+		egg->lang.nargs = 0;
+		emit_load_code(egg, egg->lang.varxs, rz_str_get(p), egg->lang.varsize);
+		free(p);
+		if (attsyntax) {
+			rz_egg_printf(egg, "  cmp %%" RZ_AX ", (%%" RZ_SP ")\n  pop %%" RZ_AX "\n  %s %s\n", op, dst);
+		} else {
+			rz_egg_printf(egg, "  cmp [" RZ_SP "], " RZ_AX "\n  pop " RZ_AX "\n  %s %s\n", op, dst);
+		}
+		return;
+	}
 	p = rz_egg_lang_mkvar(egg, str, arg, 0);
 	if (attsyntax) {
 		rz_egg_printf(egg, "  pop %%" RZ_AX "\n"); /* TODO: add support for more than one arg get arg0 */
@@ -449,6 +466,18 @@ static void emit_branch(RzEgg *egg, char *b, char *g, char *e, char *n, int sz, 
 
 static void emit_mathop(RzEgg *egg, int ch, int vs, int type, const char *eq, const char *p) {
 	char *op;
+	if (vs == 'b' && eq && is_memory(eq)) {
+		emit_load_code(egg, 0, eq, vs);
+		eq = attsyntax ? "%" RZ_AX : RZ_AX;
+		type = ' ';
+	}
+	if (vs == 'b' && p && is_memory(p) && ch == '=') {
+		if (eq && strcmp(eq, attsyntax ? "%" RZ_AX : RZ_AX)) {
+			emit_load_code(egg, 0, eq, 'l');
+		}
+		emit_store(egg, p, vs);
+		return;
+	}
 	if (!attsyntax && (ch == '*' || ch == '/') && eq && p) {
 		// signed like the comparisons
 		rz_egg_printf(egg, "  mov " RZ_AX ", %s\n", eq);

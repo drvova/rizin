@@ -28,7 +28,6 @@
 #include <rz_util/rz_assert.h>
 #include <rz_util/rz_bits.h>
 #include <rz_util/rz_hex.h>
-#include <rz_util/rz_regex.h>
 #include <rz_util/rz_time.h>
 #include <rz_util/ht_sp.h>
 #include <tree_sitter/api.h>
@@ -207,11 +206,9 @@ static bool literal_is_float(const char *t) {
 	if (rz_num_base_prefix(t, NULL, &prefix_len) == RZ_NUM_BASE_PREFIX_HEX) {
 		// In a hex literal 'e' is a digit, so only a radix point or a
 		// 'p' binary exponent makes it a float.
-		return rz_regex_contains("[.pP]", t + prefix_len, RZ_REGEX_ZERO_TERMINATED,
-			RZ_REGEX_DEFAULT, RZ_REGEX_DEFAULT);
+		return strpbrk(t + prefix_len, ".pP") != NULL;
 	}
-	return rz_regex_contains("[.eEpP]", t, RZ_REGEX_ZERO_TERMINATED,
-		RZ_REGEX_DEFAULT, RZ_REGEX_DEFAULT);
+	return strpbrk(t, ".eEpP") != NULL;
 }
 
 /**

@@ -11,16 +11,19 @@ import util "rz:util/odin"
 
 @(private = "file")
 Control :: enum u8 {
-	Trap          = 0x00,
-	Block         = 0x02,
-	Loop          = 0x03,
-	If            = 0x04,
-	Else          = 0x05,
-	End           = 0x0b,
-	Br            = 0x0c,
-	Br_If         = 0x0d,
-	Call          = 0x10,
-	Call_Indirect = 0x11,
+	Trap                 = 0x00,
+	Block                = 0x02,
+	Loop                 = 0x03,
+	If                   = 0x04,
+	Else                 = 0x05,
+	End                  = 0x0b,
+	Br                   = 0x0c,
+	Br_If                = 0x0d,
+	Call                 = 0x10,
+	Call_Indirect        = 0x11,
+	Return_Call          = 0x12,
+	Return_Call_Indirect = 0x13,
+	Ref_Func             = 0xd2,
 }
 
 // The open blocks are hints at the addresses from scope_hint up to the end of
@@ -234,7 +237,8 @@ analyze_core :: proc "contextless" (
 		}
 		op.eob = ctx.is_function_end
 		op.type = OP_TYPE_RET if ctx.is_function_end else OP_TYPE_NOP
-	case .Call:
+	// A tail call ends the function like return, but the analysis must go on to its last end.
+	case .Call, .Return_Call:
 		index: u32
 		util.read_u32_leb128(operands, end, &index)
 		op.jump = call_target(analysis, index)
@@ -242,7 +246,13 @@ analyze_core :: proc "contextless" (
 		if op.jump != max(u64) {
 			op.ptr = i64(op.jump)
 		}
-	case .Call_Indirect:
+	case .Ref_Func:
+		index: u32
+		util.read_u32_leb128(operands, end, &index)
+		if function := call_target(analysis, index); function != max(u64) {
+			op.ptr = i64(function)
+		}
+	case .Call_Indirect, .Return_Call_Indirect:
 		// The operand is the index of the type, the function is on the stack.
 		op.fail = next
 	}

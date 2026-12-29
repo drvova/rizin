@@ -111,6 +111,8 @@ LIFTERS := [zydis.ZYDIS_MNEMONIC_MAX_VALUE + 1]Lifter {
 	zydis.ZYDIS_MNEMONIC_OR        = x86_il_logic,
 	zydis.ZYDIS_MNEMONIC_OUT       = x86_il_access_port,
 	zydis.ZYDIS_MNEMONIC_POP       = x86_il_pop,
+	zydis.ZYDIS_MNEMONIC_POPA      = x86_il_pop_all,
+	zydis.ZYDIS_MNEMONIC_POPAD     = x86_il_pop_all,
 	zydis.ZYDIS_MNEMONIC_POPF      = x86_il_pop_flags,
 	zydis.ZYDIS_MNEMONIC_POPFD     = x86_il_pop_flags,
 	zydis.ZYDIS_MNEMONIC_POPFQ     = x86_il_pop_flags,
@@ -125,6 +127,9 @@ LIFTERS := [zydis.ZYDIS_MNEMONIC_MAX_VALUE + 1]Lifter {
 	zydis.ZYDIS_MNEMONIC_ROL       = x86_il_rotate,
 	zydis.ZYDIS_MNEMONIC_ROR       = x86_il_rotate,
 	zydis.ZYDIS_MNEMONIC_RET       = x86_il_return,
+	zydis.ZYDIS_MNEMONIC_IRET      = x86_il_return_from_interrupt,
+	zydis.ZYDIS_MNEMONIC_IRETD     = x86_il_return_from_interrupt,
+	zydis.ZYDIS_MNEMONIC_IRETQ     = x86_il_return_from_interrupt,
 	zydis.ZYDIS_MNEMONIC_SAHF      = x86_il_store_flags,
 	zydis.ZYDIS_MNEMONIC_SAR       = x86_il_shift,
 	zydis.ZYDIS_MNEMONIC_SHL       = x86_il_shift,
@@ -207,6 +212,15 @@ LIFTERS := [zydis.ZYDIS_MNEMONIC_MAX_VALUE + 1]Lifter {
 	zydis.ZYDIS_MNEMONIC_FSQRT     = x86_il_fpu_square_root,
 	zydis.ZYDIS_MNEMONIC_FNOP      = x86_il_nop,
 	zydis.ZYDIS_MNEMONIC_FISTTP    = x86_il_fpu_store_integer_and_pop,
+	zydis.ZYDIS_MNEMONIC_MOVAPS    = x86_il_move_vector,
+	zydis.ZYDIS_MNEMONIC_MOVUPS    = x86_il_move_vector,
+	zydis.ZYDIS_MNEMONIC_MOVAPD    = x86_il_move_vector,
+	zydis.ZYDIS_MNEMONIC_MOVUPD    = x86_il_move_vector,
+	zydis.ZYDIS_MNEMONIC_MOVDQA    = x86_il_move_vector,
+	zydis.ZYDIS_MNEMONIC_MOVDQU    = x86_il_move_vector,
+	zydis.ZYDIS_MNEMONIC_MOVSS     = x86_il_move_scalar,
+	zydis.ZYDIS_MNEMONIC_MOVD      = x86_il_move_integer,
+	zydis.ZYDIS_MNEMONIC_MOVQ      = x86_il_move_integer,
 	zydis.ZYDIS_MNEMONIC_ADDSD     = x86_il_scalar_arithmetic,
 	zydis.ZYDIS_MNEMONIC_ADDSS     = x86_il_scalar_arithmetic,
 	zydis.ZYDIS_MNEMONIC_SUBSD     = x86_il_scalar_arithmetic,
@@ -288,6 +302,8 @@ has_register :: proc "contextless" (register: zydis.ZydisRegister, bits: u32) ->
 		return bits != 16 && zydis.ZydisRegisterGetId(register) < (16 if bits == 64 else 8)
 	case zydis.ZYDIS_REGCLASS_CONTROL, zydis.ZYDIS_REGCLASS_DEBUG:
 		return bits != 16 && zydis.ZydisRegisterGetId(register) < 8
+	case zydis.ZYDIS_REGCLASS_MMX:
+		return false
 	}
 	return true
 }

@@ -58,7 +58,6 @@ text_or_empty :: #force_inline proc "contextless" (text: cstring) -> cstring {
 	return text if text != nil else ""
 }
 
-@(private = "file")
 finish_asm_plugin :: proc "contextless" (a: ^Asm) {
 	if a.cur != nil && a.cur.fini != nil && !a.cur.fini(a.plugin_data) {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "asm plugin '%s' failed to terminate.\n", a.cur.name)

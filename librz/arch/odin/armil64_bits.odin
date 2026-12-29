@@ -175,7 +175,7 @@ armil64_lift_bitfield_move :: proc "contextless" (instruction: ^cs.cs_insn) -> ^
 // CLS: counts the bits after the sign bit which are equal to it.
 armil64_lift_count_sign_bits :: proc "contextless" (instruction: ^cs.cs_insn) -> ^il.Effect {
 	register, bits := armil64_register(instruction, 0), armil64_register(instruction, 1).bits
-	if register.name == nil || bits == 0 {
+	if register.bits == 0 || bits == 0 {
 		return nil
 	}
 	is_equal := il_inv(il_xor(il_msb(il_varl("v")), il_varl("msb")))
@@ -196,7 +196,7 @@ armil64_lift_count_sign_bits :: proc "contextless" (instruction: ^cs.cs_insn) ->
 // CLZ: counts the highest bits which are zero.
 armil64_lift_count_zero_bits :: proc "contextless" (instruction: ^cs.cs_insn) -> ^il.Effect {
 	register, bits := armil64_register(instruction, 0), armil64_register(instruction, 1).bits
-	if register.name == nil || bits == 0 {
+	if register.bits == 0 || bits == 0 {
 		return nil
 	}
 	return il_seq(
@@ -215,7 +215,7 @@ armil64_lift_count_zero_bits :: proc "contextless" (instruction: ^cs.cs_insn) ->
 
 armil64_lift_reverse_bits :: proc "contextless" (instruction: ^cs.cs_insn) -> ^il.Effect {
 	register, bits := armil64_register(instruction, 0), armil64_register(instruction, 1).bits
-	if register.name == nil || bits == 0 {
+	if register.bits == 0 || bits == 0 {
 		return nil
 	}
 	bit := il_ite(

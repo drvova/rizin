@@ -101,7 +101,7 @@ ARGS=-a x86 -b 32
 EXIT_STATUS=1
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'mov hello, eax' at line 3
+ERROR: Cannot assemble 'mov hello, eax' at line 1
 EOF
 RUN
 
@@ -112,7 +112,7 @@ ARGS=-a x86 -b 32
 EXIT_STATUS=1
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'mov 33, eax' at line 3
+ERROR: Cannot assemble 'mov 33, eax' at line 1
 EOF
 RUN
 
@@ -123,7 +123,7 @@ ARGS=-a x86 -b 32
 EXIT_STATUS=1
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'mov eax, hello' at line 3
+ERROR: Cannot assemble 'mov eax, hello' at line 1
 EOF
 RUN
 
@@ -134,7 +134,7 @@ ARGS=-a x86 -b 32
 EXIT_STATUS=1
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'mov eax, 0x1122334455' at line 3
+ERROR: Cannot assemble 'mov eax, 0x1122334455' at line 1
 EOF
 RUN
 
@@ -717,7 +717,7 @@ ARGS=-a z80
 EXIT_STATUS=1
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'or (<1' at line 3
+ERROR: Cannot assemble 'or (<1' at line 1
 EOF
 RUN
 
@@ -757,8 +757,7 @@ EXPECT=
 EXPECT_ERR=<<EOF
 ERROR: assembler: z80: 65536 is not between 0 and 65535
 ERROR: assembler: z80: 65536 is not between 0 and 65535
-ERROR: assembler: z80: 65536 is not between 0 and 65535
-ERROR: Cannot assemble 'ds 0x10000' at line 3
+ERROR: Cannot assemble 'ds 0x10000' at line 1
 EOF
 RUN
 
@@ -771,8 +770,7 @@ EXPECT=
 EXPECT_ERR=<<EOF
 ERROR: assembler: z80: end of line in quoted string
 ERROR: assembler: z80: end of line in quoted string
-ERROR: assembler: z80: end of line in quoted string
-ERROR: Cannot assemble 'db "ab' at line 3
+ERROR: Cannot assemble 'db "ab' at line 1
 EOF
 RUN
 
@@ -787,9 +785,7 @@ ERROR: assembler: z80: unexpected end of line after backslash in string constant
 ERROR: assembler: z80: end of line in quoted string
 ERROR: assembler: z80: unexpected end of line after backslash in string constant
 ERROR: assembler: z80: end of line in quoted string
-ERROR: assembler: z80: unexpected end of line after backslash in string constant
-ERROR: assembler: z80: end of line in quoted string
-ERROR: Cannot assemble 'db "a\' at line 3
+ERROR: Cannot assemble 'db "a\' at line 1
 EOF
 RUN
 
@@ -802,8 +798,7 @@ EXPECT=
 EXPECT_ERR=<<EOF
 ERROR: assembler: z80: the target of the relative jump is too far away
 ERROR: assembler: z80: the target of the relative jump is too far away
-ERROR: assembler: z80: the target of the relative jump is too far away
-ERROR: Cannot assemble 'jr 0x1000' at line 3
+ERROR: Cannot assemble 'jr 0x1000' at line 1
 EOF
 RUN
 
@@ -816,8 +811,7 @@ EXPECT=
 EXPECT_ERR=<<EOF
 ERROR: assembler: z80: 8 is not between 0 and 7
 ERROR: assembler: z80: 8 is not between 0 and 7
-ERROR: assembler: z80: 8 is not between 0 and 7
-ERROR: Cannot assemble 'bit 8, a' at line 3
+ERROR: Cannot assemble 'bit 8, a' at line 1
 EOF
 RUN
 
@@ -830,8 +824,7 @@ EXPECT=
 EXPECT_ERR=<<EOF
 ERROR: assembler: z80: 9 is not a multiple of 8
 ERROR: assembler: z80: 9 is not a multiple of 8
-ERROR: assembler: z80: 9 is not a multiple of 8
-ERROR: Cannot assemble 'rst 9' at line 3
+ERROR: Cannot assemble 'rst 9' at line 1
 EOF
 RUN
 
@@ -844,8 +837,7 @@ EXPECT=
 EXPECT_ERR=<<EOF
 ERROR: assembler: z80: 256 is not between -128 and 255
 ERROR: assembler: z80: 256 is not between -128 and 255
-ERROR: assembler: z80: 256 is not between -128 and 255
-ERROR: Cannot assemble 'ld a, 256' at line 3
+ERROR: Cannot assemble 'ld a, 256' at line 1
 EOF
 RUN
 
@@ -858,8 +850,7 @@ EXPECT=
 EXPECT_ERR=<<EOF
 ERROR: assembler: z80: illegal use of index registers
 ERROR: assembler: z80: illegal use of index registers
-ERROR: assembler: z80: illegal use of index registers
-ERROR: Cannot assemble 'ld ixh, iyl' at line 3
+ERROR: Cannot assemble 'ld ixh, iyl' at line 1
 EOF
 RUN
 
@@ -872,8 +863,7 @@ EXPECT=
 EXPECT_ERR=<<EOF
 ERROR: assembler: z80: illegal use of index registers
 ERROR: assembler: z80: illegal use of index registers
-ERROR: assembler: z80: illegal use of index registers
-ERROR: Cannot assemble 'ld ixh, h' at line 3
+ERROR: Cannot assemble 'ld ixh, h' at line 1
 EOF
 RUN
 
@@ -886,8 +876,7 @@ EXPECT=
 EXPECT_ERR=<<EOF
 ERROR: assembler: z80: illegal use of index registers
 ERROR: assembler: z80: illegal use of index registers
-ERROR: assembler: z80: illegal use of index registers
-ERROR: Cannot assemble 'ld ixh, (hl)' at line 3
+ERROR: Cannot assemble 'ld ixh, (hl)' at line 1
 EOF
 RUN
 
@@ -898,7 +887,7 @@ ARGS=-a z80
 EXIT_STATUS=1
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'ld a, (sp)' at line 3
+ERROR: Cannot assemble 'ld a, (sp)' at line 1
 EOF
 RUN
 
@@ -911,8 +900,7 @@ EXPECT=
 EXPECT_ERR=<<EOF
 ERROR: assembler: z80: junk at the end of the line:  nop
 ERROR: assembler: z80: junk at the end of the line:  nop
-ERROR: assembler: z80: junk at the end of the line:  nop
-ERROR: Cannot assemble 'nop nop' at line 3
+ERROR: Cannot assemble 'nop nop' at line 1
 EOF
 RUN
 
@@ -925,8 +913,7 @@ EXPECT=
 EXPECT_ERR=<<EOF
 ERROR: assembler: z80: division by zero
 ERROR: assembler: z80: division by zero
-ERROR: assembler: z80: division by zero
-ERROR: Cannot assemble 'ld a, 1 / 0' at line 3
+ERROR: Cannot assemble 'ld a, 1 / 0' at line 1
 EOF
 RUN
 
@@ -937,7 +924,7 @@ ARGS=-a z80
 EXIT_STATUS=1
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'jp foo' at line 3
+ERROR: Cannot assemble 'jp foo' at line 1
 EOF
 RUN
 
@@ -992,28 +979,22 @@ EXPECT=
 EXPECT_ERR=<<EOF
 ERROR: dcpu16: invalid literal
 ERROR: dcpu16: invalid literal
-ERROR: dcpu16: invalid literal
-ERROR: Cannot assemble 'set 0xzz, 0x1' at line 3
+ERROR: Cannot assemble 'set 0xzz, 0x1' at line 1
 ERROR: dcpu16: missing last square bracket
 ERROR: dcpu16: missing last square bracket
-ERROR: dcpu16: missing last square bracket
-ERROR: Cannot assemble 'set [a, 0x1' at line 3
+ERROR: Cannot assemble 'set [a, 0x1' at line 1
 ERROR: dcpu16: invalid register or literal
 ERROR: dcpu16: invalid register or literal
-ERROR: dcpu16: invalid register or literal
-ERROR: Cannot assemble 'set [0x10+], 0x1' at line 3
+ERROR: Cannot assemble 'set [0x10+], 0x1' at line 1
 ERROR: dcpu16: invalid literal
 ERROR: dcpu16: invalid literal
-ERROR: dcpu16: invalid literal
-ERROR: Cannot assemble 'set 0x12345, 0x1' at line 3
+ERROR: Cannot assemble 'set 0x12345, 0x1' at line 1
 ERROR: dcpu16: cannot dereference a special register
 ERROR: dcpu16: cannot dereference a special register
-ERROR: dcpu16: cannot dereference a special register
-ERROR: Cannot assemble 'set [pc], 0x1' at line 3
+ERROR: Cannot assemble 'set [pc], 0x1' at line 1
 ERROR: dcpu16: missing comma
 ERROR: dcpu16: missing comma
-ERROR: dcpu16: missing comma
-ERROR: Cannot assemble 'set a' at line 3
+ERROR: Cannot assemble 'set a' at line 1
 EOF
 RUN
 
@@ -1024,7 +1005,7 @@ ARGS=-a mips -b 32
 EXIT_STATUS=1
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'addiu t0, t1, foo' at line 3
+ERROR: Cannot assemble 'addiu t0, t1, foo' at line 1
 EOF
 RUN
 
@@ -1035,7 +1016,7 @@ ARGS=-a mips -b 32
 EXIT_STATUS=1
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'break 0x7ff, 0x7ff' at line 3
+ERROR: Cannot assemble 'break 0x7ff, 0x7ff' at line 1
 EOF
 RUN
 
@@ -1046,7 +1027,7 @@ ARGS=-a mips -b 32 -o 0x1000
 EXIT_STATUS=1
 EXPECT=
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'beq t0, t1, 0x1002' at line 3
+ERROR: Cannot assemble 'beq t0, t1, 0x1002' at line 1
 EOF
 RUN
 
@@ -1092,7 +1073,7 @@ nop
 ok
 EOF
 EXPECT_ERR=<<EOF
-ERROR: Cannot assemble 'foo' at line 3
+ERROR: Cannot assemble 'foo' at line 1
 EOF
 RUN
 
@@ -1173,5 +1154,52 @@ EXPECT=<<EOF
 cmp dword [eax], esi
 invalid
 invalid
+EOF
+RUN
+
+NAME=rz-asm push of a label without an address for its shortest size
+TOOL=rz-asm
+ARGS=-a x86 -b 32 -o 0xffffff7c
+FILE=push l;l:;nop
+EXPECT=<<EOF
+6a8190909090
+EOF
+RUN
+
+NAME=rz-asm error in the middle of several lines
+TOOL=rz-asm
+ARGS=-a x86 -b 32
+FILE=nop; l:; jmp l; foo; nop
+EXIT_STATUS=1
+EXPECT=
+EXPECT_ERR=<<EOF
+ERROR: Cannot assemble 'foo' at line 4
+EOF
+RUN
+
+NAME=rz-asm directives change the mode only behind them
+TOOL=rz-asm
+ARGS=-a x86 -b 32
+FILE=mov ax, 1;.bits 16;mov ax, 1;.arch arm;.bits 32;mov r0, r1
+EXPECT=<<EOF
+66b80100b801000100a0e1
+EOF
+RUN
+
+NAME=rz-asm align pads the code
+TOOL=rz-asm
+ARGS=-a x86 -b 32
+FILE=a:;jmp b;.align 8;b:;.align 8;jmp a;.byte 1;.align 4;c:;jmp c
+EXPECT=<<EOF
+eb06909090909090ebf60190ebfe
+EOF
+RUN
+
+NAME=rz-asm align with zeros if no instruction fits
+TOOL=rz-asm
+ARGS=-a arm -b 32
+FILE=.byte 1;.align 4;mov r0, r1
+EXPECT=<<EOF
+010000000100a0e1
 EOF
 RUN

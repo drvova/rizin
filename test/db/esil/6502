@@ -2538,3 +2538,65 @@ a = 0x26
 flags = 0x09
 EOF
 RUN
+
+NAME=op: anc, asr, arr and sbx
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=6502; e asm.bits=8; aei
+# anc #0xf0; asr #0x81; arr #0xff; arr #0x3f; arr #0x40; sbx #0x05; sbx #0x05
+wx 0bf04b816bff6b3f6b40cb05cb05
+ar a=0x9f
+aes; ar a; ar flags
+aes; ar a; ar flags
+ar a=0xc3
+ar C=1
+aes; ar a; ar flags
+aes; ar a; ar flags
+aes; ar a; ar flags
+ar a=0x0f
+ar x=0x87
+aes; ar x; ar flags
+aes; ar x; ar flags
+EOF
+EXPECT=<<EOF
+a = 0x90
+flags = 0x81
+a = 0x40
+flags = 0x00
+a = 0xe1
+flags = 0x81
+a = 0x90
+flags = 0x80
+a = 0x00
+flags = 0x02
+x = 0x02
+flags = 0x01
+x = 0xfd
+flags = 0x80
+EOF
+RUN
+
+NAME=op: arr in decimal mode
+FILE=malloc://0x10000
+CMDS=<<EOF
+e asm.arch=6502; e asm.bits=8; aei
+# arr #0x59; arr #0x37; arr #0x05
+wx 6b596b376b05
+ar a=0xff
+ar flags=0x08
+aes; ar a; ar flags
+ar a=0xff
+aes; ar a; ar flags
+ar a=0xff
+ar C=1
+aes; ar a; ar flags
+EOF
+EXPECT=<<EOF
+a = 0x82
+flags = 0x49
+a = 0x91
+flags = 0x88
+a = 0x88
+flags = 0x88
+EOF
+RUN

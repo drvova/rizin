@@ -331,7 +331,7 @@ lift_store :: proc "contextless" (instruction: ^cs.cs_insn, access: Access) -> ^
 	target := source + (2 if .Pair in access.flags else 1)
 	bits := access.bits if access.bits != 0 else armil64_register(instruction, source).bits
 	status := armil64_register(instruction, 0)
-	if bits == 0 || status.bits == 0 || (.Status in access.flags && status.name == nil) {
+	if bits == 0 || status.bits == 0 {
 		return nil
 	}
 	address, value := armil64_value(instruction, target, 64), armil64_value(instruction, source, bits)
@@ -439,7 +439,7 @@ lift_swap :: proc "contextless" (instruction: ^cs.cs_insn, access: Access) -> ^i
 @(private = "file")
 lift_compare_and_swap :: proc "contextless" (instruction: ^cs.cs_insn, access: Access) -> ^il.Effect {
 	register := armil64_register(instruction, 0)
-	if register.name == nil || armil64_operand(instruction, 2).type != cs.AARCH64_OP_MEM {
+	if register.bits == 0 || armil64_operand(instruction, 2).type != cs.AARCH64_OP_MEM {
 		return nil
 	}
 	bits := access.bits if access.bits != 0 else register.bits
@@ -458,7 +458,7 @@ lift_compare_and_swap :: proc "contextless" (instruction: ^cs.cs_insn, access: A
 @(private = "file")
 lift_compare_and_swap_pair :: proc "contextless" (instruction: ^cs.cs_insn) -> ^il.Effect {
 	low, high := armil64_register(instruction, 0), armil64_register(instruction, 1)
-	if low.name == nil || high.name == nil || armil64_operand(instruction, 4).type != cs.AARCH64_OP_MEM {
+	if low.bits == 0 || high.bits == 0 || armil64_operand(instruction, 4).type != cs.AARCH64_OP_MEM {
 		return nil
 	}
 	bits := low.bits

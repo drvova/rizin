@@ -21,7 +21,6 @@ Machine :: struct {
 	syscall:        cstring,
 	// Format of the syscalls of macOS
 	syscall_macos:  cstring,
-	push:           cstring,
 }
 
 @(rodata, private = "file")
@@ -36,7 +35,6 @@ x86 := Machine {
 	first_argument = 0,
 	syscall        = "\n : mov eax, `.arg`\n : int 0x80\n",
 	syscall_macos  = "\n  : mov eax, `.arg`\n  : push eax\n  : int 0x80\n  : add esp, 4\n",
-	push           = "  push %s\n",
 }
 
 @(rodata, private = "file")
@@ -51,8 +49,6 @@ x64 := Machine {
 	first_argument = 1,
 	syscall        = "\n : mov rax, `.arg`\n : syscall\n",
 	syscall_macos  = "\n  : mov rax, `.arg`\n  : syscall\n",
-	// There is no push with an immediate operand of 64 bits.
-	push           = "  mov rax, %s\n  push rax\n",
 }
 
 // The callbacks are only called through the current emitter of egg.
@@ -123,6 +119,27 @@ syscall_args :: proc "c" (egg: ^Egg, count: c.int) {
 @(private = "file")
 set_string :: proc "c" (egg: ^Egg, destination, text: cstring, length: c.int) {
 	m := machine(egg)
+	lang := &egg.lang
+	if has_prefix(([^]u8)(destination), ".fix") {
+		// The pointer, the string and a zero of 4 bytes, which the next string can overwrite
+		end := libc.atoi(cstring(([^]u8)(destination)[4:])) + m.size + length
+		frame_size := lang.stackframe + lang.stackfixed
+		if frame_size > 0 && end + 4 > frame_size {
+			util.rz_log(
+				#procedure,
+				#file,
+				#line,
+				.Error,
+				nil,
+				"egg: no room for the string \"%s\" in the stack frame, which needs %d bytes\n",
+				text,
+				end + 4,
+			)
+			lang.failed = 1
+			return
+		}
+		lang.strings_end = max(lang.strings_end, end)
+	}
 	// The first variable is behind the pointer.
 	base := m.size - 4
 	operand_buffer: [OPERAND_SIZE]u8 = ---
@@ -171,17 +188,60 @@ jmp :: proc "c" (egg: ^Egg, address: cstring, is_pointer: c.int) {
 }
 
 @(private = "file")
+is_memory :: proc "contextless" (operand: cstring) -> bool {
+	return libc.strchr(operand, '[') != nil
+}
+
+// Returns the code which loads an operand of the parser into ax. The prefix is '*' for the
+// value at the address in the operand, '&' for its address, or 0 for its value. With the
+// size 'b', it loads only one byte, which is extended with zeros.
+@(private = "file")
+load_code :: proc "contextless" (m: ^Machine, prefix: c.int, operand: cstring, size: c.int) -> cstring {
+	switch prefix {
+	case '*':
+		return util.rz_str_newf(
+			"  mov %s, %s\n  movzx %s, byte [%s]\n" if size == 'b' else "  mov %s, %s\n  mov %s, [%s]\n",
+			m.ax,
+			operand,
+			m.ax,
+			m.ax,
+		)
+	case '&':
+		// A register has no address.
+		return util.rz_str_newf("  lea %s, %s\n" if is_memory(operand) else "  mov %s, %s\n", m.ax, operand)
+	}
+	return util.rz_str_newf(
+		"  movzx %s, byte %s\n" if size == 'b' && is_memory(operand) else "  mov %s, %s\n",
+		m.ax,
+		operand,
+	)
+}
+
+@(private = "file")
+emit_load_code :: proc "contextless" (egg: ^Egg, prefix: c.int, operand: cstring, size: c.int) {
+	code := load_code(machine(egg), prefix, operand, size)
+	rz_egg_printf(egg, "%s", code if code != nil else "")
+	util.free(rawptr(code))
+}
+
+// Store ax in a variable or a register.
+@(private = "file")
+emit_store :: proc "contextless" (egg: ^Egg, destination: cstring, size: c.int) {
+	if size == 'b' && is_memory(destination) {
+		rz_egg_printf(egg, "  mov byte %s, al\n", destination)
+	} else {
+		rz_egg_printf(egg, "  mov %s, %s\n", destination, machine(egg).ax)
+	}
+}
+
+@(private = "file")
 load_ptr :: proc "c" (egg: ^Egg, text: cstring) {
-	// A register has no address.
-	name: cstring = "lea" if libc.strchr(text, '[') != nil else "mov"
-	rz_egg_printf(egg, "  %s %s, %s\n", name, machine(egg).ax, text)
+	emit_load_code(egg, '&', text, 'l')
 }
 
 @(private = "file")
 load :: proc "c" (egg: ^Egg, text: cstring, size: c.int) {
-	ax := machine(egg).ax
-	rz_egg_printf(egg, "  mov %s, %s\n", ax, text)
-	rz_egg_printf(egg, "  movzx %s, byte [%s]\n" if size == 'b' else "  mov %s, [%s]\n", ax, ax)
+	emit_load_code(egg, '*', text, size)
 }
 
 @(private = "file")
@@ -191,21 +251,19 @@ push_arg :: proc "c" (egg: ^Egg, prefix, number: c.int, text: cstring) {
 	if ([^]u8)(text)[0] == '$' {
 		text = cstring(([^]u8)(text)[1:])
 	}
-	switch prefix {
-	case 0:
-		rz_egg_printf(egg, m.push, text)
-	case '*':
-		load(egg, text, egg.lang.varsize)
-		rz_egg_printf(egg, "  push %s\n", m.ax)
-	case '&':
-		load_ptr(egg, text)
-		rz_egg_printf(egg, "  push %s\n", m.ax)
+	size := egg.lang.varsize
+	if prefix == 0 && m.size == 4 && !(size == 'b' && is_memory(text)) {
+		rz_egg_printf(egg, "  push %s\n", text)
+		return
 	}
+	// There is no push with an immediate operand of 64 bits.
+	emit_load_code(egg, prefix, text, size)
+	rz_egg_printf(egg, "  push %s\n", m.ax)
 }
 
 @(private = "file")
 get_result :: proc "c" (egg: ^Egg, destination: cstring) {
-	rz_egg_printf(egg, "  mov %s, %s\n", destination, machine(egg).ax)
+	emit_store(egg, destination, egg.lang.varsize)
 }
 
 @(private = "file")
@@ -215,7 +273,22 @@ restore_stack :: proc "c" (egg: ^Egg, size: c.int) {
 
 @(private = "file")
 get_while_end :: proc "c" (egg: ^Egg, output: [^]u8, condition, label: cstring) {
-	util.snprintf(output, WHILE_END_SIZE, "  push %s\n  jmp %s\n", condition, label)
+	prefix, size := egg.lang.varxs, egg.lang.varsize
+	if prefix == 0 && !(size == 'b' && condition != nil && is_memory(condition)) {
+		util.snprintf(output, WHILE_END_SIZE, "  push %s\n  jmp %s\n", condition, label)
+		return
+	}
+	m := machine(egg)
+	code := load_code(m, prefix, condition if condition != nil else "", size)
+	util.snprintf(
+		output,
+		WHILE_END_SIZE,
+		"%s  push %s\n  jmp %s\n",
+		code if code != nil else "",
+		m.ax,
+		label,
+	)
+	util.free(rawptr(code))
 }
 
 @(private = "file")
@@ -271,9 +344,20 @@ skip_jumps := [Comparison]cstring {
 
 @(private = "file")
 branch :: proc "c" (egg: ^Egg, less, greater, equal, not: [^]u8, size: c.int, destination: cstring) {
-	ax := machine(egg).ax
+	m := machine(egg)
+	ax := m.ax
 	comparison, text := split_condition(less, greater, equal, not)
 	operand_buffer: [OPERAND_SIZE]u8 = ---
+	if must_load_operand(text) {
+		egg.lang.nargs = 1 // the left side is still on the stack
+		operand := rz_egg_lang_mkvar(egg, raw_data(&operand_buffer), text, 0)
+		egg.lang.nargs = 0
+		emit_load_code(egg, egg.lang.varxs, operand if operand != nil else "", egg.lang.varsize)
+		util.free(rawptr(operand))
+		rz_egg_printf(egg, "  cmp [%s], %s\n  pop %s\n", m.sp, ax, ax)
+		rz_egg_printf(egg, "  %s %s\n", skip_jumps[comparison], destination)
+		return
+	}
 	operand := rz_egg_lang_mkvar(egg, raw_data(&operand_buffer), text, 0)
 	rz_egg_printf(egg, "  pop %s\n  cmp %s, %s\n", ax, ax, operand)
 	util.free(rawptr(operand))
@@ -305,6 +389,19 @@ operation_name :: proc "contextless" (operation: c.int) -> cstring {
 mathop :: proc "c" (egg: ^Egg, operation, size, type: c.int, source, destination: cstring) {
 	m := machine(egg)
 	ax := m.ax
+	source, type := source, type
+	if size == 'b' && source != nil && is_memory(source) {
+		emit_load_code(egg, 0, source, size)
+		source = ax
+		type = ' '
+	}
+	if size == 'b' && operation == '=' && destination != nil && is_memory(destination) {
+		if source != nil && !equals_text(source, ax) {
+			emit_load_code(egg, 0, source, 'l')
+		}
+		emit_store(egg, destination, size)
+		return
+	}
 	if (operation == '*' || operation == '/') && source != nil && destination != nil {
 		// Signed like the comparisons
 		rz_egg_printf(egg, "  mov %s, %s\n", ax, source)

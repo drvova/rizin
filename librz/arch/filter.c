@@ -118,6 +118,58 @@ static int parse_number(const char *str) {
 	return p - str;
 }
 
+static bool is_ascii(const char *str) {
+	for (; *str; str++) {
+		if ((ut8)*str >= 0x80) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * \brief Get the length of the color at the start of \p str, "ESC[<digits and ;>m", or 0
+ */
+static size_t color_length(const char *str) {
+	if (str[0] != '\x1b' || str[1] != '[') {
+		return 0;
+	}
+	const size_t len = 2 + strspn(str + 2, "0123456789;");
+	return str[len] == 'm' ? len + 1 : 0;
+}
+
+/**
+ * \brief Same as find_next_number() for ASCII text, without a regular expression.
+ *
+ * Compiling one for each printed operand took most of the time of a disassembly.
+ */
+static char *find_next_number_ascii(char *str) {
+	bool ansi = false;
+	for (const char *p = strchr(str, '\x1b'); p && !ansi; p = strchr(p + 1, '\x1b')) {
+		ansi = color_length(p) > 0;
+	}
+	// The last visible character belongs to a name.
+	bool in_name = false;
+	for (char *p = str; *p; p++) {
+		if (!ansi) {
+			if (IS_DIGIT(*p) && !in_name) {
+				return p;
+			}
+		} else if (*p == '\x1b' && !in_name) {
+			char *end = p;
+			size_t len;
+			while ((len = color_length(end))) {
+				end += len;
+			}
+			if (end > p && IS_DIGIT(*end)) {
+				return end;
+			}
+		}
+		in_name = isalnum((ut8)*p) || *p == '_' || *p == '.' || *p == '*' || (ansi && *p == '\x1b');
+	}
+	return NULL;
+}
+
 /**
  * \brief Returns a pointer to the next number (hex and decimal) in the string.
  * This function ignores numbers from ansi excape codes.
@@ -129,6 +181,10 @@ static int parse_number(const char *str) {
  */
 static char *find_next_number(char *str) {
 	rz_return_val_if_fail(str, NULL);
+	if (is_ascii(str)) {
+		return find_next_number_ascii(str);
+	}
+	// The regular expressions know which other characters are letters or digits.
 	bool ansi = false;
 	if (rz_regex_contains("\x1b\\[[0-9;]*m", str, RZ_REGEX_ZERO_TERMINATED, RZ_REGEX_EXTENDED, 0)) {
 		ansi = true;
@@ -199,6 +255,21 @@ static bool is_lea(const char *asm_str) {
 	bool colored = asm_str[0] == '\x1b';
 	if (!colored) {
 		return strlen(asm_str) > 4 && rz_str_startswith_icase(asm_str, "lea") && asm_str[3] == ' ';
+	}
+	if (is_ascii(asm_str)) {
+		if (asm_str[1] != '[') {
+			return false;
+		}
+		size_t len = 2;
+		while (len < 5 && IS_DIGIT(asm_str[len])) {
+			len++;
+		}
+		const char *name = "mlea\x1b[0m";
+		if (len == 2 || !rz_str_startswith_icase(asm_str + len, name)) {
+			return false;
+		}
+		const char next = asm_str[len + strlen(name)];
+		return next && next != '\n';
 	}
 	RzRegex *re = rz_regex_new("(^\x1b\\[\\d{1,3}mlea\x1b\\[0m.+)", RZ_REGEX_EXTENDED | RZ_REGEX_CASELESS, 0, NULL);
 	if (!re) {

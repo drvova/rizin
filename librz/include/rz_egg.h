@@ -30,6 +30,7 @@ typedef struct rz_egg_lang_t {
 	int pushargs;
 	int nalias;
 	int nsyscalls;
+	int failed; ///< BOOL, the program can't be compiled
 	char *conditionstr;
 	char *syscallbody;
 	char *includefile;
@@ -68,6 +69,7 @@ typedef struct rz_egg_lang_t {
 	int oc;
 	int mode;
 	int inlinectr;
+	int strings_end; ///< end of the strings of the current call in the fixed part of the frame
 	struct {
 		char *name;
 		char *body;

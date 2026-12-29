@@ -1347,3 +1347,53 @@ x1 = 0x9796959493929190
 x2 = 0x0000000000000000
 EOF
 RUN
+
+NAME=ldpsw, ldxp, ldaxp, stxp and stlxp
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=arm
+e asm.bits=64
+wx fffffffffeffffff7f00000080ffffff1112131415161718191a1b1c1d1e1f20 @ 0x100
+# ldpsw x0, x2, [x1]; ldpsw x3, x4, [x1, 8]!; ldxp x5, x6, [x1]; ldaxp w5, w6, [x1]
+wx 200840692310c16925187fc825987f88
+# stxp w7, x0, x2, [x8]; stlxp w7, w0, w2, [x9]; ldxp x1, xzr, [x1]
+wx 000927c820892788217c7fc8 @ 0x10
+aei
+aeip
+ar x1=0x100
+ar x7=0x55
+ar x8=0x140
+ar x9=0x150
+aes 1
+ar x0; ar x2
+aes 1
+ar x1; ar x3; ar x4
+aes 1
+ar x5; ar x6
+aes 1
+ar x5; ar x6
+aes 1
+ar x7
+ar x7=0x55
+aes 1
+ar x7
+p8 24 @ 0x140
+aes 1
+ar x1
+EOF
+EXPECT=<<EOF
+x0 = 0xffffffffffffffff
+x2 = 0xfffffffffffffffe
+x1 = 0x0000000000000108
+x3 = 0x000000000000007f
+x4 = 0xffffffffffffff80
+x5 = 0xffffff800000007f
+x6 = 0x1817161514131211
+x5 = 0x000000000000007f
+x6 = 0x00000000ffffff80
+x7 = 0x0000000000000000
+x7 = 0x0000000000000000
+fffffffffffffffffefffffffffffffffffffffffeffffff
+x1 = 0xffffff800000007f
+EOF
+RUN

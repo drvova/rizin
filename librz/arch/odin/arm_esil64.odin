@@ -525,7 +525,7 @@ access_size :: proc "contextless" (w: ^Writer, index: int) -> u32 {
 	     cs.AARCH64_INS_STLURH,
 	     cs.AARCH64_INS_STLLRH:
 		return 2
-	case cs.AARCH64_INS_LDRSW, cs.AARCH64_INS_LDURSW, cs.AARCH64_INS_LDAPURSW:
+	case cs.AARCH64_INS_LDRSW, cs.AARCH64_INS_LDURSW, cs.AARCH64_INS_LDPSW, cs.AARCH64_INS_LDAPURSW:
 		return 4
 	}
 	return bits_of(w, index) / 8
@@ -613,7 +613,7 @@ store :: proc "contextless" (w: ^Writer) {
 
 // LDP, STP and similar instructions, whose operands are two registers and the memory
 @(private = "file")
-access_pair :: proc "contextless" (w: ^Writer, is_load: bool) {
+access_pair :: proc "contextless" (w: ^Writer, is_load: bool, is_signed := false) {
 	size := access_size(w, 0)
 	if size == 0 {
 		return
@@ -638,11 +638,18 @@ access_pair :: proc "contextless" (w: ^Writer, is_load: bool) {
 	}
 	if is_load {
 		// Both values are loaded before the first register changes, which can be the base.
+		extend: cstring = ",~" if is_signed else ""
+		if is_signed {
+			util.rz_strbuf_appendf(w.output, "%u,", size * 8)
+		}
 		util.rz_strbuf_appendf(w.output, "%u,", size)
 		write_pair_address(w, base, displacement, operator)
-		util.rz_strbuf_appendf(w.output, ",+,[%u],", size)
+		util.rz_strbuf_appendf(w.output, ",+,[%u]%s,", size, extend)
+		if is_signed {
+			util.rz_strbuf_appendf(w.output, "%u,", size * 8)
+		}
 		write_pair_address(w, base, displacement, operator)
-		util.rz_strbuf_appendf(w.output, ",[%u]", size)
+		util.rz_strbuf_appendf(w.output, ",[%u]%s", size, extend)
 		for index in 0 ..< 2 {
 			write(w, ",", name_of(w, written_register(arm64_register(w, index))), ",=")
 		}
@@ -657,6 +664,25 @@ access_pair :: proc "contextless" (w: ^Writer, is_load: bool) {
 		write(w, ",")
 		change_base(w, base, displacement, operator)
 	}
+}
+
+// STXP and STLXP, which always succeed. The operands are the register of the result, the
+// two stored registers and the memory without an offset.
+@(private = "file")
+store_exclusive_pair :: proc "contextless" (w: ^Writer) {
+	size, base := access_size(w, 1), base_of(w, 3)
+	util.rz_strbuf_appendf(
+		w.output,
+		"%s,%s,=[%u],%s,%u,%s,+,=[%u],0",
+		register(w, 1),
+		base,
+		size,
+		register(w, 2),
+		size,
+		base,
+		size,
+	)
+	set(w)
 }
 
 // CSEL and CSINC, which increments the second value
@@ -888,7 +914,15 @@ write_instruction :: proc "contextless" (w: ^Writer) {
 			access_size(w, 1),
 		)
 		set(w)
-	case cs.AARCH64_INS_LDP, cs.AARCH64_INS_LDNP, cs.AARCH64_INS_LDIAPP:
+	case cs.AARCH64_INS_STXP, cs.AARCH64_INS_STLXP:
+		store_exclusive_pair(w)
+	case cs.AARCH64_INS_LDPSW:
+		access_pair(w, true, true)
+	case cs.AARCH64_INS_LDP,
+	     cs.AARCH64_INS_LDNP,
+	     cs.AARCH64_INS_LDIAPP,
+	     cs.AARCH64_INS_LDXP,
+	     cs.AARCH64_INS_LDAXP:
 		access_pair(w, true)
 	case cs.AARCH64_INS_STNP, cs.AARCH64_INS_STP, cs.AARCH64_INS_STILP:
 		access_pair(w, false)

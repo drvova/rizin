@@ -335,6 +335,7 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		case WASM_OP_F64GT:
 		case WASM_OP_F64LE:
 		case WASM_OP_F64GE:
+		case WASM_OP_REFISNULL:
 			op->type = RZ_ANALYSIS_OP_TYPE_CMP;
 			break;
 		case WASM_OP_I32EXTEND8S:
@@ -356,6 +357,7 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		case WASM_OP_I64CONST:
 		case WASM_OP_F32CONST:
 		case WASM_OP_F64CONST:
+		case WASM_OP_REFNULL:
 			op->type = RZ_ANALYSIS_OP_TYPE_MOV;
 			break;
 		case WASM_OP_I64ADD:
@@ -373,11 +375,22 @@ static int wasm_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 
 		case WASM_OP_NOP:
 			op->type = RZ_ANALYSIS_OP_TYPE_NOP;
 			break;
+		// A tail call ends the function like return, but the analysis must go on to its last end.
+		case WASM_OP_RETURNCALLINDIRECT:
 		case WASM_OP_CALLINDIRECT:
 			// The operand is the index of the type, the function is on the stack.
 			op->type = RZ_ANALYSIS_OP_TYPE_UCALL;
 			op->fail = addr + op->size;
 			break;
+		case WASM_OP_REFFUNC: {
+			op->type = RZ_ANALYSIS_OP_TYPE_LEA;
+			ut64 function = get_cf_offset(analysis, data, len);
+			if (function != UT64_MAX) {
+				op->ptr = function;
+			}
+			break;
+		}
+		case WASM_OP_RETURNCALL:
 		case WASM_OP_CALL:
 			op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 			op->jump = get_cf_offset(analysis, data, len);

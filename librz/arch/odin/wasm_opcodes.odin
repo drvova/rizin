@@ -9,24 +9,24 @@ package rz_arch
 // The operands which follow an opcode.
 Wasm_Operands :: enum u8 {
 	None,
-	// Signed LEB128 number of the result type or of the type of the function
+	// Value type, or signed LEB128 number of the type of the function
 	Block_Type,
+	// Number of value types and the types
+	Value_Types,
+	Heap_Type,
 	Index,
 	// Number of labels, the labels and the default label
 	Labels,
-	Type_And_Table,
 	Two_Indices,
 	// The text has the index of the memory or table first
 	Segment_And_Index,
-	// Alignment and offset
+	// Alignment, optionally the index of the memory, and offset
 	Memory,
 	// Like Memory, printed with names
 	Vector_Memory,
 	Vector_Memory_And_Lane,
 	Vector_Bytes,
 	Lane,
-	// One byte for the index of the memory
-	Reserved,
 	// One byte which must be 0
 	Zero,
 	I32,
@@ -57,9 +57,12 @@ wasm_core: [256]Wasm_Definition = {
 	0x0e = {"brtable", .Labels, OP_TYPE_UNK},
 	0x0f = {"return", .None, OP_TYPE_CRET},
 	0x10 = {"call", .Index, OP_TYPE_CALL},
-	0x11 = {"call_indirect", .Type_And_Table, OP_TYPE_UCALL},
+	0x11 = {"call_indirect", .Two_Indices, OP_TYPE_UCALL},
+	0x12 = {"return_call", .Index, OP_TYPE_CALL},
+	0x13 = {"return_call_indirect", .Two_Indices, OP_TYPE_UCALL},
 	0x1a = {"drop", .None, OP_TYPE_UNK},
 	0x1b = {"select", .None, OP_TYPE_UNK},
+	0x1c = {"select", .Value_Types, OP_TYPE_UNK},
 	0x20 = {"get_local", .Index, OP_TYPE_LOAD},
 	0x21 = {"set_local", .Index, OP_TYPE_STORE},
 	0x22 = {"tee_local", .Index, OP_TYPE_STORE},
@@ -90,8 +93,8 @@ wasm_core: [256]Wasm_Definition = {
 	0x3c = {"i64.store8", .Memory, OP_TYPE_UNK},
 	0x3d = {"i64.store16", .Memory, OP_TYPE_UNK},
 	0x3e = {"i64.store32", .Memory, OP_TYPE_UNK},
-	0x3f = {"current_memory", .Reserved, OP_TYPE_UNK},
-	0x40 = {"grow_memory", .Reserved, OP_TYPE_UNK},
+	0x3f = {"current_memory", .Index, OP_TYPE_UNK},
+	0x40 = {"grow_memory", .Index, OP_TYPE_UNK},
 	0x41 = {"i32.const", .I32, OP_TYPE_MOV},
 	0x42 = {"i64.const", .I64, OP_TYPE_MOV},
 	0x43 = {"f32.const", .F32, OP_TYPE_MOV},
@@ -224,6 +227,9 @@ wasm_core: [256]Wasm_Definition = {
 	0xc2 = {"i64.extend8_s", .None, OP_TYPE_CAST},
 	0xc3 = {"i64.extend16_s", .None, OP_TYPE_CAST},
 	0xc4 = {"i64.extend32_s", .None, OP_TYPE_CAST},
+	0xd0 = {"ref.null", .Heap_Type, OP_TYPE_MOV},
+	0xd1 = {"ref.is_null", .None, OP_TYPE_CMP},
+	0xd2 = {"ref.func", .Index, OP_TYPE_LEA},
 }
 
 // After the prefix 0xfc

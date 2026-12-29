@@ -233,7 +233,7 @@ include_file :: proc "contextless" (op: ^Asm_Op, argument: cstring) -> c.int {
 
 // Define a name which is replaced in the following lines. line is restored.
 @(private = "file")
-define_equ :: proc "contextless" (code: ^Asm_Code, argument: [^]u8) {
+define_equ :: proc "contextless" (equs: ^Equ_Index, argument: [^]u8) {
 	separators := [?]c.int{',', '=', ' '}
 	for separator in separators {
 		end := ([^]u8)(libc.strchr(cstring(argument), separator))
@@ -241,7 +241,7 @@ define_equ :: proc "contextless" (code: ^Asm_Code, argument: [^]u8) {
 			continue
 		}
 		end[0] = 0
-		rz_asm_code_set_equ(code, cstring(argument), cstring(end[1:]))
+		equ_index_set(equs, cstring(argument), cstring(end[1:]))
 		end[0] = u8(separator)
 		return
 	}
@@ -264,18 +264,56 @@ set_system :: proc "contextless" (a: ^Asm, os: cstring) {
 	syscall.rz_syscall_setup(a.syscall, a.sdb_opcodes_path, arch, a.bits, nil, os)
 }
 
+// Append size bytes of instructions without effect to buffer, if their size divides
+// size.
+append_nops :: proc "contextless" (a: ^Asm, buffer: ^util.String_Buffer, size: c.int) -> bool {
+	nop: Asm_Op
+	nop_size := rz_asm_assemble(a, &nop, "nop")
+	defer rz_asm_op_fini(&nop)
+	if nop_size <= 0 || size % nop_size != 0 || util.rz_strbuf_length(&nop.buf) != c.size_t(nop_size) {
+		return false
+	}
+	for _ in 0 ..< size / nop_size {
+		util.rz_strbuf_append_n(buffer, ([^]u8)(util.rz_strbuf_get(&nop.buf)), c.size_t(nop_size))
+	}
+	return true
+}
+
+// Set the bytes to the padding up to the next multiple of the number in argument:
+// instructions without effect, or zeros if none fit.
+@(private = "file")
+align :: proc "contextless" (a: ^Asm, code: ^Asm_Code, op: ^Asm_Op, argument: cstring) -> c.int {
+	alignment := util.rz_num_math_ut64(nil, argument)
+	if alignment > u64(max(i32)) {
+		return -1
+	}
+	code.code_align = c.int(alignment)
+	util.rz_strbuf_fini(&op.buf)
+	util.rz_strbuf_init(&op.buf)
+	if alignment <= 1 {
+		return 0
+	}
+	size := c.int((alignment - a.pc % alignment) % alignment)
+	// The bytes behind the ones of the op are zeros.
+	if size > 0 {
+		append_nops(a, &op.buf, size)
+	}
+	return size
+}
+
 // Evaluate the directive in line, which starts with a '.' and has no white space
 // at its end. Returns the number of bytes, which are in op, or a negative one if
 // there is an error. ok is false if the directive is unknown.
 asm_directive :: proc "contextless" (
 	a: ^Asm,
-	code: ^Asm_Code,
+	equs: ^Equ_Index,
 	op: ^Asm_Op,
 	line: [^]u8,
 ) -> (
 	size: c.int,
 	ok: bool,
 ) {
+	code := equs.code
 	directive: Directive
 	rest: [^]u8
 	for entry in directives {
@@ -307,7 +345,7 @@ asm_directive :: proc "contextless" (
 	case .Ascii:
 		size = set_string(op, optional_argument, false)
 	case .Align:
-		code.code_align = c.int(util.rz_num_math_ut64(nil, optional_argument))
+		size = align(a, code, op, optional_argument)
 	case .Arm:
 		rz_asm_use(a, "arm")
 		rz_asm_set_bits(a, 32)
@@ -354,7 +392,7 @@ asm_directive :: proc "contextless" (
 			util.rz_log(#procedure, #file, #line, .Debug, nil, ".global directive not yet implemented\n")
 		}
 	case .Equ:
-		define_equ(code, rest)
+		define_equ(equs, rest)
 	case .Org:
 		rz_asm_set_pc(a, util.rz_num_math_ut64(nil, argument))
 	case .Offset:

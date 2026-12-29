@@ -121,6 +121,20 @@ DECIMAL_ADC :: "DUP,C,+,a,+,0xff,&,!,Z,=," +
 DECIMAL_SBC :: "DUP,DUP,0x0f,&,C,!,+,0x0f,a,&,-,DUP,0x8000,&,?{,6,SWAP,-,0x0f,&,0x10,SWAP,-,}," +
 	"SWAP,0xf0,&,SWAP,-,0xf0,a,&,+,DUP,0x8000,&,?{,0x60,SWAP,-,},0xff,&,SWAP"
 
+// The rotation of A after its AND with the operand. C and V come from the bits 6 and 5
+// of the result. The decimal mode corrects each digit which was at least 5 before the
+// rotation, C is set if the highest one was corrected, and V if the rotation changed
+// bit 6. The comparison is signed for a register, but not for a sum.
+@(private = "file")
+ARR :: "#,a,&=,C,N,=,7,N,<<,1,a,>>,|,DUP,!,Z,=," +
+	"D,?{," +
+	"DUP,a,^,0x40,&,!,!,V,=,0x4f,0,a,+,>,C,=," +
+	"4,0x0f,a,&,>,?{,DUP,0xf0,&,SWAP,6,+,0x0f,&,|,}," +
+	"C,?{,0x60,+,},0xff,&,a,=," +
+	"}{," +
+	"a,=,6,a,>>,1,&,C,=,5,a,>>,1,&,C,^,V,=," +
+	"}"
+
 // 9,$b instead of 8,$b, because the latter is wrong for 0 - 0xff - 1. C is the
 // inverted borrow.
 @(private = "file")
@@ -136,8 +150,11 @@ BRANCH_END :: ",?{,@,pc,=,}"
 @(rodata, private = "file")
 ESIL := #partial [Mos6502_Operation]cstring {
 	.Adc = ADC_BEGIN + "D,?{," + DECIMAL_ADC + ",}{,a,+=,7,$c,C,a,+=,7,$c,|,C,:=" + ARITHMETIC_END + ",}",
+	.Anc = "#,a,&=" + ESIL_NZ + ",7,a,>>,C,=",
 	.And = "#,a,&=" + ESIL_NZ,
+	.Arr = ARR,
 	.Asl = "1,#,<<,@,=[1],7,$c,C,:=" + ESIL_NZ,
+	.Asr = "#,a,&=,1,a,&,C,=,1,a,>>=" + ESIL_NZ,
 	.Bcc = "C,!" + BRANCH_END,
 	.Bcs = "C" + BRANCH_END,
 	.Beq = "Z" + BRANCH_END,
@@ -184,6 +201,7 @@ ESIL := #partial [Mos6502_Operation]cstring {
 	.Rti = "sp,++=,0x100,sp,+,[1],flags,=,sp,++=,0x100,sp,+,[1],sp,++=,8,0x100,sp,+,[1],<<,|,pc,=",
 	.Rts = "sp,++=,0x100,sp,+,[1],sp,++=,8,0x100,sp,+,[1],<<,|,1,+,pc,=",
 	.Sbc = SBC_BEGIN + "D,?{," + DECIMAL_SBC + ",},C,!,+,a,-=,9,$b,C,:=,C,!=" + ARITHMETIC_END + ",D,?{,a,=,}",
+	.Sbx = "a,x,&=,#,0,x,+,>=,C,=,#,x,-=" + ESIL_NZ,
 	.Sec = "1,C,=",
 	.Sed = "1,D,=",
 	.Sei = "1,I,=",

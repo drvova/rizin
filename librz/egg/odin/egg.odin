@@ -379,7 +379,7 @@ rz_egg_compile :: proc "c" (egg: ^Egg) -> c.int {
 		)
 		return 0
 	}
-	return 1
+	return c.int(egg.lang.failed == 0)
 }
 
 @(private = "file")

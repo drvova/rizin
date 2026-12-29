@@ -69,10 +69,12 @@ restore_stack :: proc "c" (egg: ^Egg, size: c.int) {
 
 @(private = "file")
 get_while_end :: proc "c" (egg: ^Egg, output: [^]u8, condition, label: cstring) {
+	prefix := [2]u8{u8(egg.lang.varxs), 0}
 	util.snprintf(
 		output,
 		WHILE_END_SIZE,
-		"get_while_end (%s, %s)\n",
+		"get_while_end (%s%s, %s)\n",
+		cstring(raw_data(&prefix)),
 		"" if condition == nil else condition,
 		label,
 	)
@@ -144,6 +146,14 @@ branch :: proc "c" (egg: ^Egg, less, greater, equal, not: [^]u8, size: c.int, de
 	comparison, text := split_condition(less, greater, equal, not)
 	operand_buffer: [OPERAND_SIZE]u8 = ---
 	operand := rz_egg_lang_mkvar(egg, raw_data(&operand_buffer), text, 0)
+	if operand != nil && egg.lang.varxs != 0 {
+		if egg.lang.varxs == '*' {
+			load(egg, operand, egg.lang.varsize)
+		} else {
+			load_ptr(egg, operand)
+		}
+		replace_text(&operand, util.rz_str_dup("a0"))
+	}
 	rz_egg_printf(egg, "%s (%s) => (%s)\n", skip_branches[comparison], operand, destination)
 	util.free(rawptr(operand))
 }

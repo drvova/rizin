@@ -244,6 +244,7 @@ finish_element :: proc "contextless" (egg: ^Egg, text: [^]u8) {
 			}
 		}
 		lang.nargs = 0
+		lang.strings_end = 0
 		if lang.mode == MODE_GOTO {
 			lang.mode = MODE_NORMAL
 		}
@@ -824,10 +825,9 @@ finish_assignment :: proc "contextless" (egg: ^Egg) {
 		}
 		return
 	}
-	size := lang.varsize
 	register := emit.regs(egg, EXPRESSION_LEVEL - 1)
 	equal[0] = 0
-	emit.mathop(egg, '=', size, '$', "0", register)
+	emit.mathop(egg, '=', 'l', '$', "0", register)
 	// The operands are parts of elem, which no callback changes.
 	emit_expression(egg, skip_spaces(equal[1:]), EXPRESSION_LEVEL)
 
@@ -843,7 +843,7 @@ finish_assignment :: proc "contextless" (egg: ^Egg) {
 		}
 		type = ' '
 	}
-	emit.mathop(egg, '=', size, type, register, destination)
+	emit.mathop(egg, '=', lang.varsize, type, register, destination)
 	util.free(rawptr(destination))
 }
 

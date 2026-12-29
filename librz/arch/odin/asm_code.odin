@@ -126,6 +126,129 @@ rz_asm_code_equ_replace :: proc "c" (code: ^Asm_Code, text: cstring) -> cstring 
 	return cstring(result)
 }
 
+@(private = "file")
+is_word :: proc "contextless" (text: [^]u8) -> bool {
+	for index := 0;; index += 1 {
+		if text[index] == 0 {
+			return index > 0
+		}
+		if !is_word_character(text[index]) {
+			return false
+		}
+	}
+}
+
+// The names of labels and constants in code, which many lines are searched for.
+Equ_Index :: struct {
+	code:    ^Asm_Code,
+	// ^Asm_Equ, the same as in the list of the code, which owns them.
+	equs:    util.Pointer_Vector,
+	// The position of each name in equs.
+	numbers: ^util.HtSU,
+	// The positions of the names which are no single word, as int.
+	others:  util.Vector,
+}
+
+// code must have no names yet.
+equ_index_init :: proc "contextless" (index: ^Equ_Index, code: ^Asm_Code) -> bool {
+	index.code = code
+	util.rz_pvector_init(&index.equs, nil)
+	util.rz_vector_init(&index.others, size_of(int), nil, nil)
+	index.numbers = util.ht_su_new(.Duplicate)
+	return index.numbers != nil
+}
+
+equ_index_fini :: proc "contextless" (index: ^Equ_Index) {
+	util.rz_pvector_fini(&index.equs)
+	util.rz_vector_fini(&index.others)
+	util.ht_su_free(index.numbers)
+}
+
+// Same as rz_asm_code_set_equ(), without a search through all names.
+equ_index_set :: proc "contextless" (index: ^Equ_Index, key, value: cstring) -> bool {
+	found: c.bool
+	number := int(util.ht_su_find(index.numbers, key, &found))
+	if found {
+		equ := ([^]^Asm_Equ)(index.equs.v.a)[number]
+		duplicate := util.rz_str_dup(value)
+		if duplicate == nil {
+			return false
+		}
+		util.free(rawptr(equ.value))
+		equ.value = duplicate
+		return true
+	}
+	if index.code.equs == nil {
+		index.code.equs = util.rz_list_newf(util.List_Free(rawptr(rz_asm_equ_item_free)))
+		if index.code.equs == nil {
+			return false
+		}
+	}
+	equ := (^Asm_Equ)(util.calloc(1, size_of(Asm_Equ)))
+	if equ == nil {
+		return false
+	}
+	equ.key = util.rz_str_dup(key)
+	equ.value = util.rz_str_dup(value)
+	if equ.key == nil || equ.value == nil || util.rz_list_append(index.code.equs, equ) == nil {
+		rz_asm_equ_item_free(equ)
+		return false
+	}
+	number = int(index.equs.v.len)
+	if util.rz_vector_push(&index.equs.v, &equ) == nil {
+		return false
+	}
+	if !is_word(([^]u8)(key)) && util.rz_vector_push(&index.others, &number) == nil {
+		return false
+	}
+	return bool(util.ht_su_insert(index.numbers, key, u64(number)))
+}
+
+// Returns the number of the first name in text which is not below from, or -1.
+@(private = "file")
+first_name :: proc "contextless" (index: ^Equ_Index, text: [^]u8, from: int) -> int {
+	first := -1
+	for word := text; word[0] != 0; {
+		if !is_word_character(word[0]) {
+			word = word[1:]
+			continue
+		}
+		end := word
+		for is_word_character(end[0]) {
+			end = end[1:]
+		}
+		behind := end[0]
+		end[0] = 0
+		found: c.bool
+		number := int(util.ht_su_find(index.numbers, cstring(word), &found))
+		end[0] = behind
+		if found && number >= from && (first < 0 || number < first) {
+			first = number
+		}
+		word = end
+	}
+	for other in ([^]int)(index.others.a)[:index.others.len] {
+		if first >= 0 && other >= first {
+			break
+		}
+		equ := ([^]^Asm_Equ)(index.equs.v.a)[other]
+		if other >= from && libc.strstr(cstring(text), equ.key) != nil {
+			return other
+		}
+	}
+	return first
+}
+
+// Same as rz_asm_code_equ_replace(), but only visits the names which are in text.
+equ_index_replace :: proc "contextless" (index: ^Equ_Index, text: [^]u8) -> [^]u8 {
+	text := text
+	for number := first_name(index, text, 0); number >= 0; number = first_name(index, text, number + 1) {
+		equ := ([^]^Asm_Equ)(index.equs.v.a)[number]
+		text = replace_name(text, equ.key, equ.value)
+	}
+	return text
+}
+
 @(export)
 rz_asm_code_get_hex :: proc "c" (code: ^Asm_Code) -> cstring {
 	if !util.precondition(code != nil) {

@@ -1293,13 +1293,32 @@ IL_LIFTER(movsw) {
 }
 
 /**
+ * \brief Move the lowest \p size bits between vector registers and the memory
+ *
+ * A load clears the upper bits of the register, a move between registers does not change them.
+ */
+static RzILOpEffect *x86_il_move_scalar(const X86ILIns *ins, ut64 pc, RzAnalysis *analysis, ut32 size) {
+	if (ins->operands[0].type == X86_OP_MEM) {
+		return x86_il_set_op(0, UNSIGNED(size, x86_il_get_op(1)));
+	}
+	if (ins->operands[1].type == X86_OP_MEM) {
+		return x86_il_set_op(0, UNSIGNED(128, x86_il_get_op(1)));
+	}
+	RzILOpPure *upper = SHIFTL0(SHIFTR0(x86_il_get_op(0), U8(size)), U8(size));
+	return x86_il_set_op(0, LOGOR(upper, UNSIGNED(128, UNSIGNED(size, x86_il_get_op(1)))));
+}
+
+/**
  * MOVSD
  * Move string dword
  * No operands
+ *
+ * Move a double, see x86_il_move_scalar()
+ * Encoding: RM, MR
  */
 IL_LIFTER(movsd) {
 	if (!x86_il_is_string_instruction(ins)) {
-		return x86_il_unimpl(ins, pc, analysis, ctx);
+		return x86_il_move_scalar(ins, pc, analysis, 64);
 	}
 	return x86_il_movs_helper(ins, pc, analysis, 32);
 }
@@ -1606,6 +1625,71 @@ IL_LIFTER(pusha) {
 		push = SEQ2(push, x86_push_helper(i == 4 ? VARL("_sp") : x86_il_get_reg(regs[i]), size));
 	}
 	return push;
+}
+
+/**
+ * POPA, POPAD
+ * Pop all general-purpose registers except for the stack pointer, whose value on the stack is ignored
+ * Encoding: ZO
+ */
+IL_LIFTER(popa) {
+	static const X86Reg regs16[] = { X86_REG_DI, X86_REG_SI, X86_REG_BP, X86_REG_NONE, X86_REG_BX, X86_REG_DX, X86_REG_CX, X86_REG_AX };
+	static const X86Reg regs32[] = { X86_REG_EDI, X86_REG_ESI, X86_REG_EBP, X86_REG_NONE, X86_REG_EBX, X86_REG_EDX, X86_REG_ECX, X86_REG_EAX };
+	const ut32 size = ins->structure->operand_width / BITS_PER_BYTE;
+	const X86Reg *regs = size == 4 ? regs32 : regs16;
+
+	RzILOpEffect *ret = NULL;
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(regs16); i++) {
+		PopHelper pop = x86_pop_helper(size);
+		RzILOpEffect *set = pop.eff;
+		if (regs[i] == X86_REG_NONE) {
+			rz_il_op_pure_free(pop.val);
+		} else {
+			set = SEQ2(x86_il_set_reg(regs[i], pop.val), pop.eff);
+		}
+		ret = ret ? SEQ2(ret, set) : set;
+	}
+	return ret;
+}
+
+/**
+ * IRET, IRETD, IRETQ
+ * Return from an interrupt
+ * Encoding: ZO
+ *
+ * The stack pointer and its segment are on the stack too in 64 bit mode, and in protected mode if the
+ * privilege level changes. The nested tasks (NT) and the virtual 8086 mode (VM) are not implemented.
+ */
+IL_LIFTER(iret) {
+	const ut32 size = ins->structure->operand_width / BITS_PER_BYTE;
+	PopHelper offset = x86_pop_helper(size);
+	PopHelper selector = x86_pop_helper(size);
+	PopHelper flags = x86_pop_helper(size);
+	RzILOpEffect *ret = SEQ6(
+		SETL("_offset", x86_il_extend_to_address(offset.val, size, analysis)), offset.eff,
+		SETL("_selector", UNSIGNED(16, selector.val)), selector.eff,
+		SETL("_new_flags", flags.val), flags.eff);
+
+	if (analysis->bits != 16) {
+		PopHelper sp = x86_pop_helper(size);
+		PopHelper ss = x86_pop_helper(size);
+		RzILOpEffect *set_stack = SEQ5(
+			SETL("_sp", x86_il_extend_to_address(sp.val, size, analysis)), sp.eff,
+			SETL("_ss", UNSIGNED(16, ss.val)),
+			x86_il_set_reg(X86_REG_RSP, VARL("_sp")),
+			x86_il_set_reg(X86_REG_SS, VARL("_ss")));
+		rz_il_op_effect_free(ss.eff);
+		if (analysis->bits == 32) {
+			/* The privilege level is in the lowest two bits of the selector. CS is never 0 in this mode,
+			 * so the current level is not known then and assumed to stay the same. */
+			RzILOpPure *new_level = LOGAND(VARL("_selector"), UN(16, 3));
+			RzILOpPure *level = LOGAND(x86_il_get_reg(X86_REG_CS), UN(16, 3));
+			RzILOpBool *is_outer = AND(NON_ZERO(x86_il_get_reg(X86_REG_CS)), UGT(new_level, level));
+			set_stack = BRANCH(is_outer, set_stack, NOP());
+		}
+		ret = SEQ2(ret, set_stack);
+	}
+	return SEQ3(ret, x86_il_set_flags(VARL("_new_flags"), size * BITS_PER_BYTE), x86_il_far_jump(analysis));
 }
 
 /**

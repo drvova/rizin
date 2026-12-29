@@ -239,6 +239,8 @@ x86_il_ins x86_ins[X86_INS_MAX_VALUE + 1] = {
 	[X86_INS_OR] = x86_il_or,
 	[X86_INS_OUT] = x86_il_out,
 	[X86_INS_POP] = x86_il_pop,
+	[X86_INS_POPA] = x86_il_popa,
+	[X86_INS_POPAD] = x86_il_popa,
 	[X86_INS_POPF] = x86_il_popf,
 	[X86_INS_POPFD] = x86_il_popfd,
 	[X86_INS_POPFQ] = x86_il_popfq,
@@ -253,6 +255,9 @@ x86_il_ins x86_ins[X86_INS_MAX_VALUE + 1] = {
 	[X86_INS_ROL] = x86_il_rol,
 	[X86_INS_ROR] = x86_il_ror,
 	[X86_INS_RET] = x86_il_ret,
+	[X86_INS_IRET] = x86_il_iret,
+	[X86_INS_IRETD] = x86_il_iret,
+	[X86_INS_IRETQ] = x86_il_iret,
 	[X86_INS_SAHF] = x86_il_sahf,
 	[X86_INS_SAR] = x86_il_sar,
 	[X86_INS_SHL] = x86_il_shl,
@@ -343,6 +348,17 @@ x86_il_ins x86_ins[X86_INS_MAX_VALUE + 1] = {
 	[X86_INS_FNOP] = x86_il_fnop,
 	[X86_INS_FISTTP] = x86_il_fisttp,
 
+	/* SSE/SSE2 moves */
+	[X86_INS_MOVAPS] = x86_il_movaps,
+	[X86_INS_MOVUPS] = x86_il_movaps,
+	[X86_INS_MOVAPD] = x86_il_movaps,
+	[X86_INS_MOVUPD] = x86_il_movaps,
+	[X86_INS_MOVDQA] = x86_il_movaps,
+	[X86_INS_MOVDQU] = x86_il_movaps,
+	[X86_INS_MOVSS] = x86_il_movss,
+	[X86_INS_MOVD] = x86_il_movd,
+	[X86_INS_MOVQ] = x86_il_movq,
+
 	/* SSE/SSE2 scalar floating-point instructions */
 	[X86_INS_ADDSD] = x86_il_addsd,
 	[X86_INS_ADDSS] = x86_il_addss,
@@ -362,7 +378,6 @@ x86_il_ins x86_ins[X86_INS_MAX_VALUE + 1] = {
 	[X86_INS_CVTSS2SD] = x86_il_cvtss2sd,
 
 	/* unimplemented instructions */
-	[X86_INS_IRET] = x86_il_unimpl,
 	[X86_INS_INSB] = x86_il_unimpl,
 	[X86_INS_INSW] = x86_il_unimpl,
 	[X86_INS_OUTSB] = x86_il_unimpl,
@@ -393,6 +408,8 @@ static bool x86_il_has_register(X86Reg reg, int bits) {
 	case ZYDIS_REGCLASS_CONTROL:
 	case ZYDIS_REGCLASS_DEBUG:
 		return bits != 16 && id < 8;
+	case ZYDIS_REGCLASS_MMX:
+		return false;
 	default:
 		return true;
 	}

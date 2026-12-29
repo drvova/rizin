@@ -31,6 +31,39 @@ set_scalar :: proc "contextless" (lift: ^X86_Il_Lift, value: ^il.Pure, format: u
 	return x86_il_set_operand(lift, 0, il_logor(upper, il_unsigned(128, il_f2bv(value))))
 }
 
+// MOVAPS, MOVUPS, MOVAPD, MOVUPD, MOVDQA, MOVDQU. The exception of the aligned ones for
+// other addresses is not implemented.
+x86_il_move_vector :: proc "contextless" (lift: ^X86_Il_Lift) -> ^il.Effect {
+	return x86_il_set_operand(lift, 0, x86_il_get_operand(lift, 1))
+}
+
+// MOVSS, MOVSD: a load clears the upper bits of the register, a move between registers does
+// not change them.
+x86_il_move_scalar :: proc "contextless" (lift: ^X86_Il_Lift) -> ^il.Effect {
+	width: u32 = 32 if lift.mnemonic == zydis.ZYDIS_MNEMONIC_MOVSS else 64
+	if lift.operands[0].type == zydis.ZYDIS_OPERAND_TYPE_MEMORY {
+		return x86_il_set_operand(lift, 0, il_unsigned(width, x86_il_get_operand(lift, 1)))
+	}
+	if lift.operands[1].type == zydis.ZYDIS_OPERAND_TYPE_MEMORY {
+		return x86_il_set_operand(lift, 0, il_unsigned(128, x86_il_get_operand(lift, 1)))
+	}
+	upper := il_shiftl0(il_shiftr0(x86_il_get_operand(lift, 0), il_u8(u64(width))), il_u8(u64(width)))
+	value := il_unsigned(128, il_unsigned(width, x86_il_get_operand(lift, 1)))
+	return x86_il_set_operand(lift, 0, il_logor(upper, value))
+}
+
+// MOVD, MOVQ: the upper bits of a vector register are cleared.
+x86_il_move_integer :: proc "contextless" (lift: ^X86_Il_Lift) -> ^il.Effect {
+	width: u32 = 32 if lift.mnemonic == zydis.ZYDIS_MNEMONIC_MOVD else 64
+	value := il_unsigned(width, x86_il_get_operand(lift, 1))
+	destination := &lift.operands[0]
+	if destination.type == zydis.ZYDIS_OPERAND_TYPE_REGISTER &&
+	   zydis.ZydisRegisterGetClass(destination.reg.value) == zydis.ZYDIS_REGCLASS_XMM {
+		value = il_unsigned(128, value)
+	}
+	return x86_il_set_operand(lift, 0, value)
+}
+
 // ADDSD, ADDSS, SUBSD, SUBSS, MULSD, MULSS, DIVSD, DIVSS
 x86_il_scalar_arithmetic :: proc "contextless" (lift: ^X86_Il_Lift) -> ^il.Effect {
 	format: util.Float_Format

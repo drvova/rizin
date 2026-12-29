@@ -53,15 +53,16 @@ is_immediate :: proc "contextless" (value: u32) -> bool {
 	return false
 }
 
-// Returns the code which loads a variable, a number, a register or a symbol.
+// Returns the code which loads a variable, a number, a register or a symbol. With the size
+// 'b', it loads only one byte of a variable, which is extended with zeros.
 @(private = "file")
-load_operand :: proc "contextless" (register, operand: cstring) -> cstring {
+load_operand :: proc "contextless" (register, operand: cstring, size: c.int = 'l') -> cstring {
 	operand := operand
 	if ([^]u8)(operand)[0] == '$' {
 		operand = cstring(([^]u8)(operand)[1:])
 	}
 	if is_memory(operand) {
-		return util.rz_str_newf("  ldr %s, [%s]\n", register, operand)
+		return util.rz_str_newf("  %s %s, [%s]\n", load_name(size), register, operand)
 	}
 	if !is_number(operand) {
 		return util.rz_str_newf("  mov %s, %s\n", register, operand)
@@ -77,26 +78,50 @@ load_operand :: proc "contextless" (register, operand: cstring) -> cstring {
 }
 
 @(private = "file")
-emit_load_operand :: proc "contextless" (egg: ^Egg, register, operand: cstring) {
-	code := load_operand(register, operand)
+emit_load_operand :: proc "contextless" (egg: ^Egg, register, operand: cstring, size: c.int = 'l') {
+	code := load_operand(register, operand, size)
 	rz_egg_printf(egg, "%s", code if code != nil else "")
 	util.free(rawptr(code))
 }
 
-// Sets the destination to the sum of the base and the offset. This changes r7 for some
-// offsets.
 @(private = "file")
-emit_add :: proc "contextless" (egg: ^Egg, destination, base: cstring, offset: i32) {
+load_name :: proc "contextless" (size: c.int) -> cstring {
+	return "ldrb" if size == 'b' else "ldr"
+}
+
+@(private = "file")
+store_name :: proc "contextless" (size: c.int) -> cstring {
+	return "strb" if size == 'b' else "str"
+}
+
+// Returns the code which sets the destination to the sum of the base and the offset. This
+// changes r7 for some offsets.
+@(private = "file")
+add_code :: proc "contextless" (destination, base: cstring, offset: i32) -> cstring {
 	operation: cstring = "sub" if offset < 0 else "add"
 	distance := -u32(offset) if offset < 0 else u32(offset)
 	number: [16]u8 = ---
 	util.snprintf(raw_data(&number), len(number), "%u", distance)
 	operand := cstring(raw_data(&number))
-	if !is_immediate(distance) {
-		emit_load_operand(egg, "r7", operand)
-		operand = "r7"
+	if is_immediate(distance) {
+		return util.rz_str_newf("  %s %s, %s, %s\n", operation, destination, base, operand)
 	}
-	rz_egg_printf(egg, "  %s %s, %s, %s\n", operation, destination, base, operand)
+	load := load_operand("r7", operand)
+	defer util.free(rawptr(load))
+	return util.rz_str_newf(
+		"%s  %s %s, %s, r7\n",
+		load if load != nil else "",
+		operation,
+		destination,
+		base,
+	)
+}
+
+@(private = "file")
+emit_add :: proc "contextless" (egg: ^Egg, destination, base: cstring, offset: i32) {
+	code := add_code(destination, base, offset)
+	rz_egg_printf(egg, "%s", code if code != nil else "")
+	util.free(rawptr(code))
 }
 
 @(private = "file")
@@ -203,26 +228,36 @@ load_ptr :: proc "c" (egg: ^Egg, text: cstring) {
 @(private = "file")
 load :: proc "c" (egg: ^Egg, text: cstring, size: c.int) {
 	emit_load_operand(egg, "r7", text)
-	name: cstring = "ldrb" if size == 'b' else "ldr"
-	rz_egg_printf(egg, "  %s r7, [r7]\n  mov r0, r7\n", name)
+	rz_egg_printf(egg, "  %s r7, [r7]\n  mov r0, r7\n", load_name(size))
 }
 
+// Loads an operand with the prefix and the size which the parser found into r0. This changes
+// r7.
 @(private = "file")
-push_arg :: proc "c" (egg: ^Egg, prefix, number: c.int, text: cstring) {
-	switch prefix {
+load_value :: proc "contextless" (egg: ^Egg, text: cstring) {
+	switch egg.lang.varxs {
 	case '*':
 		load(egg, text, egg.lang.varsize)
 	case '&':
 		load_ptr(egg, text)
 	case:
-		emit_load_operand(egg, "r0", text)
+		emit_load_operand(egg, "r0", text, egg.lang.varsize)
 	}
+}
+
+@(private = "file")
+push_arg :: proc "c" (egg: ^Egg, prefix, number: c.int, text: cstring) {
+	load_value(egg, text)
 	rz_egg_printf(egg, "  push {r0}\n")
 }
 
 @(private = "file")
 get_result :: proc "c" (egg: ^Egg, destination: cstring) {
-	rz_egg_printf(egg, "  str r0, [%s]\n" if is_memory(destination) else "  mov %s, r0\n", destination)
+	if is_memory(destination) {
+		rz_egg_printf(egg, "  %s r0, [%s]\n", store_name(egg.lang.varsize), destination)
+	} else {
+		rz_egg_printf(egg, "  mov %s, r0\n", destination)
+	}
 }
 
 @(private = "file")
@@ -232,8 +267,32 @@ restore_stack :: proc "c" (egg: ^Egg, size: c.int) {
 
 @(private = "file")
 get_while_end :: proc "c" (egg: ^Egg, output: [^]u8, condition, label: cstring) {
-	code := load_operand("r7", condition if condition != nil else "")
-	util.snprintf(output, WHILE_END_SIZE, "%s  push {r7}\n  b %s\n", code if code != nil else "", label)
+	operand: cstring = condition if condition != nil else ""
+	comma := libc.strchr(operand, ',')
+	size := egg.lang.varsize
+	code: cstring
+	second: cstring = ""
+	switch {
+	case egg.lang.varxs == '&' && comma != nil:
+		base := util.rz_str_ndup(([^]u8)(operand), int(uintptr(comma) - uintptr(rawptr(operand))))
+		code = add_code("r7", base if base != nil else "", libc.atoi(cstring(comma[1:])))
+		util.free(rawptr(base))
+	case egg.lang.varxs == 0:
+		code = load_operand("r7", operand, size)
+	case:
+		code = load_operand("r7", operand)
+		if egg.lang.varxs == '*' {
+			second = "  ldrb r7, [r7]\n" if size == 'b' else "  ldr r7, [r7]\n"
+		}
+	}
+	util.snprintf(
+		output,
+		WHILE_END_SIZE,
+		"%s%s  push {r7}\n  b %s\n",
+		code if code != nil else "",
+		second,
+		label,
+	)
 	util.free(rawptr(code))
 }
 
@@ -278,9 +337,18 @@ branch :: proc "c" (egg: ^Egg, less, greater, equal, not: [^]u8, size: c.int, de
 	comparison, text := split_condition(less, greater, equal, not)
 	operation := skip_branches[comparison]
 	operand_buffer: [OPERAND_SIZE]u8 = ---
+	must_load := must_load_operand(text)
+	// The left side is on the stack until a pop, and loading a value can change r7.
+	egg.lang.nargs = c.int(must_load)
 	operand := rz_egg_lang_mkvar(egg, raw_data(&operand_buffer), text, 0)
+	egg.lang.nargs = 0
+	if must_load {
+		load_value(egg, operand if operand != nil else "")
+	}
 	rz_egg_printf(egg, "  pop r7\n")
-	emit_load_operand(egg, "r0", operand if operand != nil else "")
+	if !must_load {
+		emit_load_operand(egg, "r0", operand if operand != nil else "")
+	}
 	rz_egg_printf(egg, "  cmp r7, r0\n  %s %s\n", operation, destination)
 	util.free(rawptr(operand))
 }
@@ -300,21 +368,21 @@ mathop :: proc "c" (egg: ^Egg, operation, size, type: c.int, source, destination
 	name := operation_name(operation)
 	if name == nil {
 		if !is_memory(destination) {
-			emit_load_operand(egg, destination, source)
+			emit_load_operand(egg, destination, source, size)
 			return
 		}
 		if is_memory(source) || is_number(source) {
 			emit_load_operand(egg, "r7", source)
 			source = "r7"
 		}
-		rz_egg_printf(egg, "  str %s, [%s]\n", source, destination)
+		rz_egg_printf(egg, "  %s %s, [%s]\n", store_name(size), source, destination)
 		return
 	}
 	if operation == '*' ||
 	   operation == '/' ||
 	   is_memory(source) ||
 	   (is_number(source) && !is_immediate(parse_number(source))) {
-		emit_load_operand(egg, "r7", source)
+		emit_load_operand(egg, "r7", source, size)
 		source = "r7"
 	}
 	if operation == '/' {

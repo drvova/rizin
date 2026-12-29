@@ -180,8 +180,8 @@ d "int3" CC
 d "into" ce 0x0 (branch (var of) (goto int) nop)
 d "invd" 0f08
 d "invlpg byte [eax]" 0f0138
-d "iret" 66cf 0x0 empty
-d "iretd" CF
+d "iret" 66cf 0x1000 (seq (set _offset (cast 32 false (loadw 0 16 (cast 32 false (var esp))))) (set esp (+ (var esp) (bv 32 0x2))) (set _selector (cast 16 false (loadw 0 16 (cast 32 false (var esp))))) (set esp (+ (var esp) (bv 32 0x2))) (set _new_flags (loadw 0 16 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x2))) (branch (&& (! (is_zero (var cs))) (! (ule (& (var _selector) (bv 16 0x3)) (& (var cs) (bv 16 0x3))))) (seq (set _sp (cast 32 false (loadw 0 16 (cast 32 false (var esp))))) (set esp (+ (var esp) (bv 32 0x2))) (set _ss (cast 16 false (loadw 0 16 (cast 32 false (var esp))))) (set esp (var _sp)) (set ss (var _ss))) nop) (set _flags (var _new_flags)) (set cf (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x2) false)) (set pf (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x2) false)) (set af (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x2) false)) (set zf (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x1) false)) (set sf (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x1) false)) (set tf (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x1) false)) (set if (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x1) false)) (set df (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x1) false)) (set of (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x3) false)) (set nt (lsb (var _flags))) (set cs (var _selector)) (jmp (var _offset)))
+d "iretd" CF 0x1000 (seq (set _offset (loadw 0 32 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x4))) (set _selector (cast 16 false (loadw 0 32 (cast 32 false (var esp))))) (set esp (+ (var esp) (bv 32 0x4))) (set _new_flags (loadw 0 32 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x4))) (branch (&& (! (is_zero (var cs))) (! (ule (& (var _selector) (bv 16 0x3)) (& (var cs) (bv 16 0x3))))) (seq (set _sp (loadw 0 32 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x4))) (set _ss (cast 16 false (loadw 0 32 (cast 32 false (var esp))))) (set esp (var _sp)) (set ss (var _ss))) nop) (set _flags (var _new_flags)) (set cf (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x2) false)) (set pf (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x2) false)) (set af (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x2) false)) (set zf (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x1) false)) (set sf (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x1) false)) (set tf (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x1) false)) (set if (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x1) false)) (set df (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x1) false)) (set of (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x3) false)) (set nt (lsb (var _flags))) (set cs (var _selector)) (jmp (var _offset)))
 d "jnbe 0x2" 7700 0x0 (branch (&& (! (var cf)) (! (var zf))) (jmp (bv 32 0x2)) nop)
 d "jnbe 0x6" 0f8700000000 0x0 (branch (&& (! (var cf)) (! (var zf))) (jmp (bv 32 0x6)) nop)
 d "jnb 0x2" 7300 0x0 (branch (! (var cf)) (jmp (bv 32 0x2)) nop)
@@ -383,8 +383,8 @@ d "pop esp" 5c 0x0 (seq (set _val (loadw 0 32 (cast 32 false (var esp)))) (set e
 d "pop fs" 0fa1 0x0 (seq (set _val (loadw 0 32 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x4))) (set fs (cast 16 false (var _val))))
 d "pop gs" 0fa9 0x0 (seq (set _val (loadw 0 32 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x4))) (set gs (cast 16 false (var _val))))
 d "pop ss" 17 0x0 (seq (set _val (loadw 0 32 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x4))) (set ss (cast 16 false (var _val))))
-d "popad" 61
-d "popa" 6661
+d "popad" 61 0x1000 (seq (set edi (loadw 0 32 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x4))) (set esi (loadw 0 32 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x4))) (set ebp (loadw 0 32 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x4))) (set esp (+ (var esp) (bv 32 0x4))) (set ebx (loadw 0 32 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x4))) (set edx (loadw 0 32 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x4))) (set ecx (loadw 0 32 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x4))) (set eax (loadw 0 32 (cast 32 false (var esp)))) (set esp (+ (var esp) (bv 32 0x4))))
+d "popa" 6661 0x1000 (seq (set edi (| (& (var edi) (~ (bv 32 0xffff))) (cast 32 false (loadw 0 16 (cast 32 false (var esp)))))) (set esp (+ (var esp) (bv 32 0x2))) (set esi (| (& (var esi) (~ (bv 32 0xffff))) (cast 32 false (loadw 0 16 (cast 32 false (var esp)))))) (set esp (+ (var esp) (bv 32 0x2))) (set ebp (| (& (var ebp) (~ (bv 32 0xffff))) (cast 32 false (loadw 0 16 (cast 32 false (var esp)))))) (set esp (+ (var esp) (bv 32 0x2))) (set esp (+ (var esp) (bv 32 0x2))) (set ebx (| (& (var ebx) (~ (bv 32 0xffff))) (cast 32 false (loadw 0 16 (cast 32 false (var esp)))))) (set esp (+ (var esp) (bv 32 0x2))) (set edx (| (& (var edx) (~ (bv 32 0xffff))) (cast 32 false (loadw 0 16 (cast 32 false (var esp)))))) (set esp (+ (var esp) (bv 32 0x2))) (set ecx (| (& (var ecx) (~ (bv 32 0xffff))) (cast 32 false (loadw 0 16 (cast 32 false (var esp)))))) (set esp (+ (var esp) (bv 32 0x2))) (set eax (| (& (var eax) (~ (bv 32 0xffff))) (cast 32 false (loadw 0 16 (cast 32 false (var esp)))))) (set esp (+ (var esp) (bv 32 0x2))))
 d "popfd" 9d 0x0 (seq (set _flags (loadw 0 32 (cast 32 false (var esp)))) (set cf (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x2) false)) (set pf (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x2) false)) (set af (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x2) false)) (set zf (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x1) false)) (set sf (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x1) false)) (set tf (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x1) false)) (set if (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x1) false)) (set df (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x1) false)) (set of (lsb (var _flags))) (set _flags (>> (var _flags) (bv 8 0x3) false)) (set nt (lsb (var _flags))) (set esp (+ (var esp) (bv 32 0x4))))
 d "por mm0, qword [eax]" 0feb00
 d "prefetchnta byte [eax]" 0f1800
@@ -737,9 +737,9 @@ d "movq mm0, qword [eax]" 0f6f00
 d "movd dword [eax], mm0" 0f7e00
 d "movq qword [eax], mm0" 0f7f00
 d "movd xmm0, dword [eax]" 660f6e00
-d "movdqa xmm0, xmmword [eax]" 660f6f00
+d "movdqa xmm0, xmmword [eax]" 660f6f00 0x1000 (set xmm0 (loadw 0 128 (var eax)))
 d "movd dword [eax], xmm0" 660f7e00
-d "movdqa xmmword [eax], xmm0" 660f7f00
+d "movdqa xmmword [eax], xmm0" 660f7f00 0x1000 (storew 0 (var eax) (var xmm0))
 d "movdqu xmm0, xmmword [eax]" f30f6f00
 d "movq xmm0, qword [eax]" f30f7e00
 d "movdqu xmmword [eax], xmm0" f30f7f00
@@ -810,8 +810,8 @@ d "vfnmsubpd ymm0, ymm0, ymm0, ymm0" c4e37d7dc000
 d "vfnmsubps ymm0, ymm0, ymm0, ymm0" c4e37d7cc000
 d "vfnmsubss xmm0, xmm0, xmm0, xmm0" c4e3797ec000
 d "vfnmsubsd xmm0, xmm0, xmm0, xmm0" c4e3797fc000
-d "movsd xmm0, qword [eax]" f20f1000 0x0 empty
-d "movsd qword [eax], xmm0" f20f1100 0x0 empty
+d "movsd xmm0, qword [eax]" f20f1000 0x1000 (set xmm0 (cast 128 false (loadw 0 64 (var eax))))
+d "movsd qword [eax], xmm0" f20f1100 0x1000 (storew 0 (var eax) (cast 64 false (var xmm0)))
 d "movddup xmm0, qword [eax]" f20f1200
 d "cvtps2pd xmm0, qword [eax]" 0f5a00
 d "cvtpd2ps xmm0, xmmword [eax]" 660f5a00

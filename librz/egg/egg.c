@@ -451,8 +451,7 @@ RZ_API int rz_egg_compile(RzEgg *egg) {
 		RZ_LOG_ERROR("egg: expected '}' at the end of the file. %d left\n", egg->context);
 		return false;
 	}
-	// TODO: handle errors here
-	return true;
+	return !egg->lang.failed;
 }
 
 RZ_API RzBuffer *rz_egg_get_bin(RzEgg *egg) {
