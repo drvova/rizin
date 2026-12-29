@@ -37,6 +37,8 @@ typedef enum {
 	WASM_OP_TEELOCAL,
 	WASM_OP_GETGLOBAL,
 	WASM_OP_SETGLOBAL,
+	WASM_OP_TABLEGET,
+	WASM_OP_TABLESET,
 
 	// Memory-related operators
 	WASM_OP_I32LOAD = 0x28,
@@ -202,6 +204,13 @@ typedef enum {
 	WASM_OP_F32REINTERPRETI32,
 	WASM_OP_F64REINTERPRETI64,
 
+	// Sign extensions
+	WASM_OP_I32EXTEND8S,
+	WASM_OP_I32EXTEND16S,
+	WASM_OP_I64EXTEND8S,
+	WASM_OP_I64EXTEND16S,
+	WASM_OP_I64EXTEND32S,
+
 } WasmOpCodes;
 
 /***
@@ -213,6 +222,7 @@ typedef enum {
 	WASM_OP_ATOMICNOTIFY = 0x00,
 	WASM_OP_I32ATOMICWAIT,
 	WASM_OP_I64ATOMICWAIT,
+	WASM_OP_ATOMICFENCE,
 
 	// Load/Store
 	WASM_OP_I32ATOMICLOAD = 0x10,
@@ -286,9 +296,36 @@ typedef enum {
 } WasmOpAtomicCodes;
 
 typedef enum {
+	// Saturating conversions
+	WASM_OP_I32TRUNCSATF32S = 0x00,
+	WASM_OP_I32TRUNCSATF32U,
+	WASM_OP_I32TRUNCSATF64S,
+	WASM_OP_I32TRUNCSATF64U,
+	WASM_OP_I64TRUNCSATF32S,
+	WASM_OP_I64TRUNCSATF32U,
+	WASM_OP_I64TRUNCSATF64S,
+	WASM_OP_I64TRUNCSATF64U,
+
+	// Bulk memory
+	WASM_OP_MEMORYINIT,
+	WASM_OP_DATADROP,
+	WASM_OP_MEMORYCOPY,
+	WASM_OP_MEMORYFILL,
+
+	// Tables
+	WASM_OP_TABLEINIT,
+	WASM_OP_ELEMDROP,
+	WASM_OP_TABLECOPY,
+	WASM_OP_TABLEGROW,
+	WASM_OP_TABLESIZE,
+	WASM_OP_TABLEFILL,
+} WasmOpMiscCodes;
+
+typedef enum {
 	WASM_TYPE_OP_CORE,
 	WASM_TYPE_OP_ATOMIC,
 	WASM_TYPE_OP_SIMD,
+	WASM_TYPE_OP_MISC,
 } WasmTypeOp;
 
 typedef struct {
@@ -296,6 +333,7 @@ typedef struct {
 		WasmOpCodes core;
 		WasmOpAtomicCodes atomic;
 		ut32 simd; ///< opcode after the prefix 0xfd
+		WasmOpMiscCodes misc; ///< opcode after the prefix 0xfc
 	} op;
 	WasmTypeOp type;
 	int len;

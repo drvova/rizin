@@ -190,6 +190,25 @@ RZ_API RzAnalysisFunction *rz_analysis_create_function(RzAnalysis *analysis, con
 	return fcn;
 }
 
+/**
+ * \brief Create a function, with its address as a suffix of the name if another one has the name
+ *
+ * Different functions can have the same name in debug information.
+ *
+ * \return The function, or NULL if there is one at \p addr already or both names are used.
+ */
+RZ_IPI RZ_BORROW RzAnalysisFunction *rz_analysis_create_function_with_free_name(RZ_NONNULL RzAnalysis *analysis, RZ_NONNULL const char *name, ut64 addr, RzAnalysisFcnType type) {
+	rz_return_val_if_fail(analysis && name, NULL);
+	if (RZ_STR_ISEMPTY(name) || !rz_analysis_function_exists_with_name(analysis, name) ||
+		rz_analysis_get_function_at(analysis, addr)) {
+		return rz_analysis_create_function(analysis, name, addr, type);
+	}
+	char *unique = rz_str_newf("%s_%" PFMT64x, name, addr);
+	RzAnalysisFunction *fcn = unique ? rz_analysis_create_function(analysis, unique, addr, type) : NULL;
+	free(unique);
+	return fcn;
+}
+
 RZ_API bool rz_analysis_function_delete(RzAnalysisFunction *fcn) {
 	return rz_list_delete_val(fcn->analysis->fcns, fcn);
 }

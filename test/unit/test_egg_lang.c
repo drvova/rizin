@@ -94,8 +94,8 @@ static bool test_egg_lang_mathop_and_cleanup(void) {
 	// Trailing comparison operators in condition strings must not be evaluated by rz_num_math
 	char *mk_eq = rz_egg_lang_mkvar(egg, mkbuf, ".var0 == .var8", 0);
 	char *mk_gt = rz_egg_lang_mkvar(egg, mkbuf, ".var16 > .var0", 0);
-	mu_assert_streq(mk_eq, "[ebp+4]", ".var0 in == condition resolves to .var0 (not .var1)");
-	mu_assert_streq(mk_gt, "[ebp+20]", ".var16 in > condition resolves to .var16 (not .var1)");
+	mu_assert_streq(mk_eq, "[ebp]", ".var0 in == condition resolves to .var0 (not .var1)");
+	mu_assert_streq(mk_gt, "[ebp+16]", ".var16 in > condition resolves to .var16 (not .var1)");
 	free(mk_eq);
 	free(mk_gt);
 
@@ -108,7 +108,7 @@ static bool test_egg_lang_mathop_and_cleanup(void) {
 	mu_assert_true(rz_egg_compile(egg), "compile call with inline string arg and LHS var");
 	asm_code = rz_egg_get_assembly(egg);
 	mu_assert_notnull(asm_code, "assembly for call_str_lhs");
-	mu_assert_true(strstr(asm_code, "mov [ebp+68], eax") != NULL,
+	mu_assert_true(strstr(asm_code, "mov [ebp-128], eax") != NULL,
 		"return value stored into .var0 after inline string arg");
 	free(asm_code);
 

@@ -213,8 +213,9 @@ sparse_resize :: proc "c" (buffer: ^Buffer, size: u64) -> c.bool {
 	return true
 }
 
-// The cursor always moves by length. The result does not count bytes after the
-// last chunk unless there is a base buffer.
+// The cursor moves by length. The result does not count bytes after the last chunk
+// unless there is a base buffer. If that fails, the cursor stays and the result is -1,
+// but the parts in chunks and all which the base buffer could fill are still written.
 @(private = "file")
 sparse_read :: proc "c" (buffer: ^Buffer, data: [^]u8, length: u64) -> i64 {
 	if length == 0 {
@@ -232,6 +233,7 @@ sparse_read :: proc "c" (buffer: ^Buffer, data: [^]u8, length: u64) -> i64 {
 		index -= 1
 	}
 	populated, done: u64
+	is_base_ok := true
 	for done < length {
 		address := start + done
 		count := length - done
@@ -250,9 +252,12 @@ sparse_read :: proc "c" (buffer: ^Buffer, data: [^]u8, length: u64) -> i64 {
 		if sparse.base == nil {
 			memset(data[done:], c.int(buffer.overflow_byte), c.size_t(count))
 		} else if rz_buf_read_at(sparse.base, address, data[done:], count) < 0 {
-			return -1
+			is_base_ok = false
 		}
 		done += count
+	}
+	if !is_base_ok {
+		return -1
 	}
 	sparse.offset = start + length
 	return i64(length if sparse.base != nil else populated)
@@ -279,6 +284,9 @@ sparse_write :: proc "c" (buffer: ^Buffer, data: [^]u8, length: u64) -> i64 {
 @(private = "file")
 sparse_seek :: proc "c" (buffer: ^Buffer, address: i64, whence: c.int) -> i64 {
 	sparse := state(buffer)
+	if sparse.base != nil && sparse.base.type == .Io && whence != BUFFER_SEEK_END {
+		return buffer_seek_io_offset(&sparse.offset, address, whence)
+	}
 	size := sparse_get_size(buffer) if whence == BUFFER_SEEK_END else 0
 	offset := buffer_seek_offset(sparse.offset, size, address, whence)
 	if offset != -1 {

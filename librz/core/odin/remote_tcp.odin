@@ -42,9 +42,7 @@ end_waiting :: proc "contextless" (core: ^Core, bed: rawptr) {
 // Interrupts what the core does.
 @(export)
 rz_core_wait :: proc "c" (core: ^Core) {
-	if core.intr != nil {
-		core.intr.is_breaked = true
-	}
+	util.interrupt_set_breaked(core.intr, true)
 }
 
 // Sends a command to the server and returns its output, which the caller owns.

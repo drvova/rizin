@@ -301,7 +301,9 @@ static bool test_omf166_blocks(void) {
 	found = first_block(rz_analysis_get_function_at(analysis, 0xc00200));
 	mu_assert_ptreq(found, bb, "function with the block of another one");
 	mu_assert_eq(found->ref, 2, "both functions refer to the block");
-	mu_assert_null(rz_analysis_get_function_at(analysis, 0xc00300), "function with the name of another one");
+	const RzAnalysisFunction *fcn = rz_analysis_get_function_at(analysis, 0xc00300);
+	mu_assert_notnull(fcn, "function with the name of another one");
+	mu_assert_streq(fcn->name, "normal_c00300", "free name");
 	mu_assert_notnull(rz_analysis_get_function_at(analysis, 0x80000010), "function in a high frame");
 	close_file();
 	mu_end;
@@ -447,7 +449,9 @@ static bool test_luac_blocks(void) {
 	const RzAnalysisFunction *fcn = rz_analysis_get_function_at(analysis, 0x1000);
 	mu_assert_ptreq(first_block(fcn), bb, "function with the block of another one");
 	mu_assert_eq(bb->ref, 2, "both functions refer to the block");
-	mu_assert_null(rz_analysis_get_function_at(analysis, 0x2000), "function with the name of another one");
+	fcn = rz_analysis_get_function_at(analysis, 0x2000);
+	mu_assert_notnull(fcn, "function with the name of another one");
+	mu_assert_streq(fcn->name, "proto2_2000", "free name");
 	mu_assert_notnull(file.bf->o->lines, "lines");
 	close_file();
 	mu_end;

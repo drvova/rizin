@@ -106,19 +106,59 @@ static void break_stack_free(void *ptr) {
 	free(frame);
 }
 
+static bool break_stack_is_hooked(const RzInterrupt *intr) {
+	if (!intr->break_stack || rz_stack_is_empty(intr->break_stack)) {
+		return false;
+	}
+	const RzInterruptFrame *first = intr->break_stack->elems[0];
+	return first->hooked;
+}
+
 /**
  * \brief Unhook signals if they were hooked together with the first frame.
  */
 static void break_stack_unhook(RzInterrupt *intr) {
 #if __UNIX__ || __WINDOWS__
-	if (!intr->break_stack || rz_stack_is_empty(intr->break_stack)) {
-		return;
-	}
-	RzInterruptFrame *first = intr->break_stack->elems[0];
-	if (first->hooked) {
+	if (break_stack_is_hooked(intr)) {
 		rz_interrupt_unhook();
 	}
 #endif
+}
+
+static RzInterrupt *current_state(RzInterrupt *intr) {
+	return intr->task ? intr->task : intr;
+}
+
+/**
+ * \brief Use the state of another task until the next call.
+ *
+ * All functions with \p intr work on \p task then, so that an interruption of one task does not reach another one.
+ * rz_interrupt_raise() can be called with \p task itself at any time. Only the state in use hooks signals: a SIGINT
+ * belongs to the task which was running when it arrived.
+ *
+ * \param intr Interrupt instance, which has the state of the main task.
+ * \param task State of the running task, NULL for the main task. It has to be valid until the next call.
+ */
+RZ_API void rz_interrupt_set_task(RZ_NULLABLE RzInterrupt *intr, RZ_NULLABLE RZ_BORROW RzInterrupt *task) {
+	if (!intr || intr->task == task) {
+		return;
+	}
+#if __UNIX__ || __WINDOWS__
+	const bool was_hooked = intr->task ? intr->task_hooked : break_stack_is_hooked(intr);
+	if (was_hooked && g_sigint_flag) {
+		current_state(intr)->is_breaked = true;
+		g_sigint_flag = 0;
+	}
+	intr->task_hooked = task && intr->hook_signals;
+	// in this order there is no moment without the handler between two tasks
+	if (task ? intr->task_hooked : break_stack_is_hooked(intr)) {
+		rz_interrupt_hook();
+	}
+	if (was_hooked) {
+		rz_interrupt_unhook();
+	}
+#endif
+	intr->task = task;
 }
 
 /**
@@ -148,6 +188,7 @@ RZ_API void rz_interrupt_free(RZ_NULLABLE RzInterrupt *intr) {
 	if (!intr) {
 		return;
 	}
+	rz_interrupt_set_task(intr, NULL);
 	break_stack_unhook(intr);
 	rz_stack_free(intr->break_stack);
 	free(intr);
@@ -162,6 +203,7 @@ RZ_API void rz_interrupt_raise(RZ_NULLABLE RzInterrupt *intr) {
 	if (!intr) {
 		return;
 	}
+	intr = current_state(intr);
 	intr->is_breaked = true;
 	if (intr->current_cb) {
 		intr->current_cb(intr->current_user);
@@ -176,7 +218,11 @@ RZ_API void rz_interrupt_raise(RZ_NULLABLE RzInterrupt *intr) {
  * \param user User data pointer passed to callback.
  */
 RZ_API void rz_interrupt_break_push(RZ_NULLABLE RzInterrupt *intr, RZ_NULLABLE RzInterruptEvent cb, RZ_NULLABLE void *user) {
-	if (!intr || !intr->break_stack) {
+	if (!intr) {
+		return;
+	}
+	intr = current_state(intr);
+	if (!intr->break_stack) {
 		return;
 	}
 
@@ -212,7 +258,11 @@ RZ_API void rz_interrupt_break_push(RZ_NULLABLE RzInterrupt *intr, RZ_NULLABLE R
  * \param intr Interrupt instance.
  */
 RZ_API void rz_interrupt_break_pop(RZ_NULLABLE RzInterrupt *intr) {
-	if (!intr || !intr->break_stack || rz_stack_is_empty(intr->break_stack)) {
+	if (!intr) {
+		return;
+	}
+	intr = current_state(intr);
+	if (!intr->break_stack || rz_stack_is_empty(intr->break_stack)) {
 		return;
 	}
 
@@ -237,6 +287,7 @@ RZ_API void rz_interrupt_timeout(RZ_NULLABLE RzInterrupt *intr, int timeout) {
 	if (!intr) {
 		return;
 	}
+	intr = current_state(intr);
 	intr->timeout = (timeout && !intr->timeout) ? rz_time_now_mono() + ((ut64)timeout << 20) : 0;
 }
 
@@ -254,7 +305,7 @@ RZ_API void rz_interrupt_break_clear(RZ_NONNULL RzInterrupt *intr) {
 		g_sigint_flag = 0;
 	}
 #endif
-	intr->is_breaked = false;
+	current_state(intr)->is_breaked = false;
 }
 
 /**
@@ -266,6 +317,7 @@ RZ_API void rz_interrupt_break_end(RZ_NULLABLE RzInterrupt *intr) {
 	if (!intr) {
 		return;
 	}
+	intr = current_state(intr);
 	intr->is_breaked = false;
 	intr->timeout = 0;
 
@@ -289,20 +341,21 @@ RZ_API bool rz_interrupt_is_breaked(RZ_NULLABLE RzInterrupt *intr) {
 		return false;
 	}
 
+	RzInterrupt *state = current_state(intr);
 #if __UNIX__ || __WINDOWS__
 	if (intr->hook_signals && g_sigint_flag) {
-		intr->is_breaked = true;
+		state->is_breaked = true;
 	}
 #endif
 
-	if (intr->timeout > 0) {
-		if (rz_time_now_mono() > intr->timeout) {
-			intr->is_breaked = true;
-			intr->timeout = 0;
+	if (state->timeout > 0) {
+		if (rz_time_now_mono() > state->timeout) {
+			state->is_breaked = true;
+			state->timeout = 0;
 		}
 	}
 
-	return intr->is_breaked;
+	return state->is_breaked;
 }
 
 /**
@@ -315,6 +368,7 @@ RZ_API void rz_interrupt_break_timeout(RZ_NULLABLE RzInterrupt *intr, int timeou
 	if (!intr) {
 		return;
 	}
+	intr = current_state(intr);
 	intr->timeout = (timeout && !intr->timeout)
 		? rz_time_now_mono() + ((ut64)timeout << 20)
 		: 0;

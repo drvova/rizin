@@ -893,6 +893,11 @@ RZ_API RzConsContext *rz_cons_context_new(RZ_NULLABLE RzConsContext *parent) {
 	if (!context) {
 		return NULL;
 	}
+	context->intr = rz_interrupt_new();
+	if (!context->intr) {
+		free(context);
+		return NULL;
+	}
 	cons_context_init(context, parent);
 	return context;
 }
@@ -902,21 +907,35 @@ RZ_API void rz_cons_context_free(RzConsContext *context) {
 		return;
 	}
 	cons_context_deinit(context);
+	rz_interrupt_free(context->intr);
 	free(context);
 }
 
+/**
+ * \brief Use the context of a task, together with its state of interruptions.
+ * \param context Has to be valid until another one is loaded or rz_cons_context_reset() is called.
+ */
 RZ_API void rz_cons_context_load(RZ_NONNULL RZ_BORROW RzCons *cons, RzConsContext *context) {
 	cons->context = context;
+	rz_interrupt_set_task(cons->intr, context->intr);
 }
 
+/**
+ * \brief Use the context of the main task again, together with its state of interruptions.
+ */
 RZ_API void rz_cons_context_reset(RZ_NONNULL RZ_BORROW RzCons *cons) {
 	cons->context = &cons->default_context;
+	rz_interrupt_set_task(cons->intr, NULL);
 }
 
 RZ_API bool rz_cons_context_is_main(RZ_NONNULL RZ_BORROW RzCons *cons) {
 	return cons->context == &cons->default_context;
 }
 
+/**
+ * \brief Interrupt the task which has the context, whether it is running or not.
+ * \param context Nothing happens for the context of the main task and for NULL.
+ */
 RZ_API void rz_cons_context_break(RzConsContext *context) {
 	if (!context || !context->intr) {
 		return;

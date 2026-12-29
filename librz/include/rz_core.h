@@ -401,6 +401,7 @@ struct rz_core_t {
 	int (*rz_main_rz_asm)(int argc, const char **argv);
 	int (*rz_main_rz_ax)(int argc, const char **argv);
 	char *offname_cache; ///< Scratch storage returned by the print offset-name callback
+	char *temporary_profile; ///< Path of the profile which a command created, removed with the core or by the next one, NULL if there is none
 };
 
 // maybe move into RzAnalysis

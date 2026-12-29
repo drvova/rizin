@@ -42,6 +42,7 @@ typedef struct {
 	ut64 from;
 	ut64 to;
 	ut64 cur;
+	int flags; ///< Number of flags printed by -r, which makes their names unique for all files
 	RzPrint *pr;
 	RzList /*<char *>*/ *keywords; ///< Owned strings
 	const char *mask;
@@ -164,6 +165,20 @@ static void print_json_member(const char *key, const char *value) {
 	free(escaped);
 }
 
+/**
+ * \brief Print the command which creates a flag for a hit, also if there is one at the address.
+ * \param detail What was found, NULL if the user already knows it.
+ */
+static void print_hit_command(const char *file, const char *name, ut64 size, ut64 addr, RZ_NULLABLE const char *detail) {
+	// Escaped, because a new line would end the comment and start a command
+	char *escaped_file = rz_str_escape_utf8_for_json(rz_str_get(file), -1);
+	char *escaped_detail = rz_str_escape_utf8_for_json(rz_str_get(detail), -1);
+	printf("f+ %s %" PFMT64u " @ 0x%08" PFMT64x " # %s%s%s\n", name, size, addr, rz_str_get(escaped_file),
+		detail ? ": " : "", rz_str_get(escaped_detail));
+	free(escaped_file);
+	free(escaped_detail);
+}
+
 static int hit(RzSearchKeyword *kw, void *user, ut64 addr) {
 	RzfindContext *ctx = (RzfindContext *)user;
 	RzfindOptions *ro = ctx->opt;
@@ -171,7 +186,7 @@ static int hit(RzSearchKeyword *kw, void *user, ut64 addr) {
 		RZ_LOG_ERROR("Invalid delta\n");
 		return 0;
 	}
-	if (!ro->quiet && !ro->json) {
+	if (!ro->quiet && !ro->json && !ro->rad) {
 		printf("File: %s\n", ctx->filename);
 	}
 
@@ -186,7 +201,9 @@ static int hit(RzSearchKeyword *kw, void *user, ut64 addr) {
 			rz_str_get(ro->comma), addr, type, str);
 		ro->comma = ",";
 	} else if (ro->rad) {
-		printf("f hit%d_%d @ 0x%08" PFMT64x " ; %s\n", 0, kw->count, addr, ro->curfile);
+		char *name = rz_str_newf("hit%d_%d", kw->kwidx, ro->flags++);
+		print_hit_command(ctx->filename, rz_str_get(name), kw->keyword_length, addr, NULL);
+		free(name);
 	} else {
 		if (ro->showstr) {
 			printf("0x%" PFMT64x " %s\n", addr, str);
@@ -299,7 +316,7 @@ static void print_symbol(const char *file, const RzBinSymbol *symbol, RzfindOpti
 
 static int show_help(const char *argv0, bool line) {
 	printf("%s%s%s", Color_CYAN, "Usage: ", Color_RESET);
-	printf("rz-find [-mXnzZhqvCBV] [-a align] [-b sz] [-f/t from/to] [-[e|s|w|S|I] str] [-x hex] [-R cmd] -|file|dir ..\n");
+	printf("rz-find [-mXnrzZhqvCBV] [-a align] [-b sz] [-f/t from/to] [-[e|s|w|S|I] str] [-x hex] [-R cmd] -|file|dir ..\n");
 	if (line) {
 		return 0;
 	}
@@ -320,7 +337,7 @@ static int show_help(const char *argv0, bool line) {
 		"-m",    "",        "Magic search, file-type carver",
 		"-M",    "str",     "Set a binary mask to be applied on keywords",
 		"-n",    "",        "Do not stop on read errors",
-		"-r",    "",        "Print using rizin commands",
+		"-r",    "",        "Print the hits of -e, -m, -s, -w and -x as rizin commands",
 		"-s",    "str",     "Search for a specific string (can be used multiple times)",
 		"-w",    "str",     "Search for a specific wide string (can be used multiple times). Assumes str is UTF-8.",
 		"-I",    "str",     "Search for an entry in import table.",
@@ -403,7 +420,7 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 	int ret, result = 0;
 
 	if (ro->verbose) {
-		FILE *stream = ro->json ? stderr : stdout;
+		FILE *stream = ro->json || ro->rad ? stderr : stdout;
 		fprintf(stream, "Scanning: %s\n", file);
 	}
 
@@ -775,6 +792,14 @@ static int rzfind_open_file(RzfindOptions *ro, const char *file, const ut8 *data
 					free(detail);
 					i++;
 				}
+			} else if (ro->rad) {
+				rz_list_foreach (hits, it, hit) {
+					char *flag = rz_search_hit_flag_name(hit, ro->flags++, "hit");
+					char *detail = rz_search_hit_detail_as_string(hit);
+					print_hit_command(file, rz_str_get(flag), hit->size, hit->address, rz_str_get(detail));
+					free(flag);
+					free(detail);
+				}
 			} else {
 				rz_list_foreach (hits, it, hit) {
 					char *flag = rz_search_hit_flag_name(hit, i, "hit");
@@ -920,7 +945,7 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 	rzfind_options_init(&ro);
 	find_set_log_level();
 
-	rz_getopt_init(&opt, argc, argv, "a:ie:b:jmM:s:w:S:I:x:Xzf:F:t:E:R:qnChvVBZ");
+	rz_getopt_init(&opt, argc, argv, "a:ie:b:jmM:rs:w:S:I:x:Xzf:F:t:E:R:qnChvVBZ");
 	while ((c = rz_getopt_next(&opt)) != -1) {
 		switch (c) {
 		case 'a':
@@ -1027,6 +1052,9 @@ RZ_API int rz_main_rz_find(int argc, const char **argv) {
 			if (!ro.pr) {
 				ro.pr = rz_print_new();
 			}
+			break;
+		case 'r':
+			ro.rad = true;
 			break;
 		case 'q':
 			ro.quiet = true;

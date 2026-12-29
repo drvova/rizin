@@ -95,6 +95,21 @@ bool test_rz_file_dos_basename(void) {
 	mu_end;
 }
 
+static bool test_rz_file_temp_unique(void) {
+	// Some of the calls have the same time
+	RzSetS *names = rz_set_s_new(HT_STR_DUP);
+	size_t duplicates = 0;
+	for (size_t i = 0; i < 50000; i++) {
+		char *name = rz_file_temp("unique");
+		duplicates += rz_set_s_contains(names, name);
+		rz_set_s_add(names, name);
+		free(name);
+	}
+	rz_set_s_free(names);
+	mu_assert_eq(duplicates, 0, "every name is different");
+	mu_end;
+}
+
 bool test_rz_file_mmap(void) {
 	char *filename = rz_file_temp(NULL);
 	RzMmap *m = rz_file_mmap(filename, O_RDWR | O_CREAT, 0644, 0xdead0000);
@@ -643,6 +658,7 @@ int all_tests() {
 	mu_run_test(test_rz_file_basename);
 	mu_run_test(test_rz_file_dos_basename);
 	mu_run_test(test_rz_file_mmap);
+	mu_run_test(test_rz_file_temp_unique);
 	mu_run_test(test_rz_file_slurp_hexpairs);
 	mu_run_test(test_rz_file_slurp_range);
 	mu_run_test(test_rz_file_slurp_line);

@@ -148,7 +148,7 @@ print_hit :: proc "c" (keyword: ^search.Keyword, user: rawptr, address: u64) -> 
 		log_tool_error("Invalid delta\n")
 		return 0
 	}
-	if !options.is_quiet && !options.is_json {
+	if !options.is_quiet && !options.is_json && !options.print_commands {
 		libc.printf("File: %s\n", scan.input.path)
 	}
 
@@ -164,6 +164,11 @@ print_hit :: proc "c" (keyword: ^search.Keyword, user: rawptr, address: u64) -> 
 			i64(address),
 			util.rz_strbuf_get(&text),
 		)
+	case options.print_commands:
+		name := util.rz_str_newf("hit%d_%d", keyword.index, options.flag_count)
+		defer util.free(rawptr(name))
+		options.flag_count += 1
+		print_hit_command(scan.input.path, name, u64(keyword.length), address, nil)
 	case options.show_text:
 		append_hit_text(scan, address, &text)
 		libc.printf("0x%llx %s\n", address, util.rz_strbuf_get(&text))

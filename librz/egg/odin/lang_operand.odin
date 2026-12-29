@@ -212,10 +212,16 @@ variable_operand :: proc "contextless" (egg: ^Egg, output: [^]u8, name: [^]u8, d
 			if number := syscall_number(lang); number != nil {
 				return number
 			}
-		} else if lang.stackframe == 0 {
-			emit.get_var(egg, 1, output, 4)
+			break
+		}
+		// The fixed part of the frame is only for variables.
+		offset += parse_number(name[4:]) - lang.stackfixed
+		if lang.stackframe == 0 {
+			// Behind the return address
+			emit.get_var(egg, 3 if lang.mode == MODE_NAKED else 1, output, offset)
 		} else {
-			emit.get_var(egg, 2, output, parse_number(name[4:]) + offset + 4)
+			// Behind the saved frame pointer and the return address
+			emit.get_var(egg, 2, output, offset + emit.size)
 		}
 	case has_prefix(name, ".reg"):
 		util.snprintf(

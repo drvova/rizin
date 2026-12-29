@@ -11,7 +11,6 @@ import "core:c/libc"
 import arch "rz:arch/odin"
 import config "rz:config/odin"
 import io "rz:io/odin"
-import regs "rz:reg/odin"
 import util "rz:util/odin"
 
 // Of x86, the only important architecture without alignment.
@@ -518,7 +517,7 @@ search_map :: proc "contextless" (search: ^Gadget_Search) -> Search_Status {
 	find_gadget_ends(search, &end_vector)
 	ends := elements_of(&end_vector, Gadget_End)
 	if len(ends) == 0 {
-		return .Failed
+		return .Ok
 	}
 	if util.rz_interrupt_is_breaked(core.intr) {
 		return .Interrupted
@@ -697,10 +696,6 @@ rz_core_gadget_search :: proc "c" (core: ^Core, options: ^Gadget_Search_Context)
 	}
 	util.rz_interrupt_break_push(core.intr, nil, nil)
 	defer util.rz_interrupt_break_pop(core.intr)
-	// The analysis of the gadgets executes them with the registers of the user
-	registers := arch.rz_analysis_get_reg(core.analysis)
-	regs.rz_reg_arena_push(registers)
-	defer regs.rz_reg_arena_pop(registers)
 	is_cached := false
 	status: Search_Status
 	if options.cache {
@@ -709,6 +704,9 @@ rz_core_gadget_search :: proc "c" (core: ^Core, options: ^Gadget_Search_Context)
 		is_cached, status = use_cache(&search)
 	}
 	if !is_cached {
+		// The code or the memory can be different from the previous search
+		util.ht_up_free(arch.rz_analysis_get_gadget_semantics(core.analysis))
+		arch.rz_analysis_set_gadget_semantics(core.analysis, nil)
 		status = search_maps(&search, range)
 	}
 	if util.rz_interrupt_is_breaked(core.intr) {

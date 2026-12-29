@@ -15,6 +15,9 @@ Wasm_Operands :: enum u8 {
 	// Number of labels, the labels and the default label
 	Labels,
 	Type_And_Table,
+	Two_Indices,
+	// The text has the index of the memory or table first
+	Segment_And_Index,
 	// Alignment and offset
 	Memory,
 	// Like Memory, printed with names
@@ -24,6 +27,8 @@ Wasm_Operands :: enum u8 {
 	Lane,
 	// One byte for the index of the memory
 	Reserved,
+	// One byte which must be 0
+	Zero,
 	I32,
 	I64,
 	F32,
@@ -60,6 +65,8 @@ wasm_core: [256]Wasm_Definition = {
 	0x22 = {"tee_local", .Index, OP_TYPE_STORE},
 	0x23 = {"get_global", .Index, OP_TYPE_UNK},
 	0x24 = {"set_global", .Index, OP_TYPE_UNK},
+	0x25 = {"table.get", .Index, OP_TYPE_LOAD},
+	0x26 = {"table.set", .Index, OP_TYPE_STORE},
 	0x28 = {"i32.load", .Memory, OP_TYPE_LOAD},
 	0x29 = {"i64.load", .Memory, OP_TYPE_LOAD},
 	0x2a = {"f32.load", .Memory, OP_TYPE_LOAD},
@@ -212,6 +219,34 @@ wasm_core: [256]Wasm_Definition = {
 	0xbd = {"i64.reinterpret/f64", .None, OP_TYPE_UNK},
 	0xbe = {"f32.reinterpret/i32", .None, OP_TYPE_UNK},
 	0xbf = {"f64.reinterpret/i64", .None, OP_TYPE_UNK},
+	0xc0 = {"i32.extend8_s", .None, OP_TYPE_CAST},
+	0xc1 = {"i32.extend16_s", .None, OP_TYPE_CAST},
+	0xc2 = {"i64.extend8_s", .None, OP_TYPE_CAST},
+	0xc3 = {"i64.extend16_s", .None, OP_TYPE_CAST},
+	0xc4 = {"i64.extend32_s", .None, OP_TYPE_CAST},
+}
+
+// After the prefix 0xfc
+@(rodata)
+wasm_misc: [0x12]Wasm_Definition = {
+	0x00 = {"i32.trunc_sat_f32_s", .None, OP_TYPE_CAST},
+	0x01 = {"i32.trunc_sat_f32_u", .None, OP_TYPE_CAST},
+	0x02 = {"i32.trunc_sat_f64_s", .None, OP_TYPE_CAST},
+	0x03 = {"i32.trunc_sat_f64_u", .None, OP_TYPE_CAST},
+	0x04 = {"i64.trunc_sat_f32_s", .None, OP_TYPE_CAST},
+	0x05 = {"i64.trunc_sat_f32_u", .None, OP_TYPE_CAST},
+	0x06 = {"i64.trunc_sat_f64_s", .None, OP_TYPE_CAST},
+	0x07 = {"i64.trunc_sat_f64_u", .None, OP_TYPE_CAST},
+	0x08 = {"memory.init", .Segment_And_Index, OP_TYPE_STORE},
+	0x09 = {"data.drop", .Index, OP_TYPE_UNK},
+	0x0a = {"memory.copy", .Two_Indices, OP_TYPE_STORE},
+	0x0b = {"memory.fill", .Index, OP_TYPE_STORE},
+	0x0c = {"table.init", .Segment_And_Index, OP_TYPE_STORE},
+	0x0d = {"elem.drop", .Index, OP_TYPE_UNK},
+	0x0e = {"table.copy", .Two_Indices, OP_TYPE_STORE},
+	0x0f = {"table.grow", .Index, OP_TYPE_UNK},
+	0x10 = {"table.size", .Index, OP_TYPE_UNK},
+	0x11 = {"table.fill", .Index, OP_TYPE_STORE},
 }
 
 // After the prefix 0xfe
@@ -220,6 +255,7 @@ wasm_atomic: [256]Wasm_Definition = {
 	0x00 = {"atomic.notify", .Memory, OP_TYPE_UNK},
 	0x01 = {"i32.atomic.wait", .Memory, OP_TYPE_UNK},
 	0x02 = {"i64.atomic.wait", .Memory, OP_TYPE_UNK},
+	0x03 = {"atomic.fence", .Zero, OP_TYPE_SYNC},
 	0x10 = {"i32.atomic.load", .Memory, OP_TYPE_LOAD},
 	0x11 = {"i64.atomic.load", .Memory, OP_TYPE_LOAD},
 	0x12 = {"i32.atomic.load8_u", .Memory, OP_TYPE_LOAD},

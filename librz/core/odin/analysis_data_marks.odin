@@ -413,3 +413,228 @@ mark_referenced_data :: proc "contextless" (core: ^Core) {
 	util.rz_set_u_free(marker.targets)
 	util.rz_set_u_free(marker.pool_entries)
 }
+
+// What a data reference tells about its target.
+@(private = "file")
+Data_Use :: enum {
+	// Nothing: a number, or a part of another address
+	Number,
+	// It is loaded or stored, so it is data
+	Access,
+	// Its address is used, as for a callback
+	Address,
+}
+
+// Instructions which compute only the high or low part of an address, another one adds the rest.
+@(rodata, private = "file")
+partial_address_names := [?]string {
+	// ARM
+	"adrp",
+	"movw",
+	"movt",
+	// PowerPC
+	"lis",
+	// MIPS, RISC-V
+	"lui",
+	"c.lui",
+	"auipc",
+	// SPARC
+	"sethi",
+	// HPPA
+	"ldil",
+	"addil",
+	// V850
+	"movhi",
+	// Alpha
+	"ldah",
+	// LoongArch
+	"lu12i.w",
+	"pcalau12i",
+	"pcaddu12i",
+}
+
+@(private = "file")
+is_part_of_address :: proc "contextless" (op: ^arch.Analysis_Op) -> bool {
+	if op.mnemonic == nil {
+		return false
+	}
+	text := string(op.mnemonic)
+	name := text
+	for i in 0 ..< len(text) {
+		if text[i] == ' ' {
+			name = text[:i]
+			break
+		}
+	}
+	for partial in partial_address_names {
+		if name == partial {
+			return true
+		}
+	}
+	// The prefix of Hexagon has the upper 26 bits of the next immediate
+	return util.strstr(op.mnemonic, "immext(") != nil
+}
+
+// Whether the number in the instruction can not be an address, because the file is loaded anywhere.
+@(private = "file")
+is_number_in_pie :: proc "contextless" (core: ^Core, object: ^binary.Bin_Object, op: ^arch.Analysis_Op) -> bool {
+	info := binary.rz_bin_object_get_info(object) if object != nil else nil
+	// PE files have relocations for such addresses
+	return(
+		info != nil &&
+		bool(info.has_pie) &&
+		has_prefix(info.rclass, "elf") &&
+		rz_core_getreloc(core, op.addr, op.size) == nil \
+	)
+}
+
+// Finds out how the reference uses its target. The object is nil for a file without sections.
+@(private = "file")
+use_of_data :: proc "contextless" (core: ^Core, object: ^binary.Bin_Object, xref: ^arch.Xref) -> Data_Use {
+	target := xref.to
+	if object != nil && !is_executable(binary.rz_bin_get_section_at(object, xref.from, true)) {
+		// Only a pointer counts, data can be decoded as any instruction
+		value: u64
+		size := arch.rz_analysis_get_address_bits(core.analysis) / 8
+		is_big_endian := config.rz_config_get_b(core.config, "cfg.bigendian")
+		is_read := bool(io.rz_io_read_i(core.io, xref.from, &value, size, is_big_endian))
+		return .Address if is_read && value == target else .Number
+	}
+	op := rz_core_analysis_op(core, xref.from, arch.OP_MASK_VAL | arch.OP_MASK_DISASM)
+	if op == nil {
+		return .Address
+	}
+	defer arch.rz_analysis_op_free(op)
+	if is_part_of_address(op) {
+		return .Number
+	}
+	type := op.type & (arch.OP_TYPE_MASK & ~u32(arch.OP_TYPE_COND))
+	is_number := op.val == target
+	if type != arch.OP_TYPE_LEA && !is_number {
+		has_memory := (op.dst != nil && op.dst.memref != 0) || (op.src[0] != nil && op.src[0].memref != 0)
+		if u64(op.disp) == target || (u64(op.ptr) == target && has_memory) {
+			return .Access
+		}
+	}
+	switch type {
+	case arch.OP_TYPE_LOAD, arch.OP_TYPE_STORE:
+		return .Access
+	case arch.OP_TYPE_JMP, arch.OP_TYPE_UJMP, arch.OP_TYPE_CALL, arch.OP_TYPE_UCALL, arch.OP_TYPE_RET:
+		return .Number
+	case arch.OP_TYPE_CMP, arch.OP_TYPE_ACMP:
+		return .Number
+	case arch.OP_TYPE_LEA:
+		return .Address
+	case arch.OP_TYPE_MOV, arch.OP_TYPE_PUSH, arch.OP_TYPE_UPUSH:
+		return .Number if is_number && is_number_in_pie(core, object, op) else .Address
+	}
+	return .Number if is_number else .Address
+}
+
+// The address of the code to which the pointer can lead, by its alignment. The lowest bit is set
+// in a pointer to Thumb code, and only there.
+@(private = "file")
+code_of_pointer :: proc "contextless" (core: ^Core, pointer: u64) -> (addr: u64, ok: bool) {
+	if arch.rz_asm_is_arch(core.rasm, "arm") && arch.rz_analysis_get_address_bits(core.analysis) == 32 {
+		addr = pointer &~ 1
+		bits := arch.rz_analysis_hint_bits_at(core.analysis, addr, nil)
+		if bits == 0 {
+			bits = arch.rz_analysis_get_bits(core.analysis)
+		}
+		return addr, pointer & 1 != 0 if bits == 16 else pointer & 3 == 0
+	}
+	align := arch.rz_analysis_archinfo(core.analysis, .Text_Align)
+	return pointer, align < 2 || pointer % u64(align) == 0
+}
+
+// Whether there are only valid instructions up to the first branch, call or return.
+@(private = "file")
+is_valid_code_to_branch :: proc "contextless" (core: ^Core, start: u64) -> bool {
+	MAX_INSTRUCTIONS :: 64
+	addr := start
+	for i in 0 ..< MAX_INSTRUCTIONS {
+		op := rz_core_analysis_op(core, addr, arch.OP_MASK_BASIC)
+		if op == nil {
+			return false
+		}
+		type := op.type & arch.OP_TYPE_MASK
+		addr += u64(op.size)
+		arch.rz_analysis_op_free(op)
+		switch type {
+		case arch.OP_TYPE_ILL:
+			return false
+		case arch.OP_TYPE_TRAP:
+			// Padding if it is the first one
+			return i > 0
+		case arch.OP_TYPE_JMP, arch.OP_TYPE_UJMP, arch.OP_TYPE_CALL, arch.OP_TYPE_UCALL, arch.OP_TYPE_RET:
+			return true
+		}
+	}
+	return true
+}
+
+// Whether a function can start at the address, by its place, its instructions and all data
+// references to the pointer.
+@(private = "file")
+is_code_of_data_references :: proc "contextless" (core: ^Core, addr, pointer: u64) -> bool {
+	if !io.rz_io_is_valid_offset(core.io, addr, io.PERM_X) ||
+	   arch.rz_analysis_get_fcn_in(core.analysis, addr, arch.FCN_TYPE_ANY) != nil {
+		return false
+	}
+	// The map of a code segment often has headers and constants as well, only the sections tell
+	// them apart
+	sections := binary.rz_bin_cur_object(core.bin)
+	if sections != nil && (sections.sections == nil || sections.sections.v.len == 0) {
+		sections = nil
+	}
+	if sections != nil &&
+	   (!is_executable(binary.rz_bin_get_section_at(sections, addr, true)) ||
+			   binary.rz_bin_object_get_string_at(sections, addr, true) != nil) {
+		return false
+	}
+	if !is_valid_code_to_branch(core, addr) {
+		return false
+	}
+	xrefs := arch.rz_analysis_xrefs_get_to(core.analysis, pointer)
+	defer util.rz_list_free(xrefs)
+	is_code: bool
+	for node := first_node(xrefs); node != nil; node = node.next {
+		xref := xref_of(node)
+		if xref.type != .Data {
+			continue
+		}
+		switch use_of_data(core, sections, xref) {
+		case .Access:
+			return false
+		case .Address:
+			is_code = true
+		case .Number:
+		}
+	}
+	return is_code
+}
+
+// Creates functions at the code which data references point to, as for callbacks. Constants
+// between code, targets of loads and stores, and code inside of known functions are left out.
+create_functions_of_data_references :: proc "contextless" (core: ^Core) {
+	checked := util.rz_set_u_new()
+	if checked == nil {
+		return
+	}
+	defer util.rz_set_u_free(checked)
+	xrefs := arch.rz_analysis_xrefs_list(core.analysis)
+	defer util.rz_list_free(xrefs)
+	for node := first_node(xrefs); node != nil; node = node.next {
+		if util.rz_interrupt_is_breaked(core.intr) {
+			break
+		}
+		xref := xref_of(node)
+		if xref.type != .Data || util.rz_set_u_contains(checked, xref.to) {
+			continue
+		}
+		util.rz_set_u_add(checked, xref.to)
+		if addr, ok := code_of_pointer(core, xref.to); ok && is_code_of_data_references(core, addr, xref.to) {
+			rz_core_analysis_fcn(core, addr, xref.from, c.int(xref.type), 1)
+		}
+	}
+}

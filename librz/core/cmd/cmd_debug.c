@@ -36,17 +36,14 @@ struct trace_node {
 	int refs;
 };
 
-// XXX those tmp files are never removed and we shuoldnt use files for this
-static void set_profile_string(RzCore *core, const char *str) {
-	char *file = rz_str_dup(rz_config_get(core->config, "dbg.profile"));
+// Writes the text to the file of the profile, a new one if there is none.
+static bool set_profile_string(RzCore *core, const char *str) {
+	const char *file = rz_config_get(core->config, "dbg.profile");
 	if (RZ_STR_ISEMPTY(file)) {
-		free(file);
-		file = rz_file_temp("rz-run");
-		rz_config_set(core->config, "dbg.profile", file);
+		return rz_core_debug_new_profile(core, str);
 	}
-	rz_file_dump(file, (const ut8 *)str, (int)strlen(str), 0);
-	rz_file_dump(file, (const ut8 *)"\n", 1, 1);
-	free(file);
+	return rz_file_dump(file, (const ut8 *)str, (int)strlen(str), 0) &&
+		rz_file_dump(file, (const ut8 *)"\n", 1, 1);
 }
 
 static void cmd_debug_cont_syscall(RzCore *core, const char *_str) {
@@ -652,19 +649,40 @@ static int dump_io_maps(RzCore *core, int perm, const char *filename) {
 	return ret;
 }
 
-static void cmd_debug_current_modules(RzCore *core, RzCmdStateOutput *state) { // "dmm"
-	ut64 addr = core->offset;
+static ut64 distance(ut64 a, ut64 b) {
+	return a > b ? a - b : b - a;
+}
+
+/**
+ * \brief Find the module which has the address \p addr in any of its maps, which must be synchronized.
+ * \param modules The first map of each module. A file which is loaded more than once has several.
+ */
+static RZ_BORROW RzDebugMap *debug_module_at(RzCore *core, RZ_NULLABLE RzList /*<RzDebugMap *>*/ *modules, ut64 addr) {
+	const RzDebugMap *area = rz_debug_map_get(core->dbg, addr);
+	const char *path = area ? (area->file ? area->file : area->name) : NULL;
+	RzDebugMap *found = NULL;
 	RzDebugMap *map;
-	RzList *list;
 	RzListIter *iter;
+	rz_list_foreach (modules, iter, map) {
+		if (addr >= map->addr && addr < map->addr_end) {
+			return map;
+		}
+		if (path && RZ_STR_EQ(map->file, path) &&
+			(!found || distance(map->addr, addr) < distance(found->addr, addr))) {
+			found = map;
+		}
+	}
+	return found;
+}
+
+static void cmd_debug_current_modules(RzCore *core, RzCmdStateOutput *state) { // "dmm."
 	PJ *pj = state->d.pj;
 	RzOutputMode mode = state->mode;
 	rz_cmd_state_output_array_start(state);
-	list = rz_debug_modules_list(core->dbg);
-	rz_list_foreach (list, iter, map) {
-		if (!(addr >= map->addr && addr < map->addr_end)) {
-			continue;
-		}
+	rz_debug_map_sync(core->dbg);
+	RzList *list = rz_debug_modules_list(core->dbg);
+	const RzDebugMap *map = debug_module_at(core, list, core->offset);
+	if (map) {
 		if (mode == RZ_OUTPUT_MODE_STANDARD) {
 			rz_cons_printf(core->cons, "0x%08" PFMT64x " 0x%08" PFMT64x "  %s\n", map->addr, map->addr_end, map->file);
 		} else if (mode == RZ_OUTPUT_MODE_JSON) {
@@ -728,24 +746,41 @@ static RZ_OWN RzPVector /*<RzIOMap *>*/ *io_map_list(RzCore *core) { // "dmm"
 	return ret;
 }
 
-static void cmd_io_current_modules(RzCore *core, RzCmdStateOutput *state) { // "dmm"
-	ut64 addr = core->offset;
-	RzPVector *maps = io_map_list(core);
+/**
+ * \brief Find the module of a core dump which has the address \p addr in any of its maps.
+ * \param modules One map of each module. A file which is loaded more than once has several.
+ */
+static RZ_BORROW RzIOMap *io_module_at(RzCore *core, RZ_NULLABLE RzPVector /*<RzIOMap *>*/ *modules, ut64 addr) {
+	const RzIOMap *area = rz_io_map_get(core->io, addr);
+	const char *path = area ? rz_core_io_map_file_path_or_relative(area) : NULL;
+	if (!modules || !path) {
+		return NULL;
+	}
+	RzIOMap *found = NULL;
 	void **it;
+	rz_pvector_foreach (modules, it) {
+		RzIOMap *map = *it;
+		if (rz_itv_contain(map->itv, addr)) {
+			return map;
+		}
+		if (RZ_STR_EQ(rz_core_io_map_file_path_or_relative(map), path) &&
+			(!found || distance(map->itv.addr, addr) < distance(found->itv.addr, addr))) {
+			found = map;
+		}
+	}
+	return found;
+}
+
+static void cmd_io_current_modules(RzCore *core, RzCmdStateOutput *state) { // "dmm."
+	RzPVector *maps = io_map_list(core);
 	PJ *pj = state->d.pj;
 	RzOutputMode mode = state->mode;
 	rz_cmd_state_output_array_start(state);
-	rz_pvector_foreach (maps, it) {
-		RzIOMap *map = *it;
+	const RzIOMap *map = io_module_at(core, maps, core->offset);
+	if (map) {
 		ut64 map_addr = map->itv.addr;
 		ut64 map_end = map_addr + map->itv.size;
-		if (!(addr >= map_addr && addr < map_end)) {
-			continue;
-		}
 		const char *file = rz_core_io_map_file_path_or_relative(map);
-		if (!file) {
-			file = map->name;
-		}
 		if (mode == RZ_OUTPUT_MODE_STANDARD) {
 			rz_cons_printf(core->cons, "0x%08" PFMT64x " 0x%08" PFMT64x "  %s\n", map_addr, map_end, file);
 		} else if (mode == RZ_OUTPUT_MODE_JSON) {
@@ -1301,16 +1336,15 @@ RZ_IPI RzCmdStatus rz_cmd_debug_dmS_handler(RzCore *core, int argc, const char *
 	RzCoreBinFilter filter = { .offset = UT64_MAX, .name = sectname };
 	if (rz_core_is_core_dump(core)) {
 		RzPVector *maps = io_map_list(core);
+		const RzIOMap *module = addr != UT64_MAX ? io_module_at(core, maps, addr) : NULL;
 		void **it;
 		rz_cmd_state_output_array_start(state);
 		rz_pvector_foreach (maps, it) {
 			RzIOMap *map = *it;
-			ut64 map_addr = map->itv.addr;
-			ut64 map_end = map_addr + map->itv.size;
 			if (((!libname && addr == UT64_MAX) ||
-				    (addr != UT64_MAX && (addr >= map_addr && addr < map_end)) ||
+				    map == module ||
 				    (libname != NULL && (strstr(map->name, libname))))) {
-				baddr = map_addr;
+				baddr = map->itv.addr;
 				const char *file = rz_core_io_map_file_path_or_relative(map);
 				if (!file) {
 					file = map->name;
@@ -1331,10 +1365,11 @@ RZ_IPI RzCmdStatus rz_cmd_debug_dmS_handler(RzCore *core, int argc, const char *
 	RzListIter *iter;
 	rz_debug_map_sync(core->dbg); // update process memory maps
 	RzList *list = rz_debug_modules_list(core->dbg);
+	const RzDebugMap *module = addr != UT64_MAX ? debug_module_at(core, list, addr) : NULL;
 	rz_cmd_state_output_array_start(state);
 	rz_list_foreach (list, iter, map) {
 		if (((!libname && addr == UT64_MAX) ||
-			    (addr != UT64_MAX && (addr >= map->addr && addr < map->addr_end)) ||
+			    map == module ||
 			    (libname != NULL && (strstr(map->name, libname))))) {
 			baddr = map->addr;
 			const char *file = map->file ? map->file : map->name;
@@ -1697,6 +1732,8 @@ static void do_debug_trace_calls(RzCore *core, ut64 from, ut64 to, ut64 final_ad
 	RTreeNode *cur;
 	ut64 addr = 0;
 	int n = 0;
+	// Whether the instruction at PC was reached, but not looked at yet
+	bool arrived = true;
 
 	/* set root if not already present */
 	rz_tree_add_node(tr, NULL, NULL);
@@ -1713,22 +1750,27 @@ static void do_debug_trace_calls(RzCore *core, ut64 from, ut64 to, ut64 final_ad
 		if (rz_debug_is_dead(dbg)) {
 			break;
 		}
-		if (debug_to != UT64_MAX && !rz_debug_continue_until(dbg, debug_to)) {
-			break;
+		if (debug_to != UT64_MAX) {
+			if (!rz_debug_continue_until(dbg, debug_to)) {
+				break;
+			}
+			// Otherwise something else has stopped the program, maybe at the call itself
+			arrived = rz_debug_reg_get(dbg, "PC") == debug_to;
 		}
 		if (n > 0 && rz_debug_reg_get(dbg, "PC") == final_addr) {
 			// It was reached by the call itself, inside of the skipped function or after it
 			break;
 		}
-		if (!rz_debug_step_advance(dbg, false)) {
+		if (!arrived && !rz_debug_step_advance(dbg, false)) {
 			break;
 		}
+		arrived = false;
 		debug_to = UT64_MAX;
 		if (!rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, false)) {
 			break;
 		}
 		addr = rz_debug_reg_get(dbg, "PC");
-		if (addr == final_addr) {
+		if (n > 0 && addr == final_addr) {
 			// we finished the tracing so break the loop
 			break;
 		}
@@ -1748,7 +1790,7 @@ static void do_debug_trace_calls(RzCore *core, ut64 from, ut64 to, ut64 final_ad
 			// store regs
 			// step into
 			// get pc
-			rz_debug_step(dbg, 1);
+			arrived = rz_debug_step_advance(dbg, false);
 			rz_debug_reg_sync(dbg, RZ_REG_TYPE_GPR, false);
 			called_addr = rz_debug_reg_get(dbg, "PC");
 			called_in_range = called_addr >= from && called_addr < to;
@@ -2879,10 +2921,10 @@ RZ_IPI RzCmdStatus rz_cmd_debug_process_profile_handler(RzCore *core, int argc, 
 		rz_list_free(l);
 	}
 	char *str = rz_list_to_str(list, '\n', true);
-	set_profile_string(core, str);
+	const bool ok = set_profile_string(core, str);
 	free(str);
 	rz_list_free(list);
-	return RZ_CMD_STATUS_OK;
+	return bool2status(ok);
 }
 
 // doe

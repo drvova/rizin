@@ -168,6 +168,24 @@ set_address :: proc "contextless" (s: ^Socket) {
 	s.sa.sin_port = u16be(u16(s.port))
 }
 
+// Bind the socket to its own port, see set_address().
+@(private = "file")
+bind_local_port :: proc "contextless" (s: ^Socket, family: posix.AF) -> bool {
+	fd := posix.FD(s.fd)
+	if family == .INET6 {
+		address := posix.sockaddr_in6 {
+			sin6_family = .INET6,
+			sin6_port   = u16be(u16(s.port)),
+		}
+		if s.local != 0 {
+			address.sin6_addr = posix.in6addr_loopback
+		}
+		return posix.bind(fd, (^posix.sockaddr)(&address), size_of(address)) == .OK
+	}
+	set_address(s)
+	return posix.bind(fd, (^posix.sockaddr)(&s.sa), size_of(s.sa)) == .OK
+}
+
 // Wait until the connection which was started without blocking is complete.
 @(private = "file")
 await_connection :: proc "contextless" (s: ^Socket, timeout: c.uint) -> bool {
@@ -192,13 +210,10 @@ connect_address :: proc "contextless" (s: ^Socket, info: ^posix.addrinfo, protoc
 	// An interrupted connect() can't be repeated on every system, so it does not
 	// block, see http://www.madore.org/~david/computers/connect-intr.html
 	rz_socket_block_time(s, false, 0, 0)
-	if protocol == c.int(posix.Protocol.UDP) && s.port != 0 {
-		set_address(s)
-		if posix.bind(fd, (^posix.sockaddr)(&s.sa), size_of(s.sa)) != .OK {
-			util.rz_sys_perror_str("bind")
-			rz_socket_close(s)
-			return false
-		}
+	if protocol == c.int(posix.Protocol.UDP) && s.port != 0 && !bind_local_port(s, info.ai_family) {
+		util.rz_sys_perror_str("bind")
+		rz_socket_close(s)
+		return false
 	}
 	is_connected := posix.connect(fd, info.ai_addr, info.ai_addrlen) == .OK
 	if !is_connected && posix.get_errno() == .EINPROGRESS {
@@ -211,6 +226,23 @@ connect_address :: proc "contextless" (s: ^Socket, info: ^posix.addrinfo, protoc
 	// This is the default for new sockets.
 	rz_socket_block_time(s, true, 0, 0)
 	return true
+}
+
+// Connect to one of the addresses with IPv4, or to one of the others.
+@(private = "file")
+connect_family :: proc "contextless" (
+	s: ^Socket,
+	addresses: ^posix.addrinfo,
+	protocol: c.int,
+	timeout: c.uint,
+	is_ipv4: bool,
+) -> bool {
+	for info := addresses; info != nil; info = info.ai_next {
+		if (info.ai_family == .INET) == is_ipv4 && connect_address(s, info, protocol, timeout) {
+			return true
+		}
+	}
+	return false
 }
 
 // Connect to host, which is a path for PROTOCOL_UNIX. The timeout is in seconds
@@ -228,10 +260,8 @@ rz_socket_connect :: proc "c" (s: ^Socket, host, port: cstring, proto: c.int, ti
 	if protocol == PROTOCOL_UNIX {
 		return c.bool(connect_unix(s, host))
 	}
-	// A connection with UDP succeeds without a peer, so the first address is taken, and
-	// rz_socket_listen() only knows IPv4.
 	hints := posix.addrinfo {
-		ai_family   = .INET if protocol == c.int(posix.Protocol.UDP) else .UNSPEC,
+		ai_family   = .UNSPEC,
 		ai_protocol = posix.Protocol(protocol),
 	}
 	addresses: ^posix.addrinfo
@@ -247,9 +277,18 @@ rz_socket_connect :: proc "c" (s: ^Socket, host, port: cstring, proto: c.int, ti
 		return false
 	}
 	defer posix.freeaddrinfo(addresses)
-	for info := addresses; info != nil; info = info.ai_next {
-		if connect_address(s, info, protocol, timeout) {
+	if protocol == c.int(posix.Protocol.UDP) {
+		// A connection with UDP succeeds without a peer, so only the first address counts. That
+		// is one of IPv4 if there is any, because rz_socket_listen() only knows IPv4.
+		if connect_family(s, addresses, protocol, timeout, true) ||
+		   connect_family(s, addresses, protocol, timeout, false) {
 			return true
+		}
+	} else {
+		for info := addresses; info != nil; info = info.ai_next {
+			if connect_address(s, info, protocol, timeout) {
+				return true
+			}
 		}
 	}
 	libc.fprintf(libc.stderr, "Could not resolve address '%s' or failed to connect\n", host)

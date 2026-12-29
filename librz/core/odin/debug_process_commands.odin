@@ -273,19 +273,48 @@ rz_cmd_debug_handler_set_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^
 	return status_of(config.rz_config_set(core.config, "dbg.backend", argv[1]) != nil)
 }
 
+// Writes the directives of rz-run to a new file, and makes it the profile of the debugged
+// programs. The file stays for the next starts of the program. remove_debug_profile() removes
+// it, as does the next call of this function.
+new_debug_profile :: proc "contextless" (core: ^Core, directives: cstring) -> bool {
+	path: [^]u8
+	fd := posix.FD(util.rz_file_mkstemp("rz-run", &path))
+	if fd != -1 {
+		posix.close(fd)
+	}
+	text := util.rz_str_newf("%s\n", directives)
+	defer util.free(rawptr(text))
+	if fd == -1 || text == nil || !util.rz_file_dump(cstring(path), ([^]u8)(text), c.int(util.strlen(text)), false) {
+		message := cstring("core: Cannot create a file for the rz-run directives\n")
+		util.rz_log(#procedure, #file, #line, .Error, nil, message)
+		util.rz_file_rm(cstring(path))
+		util.free(path)
+		return false
+	}
+	remove_debug_profile(core)
+	core.temporary_profile = cstring(path)
+	config.rz_config_set(core.config, "dbg.profile", cstring(path))
+	return true
+}
+
+remove_debug_profile :: proc "contextless" (core: ^Core) {
+	util.rz_file_rm(core.temporary_profile)
+	util.free(rawptr(core.temporary_profile))
+	core.temporary_profile = nil
+}
+
 // Writes the text to the file of the profile, a new one if there is none.
 @(private = "file")
-write_profile :: proc "contextless" (core: ^Core, text: cstring) {
-	path := util.rz_str_dup(config.rz_config_get(core.config, "dbg.profile"))
+write_profile :: proc "contextless" (core: ^Core, text: cstring) -> bool {
+	path := config.rz_config_get(core.config, "dbg.profile")
 	if util.str_is_empty(path) {
-		util.free(rawptr(path))
-		path = cstring(util.rz_file_temp("rz-run"))
-		config.rz_config_set(core.config, "dbg.profile", path)
+		return new_debug_profile(core, text)
 	}
-	defer util.free(rawptr(path))
-	util.rz_file_dump(path, ([^]u8)(text), c.int(util.strlen(text)), false)
 	line_end := u8('\n')
-	util.rz_file_dump(path, &line_end, 1, true)
+	return(
+		bool(util.rz_file_dump(path, ([^]u8)(text), c.int(util.strlen(text)), false)) &&
+		bool(util.rz_file_dump(path, &line_end, 1, true)) \
+	)
 }
 
 @(private = "file")
@@ -327,8 +356,7 @@ rz_cmd_debug_process_profile_handler :: proc "c" (core: ^Core, argc: c.int, argv
 	}
 	text := util.rz_list_to_str(directives, '\n', true)
 	defer util.free(rawptr(text))
-	write_profile(core, text)
-	return .Ok
+	return status_of(write_profile(core, text))
 }
 
 // doe

@@ -150,12 +150,16 @@ search_magic :: proc "contextless" (options: ^Find_Options, input: Find_Input) -
 	index: c.size_t
 	for node := hits.head; node != nil; node = node.next {
 		hit := (^search.Hit)(node.val)
-		flag := search.rz_search_hit_flag_name(hit, index, "hit")
+		is_command := options.print_commands && !options.is_json
+		flag := search.rz_search_hit_flag_name(hit, c.size_t(options.flag_count) if is_command else index, "hit")
 		defer util.free(rawptr(flag))
 		detail := search.rz_search_hit_detail_as_string(hit)
 		defer util.free(rawptr(detail))
 		index += 1
-		if options.is_json {
+		if is_command {
+			options.flag_count += 1
+			print_hit_command(input.path, flag, u64(hit.size), hit.address, detail if detail != nil else "")
+		} else if options.is_json {
 			json_flag := json_escape(flag)
 			defer util.free(json_flag)
 			json_detail := json_escape(detail)

@@ -1706,6 +1706,54 @@ bool test_rz_buf_sparse_empty(void) {
 	mu_end;
 }
 
+bool test_rz_buf_sparse_overlay_io(void) {
+	RzIO *io = rz_io_new();
+	io->ff = true;
+	io->Oxff = 0xff;
+	io->va = true;
+	mu_assert_notnull(rz_io_open_at(io, "hex://01020304", RZ_PERM_RW, 0644, 0x10, NULL), "open");
+	RzIOBind bnd;
+	rz_io_bind(io, &bnd);
+	RzBuffer *base = rz_buf_new_with_io(&bnd);
+	RzBuffer *b = rz_buf_new_sparse_overlay(base, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	mu_assert_notnull(b, "overlay");
+	ut8 tmp[8];
+
+	mu_assert_eq(rz_buf_write_at(b, 0x12, (const ut8 *)"ab", 2), 2, "write");
+	mu_assert_eq(rz_buf_read_at(b, 0x10, tmp, 4), 4, "read");
+	mu_assert_memeq(tmp, (const ut8 *)"\x01\x02\x61\x62", 4, "both sources");
+
+	// The IO reports unmapped addresses, but it fills their bytes
+	mu_assert_eq(rz_buf_write_at(b, 0x102, (const ut8 *)"ab", 2), 2, "write unmapped");
+	memset(tmp, 0, sizeof(tmp));
+	mu_assert_eq(rz_buf_read_at(b, 0x100, tmp, sizeof(tmp)), -1, "read unmapped");
+	mu_assert_memeq(tmp, (const ut8 *)"\xff\xff\x61\x62\xff\xff\xff\xff", sizeof(tmp), "all bytes are set");
+	mu_assert_eq(rz_buf_tell(b), 0, "cursor");
+
+	// The upper half of the addresses, up to the last one
+	mu_assert_eq(rz_buf_write_at(b, UT64_MAX - 7, (const ut8 *)"stack", 5), 5, "write to upper half");
+	mu_assert_eq(rz_buf_write_at(b, UT64_MAX, (const ut8 *)"!", 1), 1, "write the last byte");
+	memset(tmp, 0, sizeof(tmp));
+	mu_assert_eq(rz_buf_read_at(b, UT64_MAX - 7, tmp, sizeof(tmp)), -1, "read upper half");
+	mu_assert_memeq(tmp, (const ut8 *)"stack\xff\xff!", sizeof(tmp), "upper half");
+	mu_assert_eq(rz_buf_read_at(b, UT64_MAX, tmp, 1), 1, "read the last byte");
+	mu_assert_eq(tmp[0], '!', "last byte");
+	mu_assert_eq(rz_buf_seek(b, -8, RZ_BUF_SET), ST64_MAX, "seek to upper half");
+	mu_assert_eq(rz_buf_read(b, tmp, 5), 5, "read at the cursor");
+	mu_assert_memeq(tmp, (const ut8 *)"stack", 5, "read at the cursor");
+	mu_assert_eq(rz_buf_seek(b, 4, RZ_BUF_CUR), -1, "seek beyond the last address");
+
+	mu_assert_eq(rz_buf_seek(base, INT64_MIN, RZ_BUF_SET), ST64_MAX, "seek IO to upper half");
+	mu_assert_eq(rz_buf_seek(base, -1, RZ_BUF_CUR), ST64_MAX, "back to the lower half");
+	mu_assert_eq(rz_buf_seek(base, INT64_MIN, RZ_BUF_CUR), -1, "seek before the first address");
+	mu_assert_eq(rz_buf_tell(base), ST64_MAX, "cursor after a failed seek");
+
+	rz_buf_free(b);
+	rz_buf_free(base);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool test_rz_buf_sparse_overlay_end(void) {
 	RzBuffer *base = rz_buf_new_with_bytes((const ut8 *)"hello", 5);
 	RzBuffer *b = rz_buf_new_sparse_overlay(base, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
@@ -1953,6 +2001,7 @@ int all_tests() {
 	mu_run_test(test_rz_buf_mmap_readonly);
 	mu_run_test(test_rz_buf_io_cursor);
 	mu_run_test(test_rz_buf_sparse_empty);
+	mu_run_test(test_rz_buf_sparse_overlay_io);
 	mu_run_test(test_rz_buf_sparse_overlay_end);
 	mu_run_test(test_rz_buf_sparse_overlay_read_failure);
 	mu_run_test(test_rz_buf_sparse_alloc_failure);

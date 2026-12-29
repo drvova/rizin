@@ -899,103 +899,162 @@ static void normal_RzANode_print(const RzAGraph *g, const RzANode *n, int cur) {
  *   -> coordinate assignment -> backedge_info
  * ========================================================================= */
 
-/// The neighbours of all nodes in one direction
+/// The state of the sweeps which order the layers. A node is an index: the place in all layers one after
+/// another before the first sweep.
 typedef struct {
-	const RzANode **nodes; ///< The neighbours of one node after those of another
-	struct neighbour_range_t {
-		size_t start;
-		size_t len;
-	} *ranges; ///< The part of \p nodes which belongs to a node, by its _vec_id
-} NeighbourTable;
+	size_t n_nodes;
+	RzGraphNode **nodes;
+	ut32 *order; ///< The nodes in the current order of their layers
+	ut32 *positions; ///< The position of each node in its layer
+	ut32 *starts; ///< For each node the place of the first node of its layer
+	ut32 *neighbours; ///< The nodes whose positions decide the order of a layer, those of one node after those of another
+	ut32 *first_neighbour; ///< The first index in \p neighbours for each node, and the end of the last one
+	ut32 *dependents; ///< The nodes which have a node as neighbour
+	ut32 *first_dependent;
+	ut8 *unsorted; ///< Set for nodes with a neighbour which moved since they were sorted by position
+	ut8 *unchecked; ///< For each place, whether the node there has to be compared with the next one
+} CrossingSweep;
 
-static void neighbour_table_fini(NeighbourTable *t) {
-	free(t->nodes);
-	free(t->ranges);
+static void crossing_sweep_fini(CrossingSweep *s) {
+	free(s->nodes);
+	free(s->order);
+	free(s->positions);
+	free(s->starts);
+	free(s->neighbours);
+	free(s->first_neighbour);
+	free(s->dependents);
+	free(s->first_dependent);
+	free(s->unsorted);
+	free(s->unchecked);
 }
 
-/**
- * \param adjacent Leave out the neighbours which are not in the layer in front of the node or behind it.
- */
-static bool neighbour_table_init(const RzAGraph *g, NeighbourTable *t, bool outgoing, bool adjacent) {
-	*t = (NeighbourTable){ 0 };
-	ut64 n_ids = 0;
-	size_t n_neighbours = 0;
-	RzGraphNode *gn;
-	RzIterator it = (RzIterator){ 0 };
-	if (!agraph_get_nodes(g, &it)) {
+/* the layers downwards depend on the one in front of each, upwards on the ones behind it */
+static bool crossing_sweep_init(const RzAGraph *g, CrossingSweep *s, bool down) {
+	*s = (CrossingSweep){ 0 };
+	size_t n_edges = 0;
+	for (int i = 0; i < g->n_layers; i++) {
+		for (int j = 0; j < g->layers[i].n_nodes; j++) {
+			n_edges += down ? agraph_in_degree(g, g->layers[i].nodes[j]) : agraph_out_degree(g, g->layers[i].nodes[j]);
+		}
+		s->n_nodes += g->layers[i].n_nodes;
+	}
+	const size_t n = s->n_nodes + 1;
+	ut32 *layer_starts = RZ_NEWS0(ut32, g->n_layers + 1);
+	s->nodes = RZ_NEWS0(RzGraphNode *, n);
+	s->order = RZ_NEWS0(ut32, n);
+	s->positions = RZ_NEWS0(ut32, n);
+	s->starts = RZ_NEWS0(ut32, n);
+	s->neighbours = RZ_NEWS0(ut32, n_edges + 1);
+	s->first_neighbour = RZ_NEWS0(ut32, n + 1);
+	s->dependents = RZ_NEWS0(ut32, n_edges + 1);
+	s->first_dependent = RZ_NEWS0(ut32, n + 1);
+	s->unsorted = malloc(n);
+	s->unchecked = malloc(n);
+	if (!layer_starts || !s->nodes || !s->order || !s->positions || !s->starts || !s->neighbours || !s->first_neighbour ||
+		!s->dependents || !s->first_dependent || !s->unsorted || !s->unchecked) {
+		free(layer_starts);
+		crossing_sweep_fini(s);
 		return false;
 	}
-	rz_iterator_foreach(&it, gn) {
-		n_ids = RZ_MAX(n_ids, gn->_vec_id + 1);
-		n_neighbours += outgoing ? agraph_out_degree(g, gn) : agraph_in_degree(g, gn);
-	}
-	rz_iterator_fini(&it);
+	memset(s->unsorted, 1, n);
+	memset(s->unchecked, 1, n);
 
-	t->nodes = RZ_NEWS0(const RzANode *, n_neighbours + 1);
-	t->ranges = RZ_NEWS0(struct neighbour_range_t, n_ids + 1);
-	it = (RzIterator){ 0 };
-	if (!t->nodes || !t->ranges || !agraph_get_nodes(g, &it)) {
-		neighbour_table_fini(t);
-		return false;
+	ut32 id = 0;
+	for (int i = 0; i < g->n_layers; i++) {
+		layer_starts[i] = id;
+		for (int j = 0; j < g->layers[i].n_nodes; j++, id++) {
+			s->nodes[id] = g->layers[i].nodes[j];
+			s->order[id] = id;
+			s->positions[id] = j;
+			s->starts[id] = layer_starts[i];
+		}
 	}
-	size_t end = 0;
-	rz_iterator_foreach(&it, gn) {
-		struct neighbour_range_t *range = &t->ranges[gn->_vec_id];
-		range->start = end;
-		RzPVector *edges = agraph_collect_edges(g, gn, outgoing, false);
+	ut32 end = 0;
+	for (id = 0; id < s->n_nodes; id++) {
+		s->first_neighbour[id] = end;
+		RzPVector *edges = agraph_collect_edges(g, s->nodes[id], !down, false);
 		if (!edges) {
 			continue;
 		}
-		void **ep;
-		rz_pvector_foreach (edges, ep) {
-			const RzGraphEdge *e = *ep;
-			const RzANode *neighbour = get_anode(outgoing ? e->to : e->from);
-			if (!adjacent || RZ_ABS(neighbour->layer - get_anode(gn)->layer) == 1) {
-				t->nodes[end++] = neighbour;
+		void **it;
+		rz_pvector_foreach (edges, it) {
+			const RzGraphEdge *e = *it;
+			const RzANode *neighbour = get_anode(down ? e->from : e->to);
+			/* without dummy nodes, edges lead to any of the later layers */
+			if (!down || RZ_ABS(neighbour->layer - get_anode(s->nodes[id])->layer) == 1) {
+				const ut32 neighbour_id = layer_starts[neighbour->layer] + neighbour->pos_in_layer;
+				s->neighbours[end++] = neighbour_id;
+				s->first_dependent[neighbour_id + 2]++;
 			}
 		}
 		rz_pvector_free(edges);
-		range->len = end - range->start;
 	}
-	rz_iterator_fini(&it);
+	s->first_neighbour[s->n_nodes] = end;
+	free(layer_starts);
+
+	/* first_dependent[i + 1] is the place for the next dependent of i until all are stored */
+	for (id = 2; id <= n; id++) {
+		s->first_dependent[id] += s->first_dependent[id - 1];
+	}
+	for (id = 0; id < s->n_nodes; id++) {
+		for (ut32 i = s->first_neighbour[id]; i < s->first_neighbour[id + 1]; i++) {
+			s->dependents[s->first_dependent[s->neighbours[i] + 1]++] = id;
+		}
+	}
 	return true;
 }
 
-static const RzANode **neighbours_in(const NeighbourTable *t, const RzGraphNode *gn, size_t *len) {
-	const struct neighbour_range_t *range = &t->ranges[gn->_vec_id];
-	*len = range->len;
-	return t->nodes + range->start;
+/* sets the order of the layers in the graph */
+static void crossing_sweep_apply(const RzAGraph *g, const CrossingSweep *s) {
+	const ut32 *order = s->order;
+	for (int i = 0; i < g->n_layers; i++) {
+		for (int j = 0; j < g->layers[i].n_nodes; j++) {
+			RzGraphNode *gn = s->nodes[*order++];
+			g->layers[i].nodes[j] = gn;
+			get_anode(gn)->pos_in_layer = j;
+		}
+	}
 }
 
 /* the neighbours are nearly sorted from the last sweep */
-static void sort_by_position(const RzANode **nodes, size_t len) {
-	for (size_t i = 1; i < len; i++) {
-		const RzANode *n = nodes[i];
-		size_t j = i;
-		for (; j > 0 && nodes[j - 1]->pos_in_layer > n->pos_in_layer; j--) {
+static void sort_by_position(CrossingSweep *s, ut32 id) {
+	s->unsorted[id] = 0;
+	ut32 *nodes = s->neighbours + s->first_neighbour[id];
+	const ut32 len = s->first_neighbour[id + 1] - s->first_neighbour[id];
+	for (ut32 i = 1; i < len; i++) {
+		const ut32 n = nodes[i];
+		ut32 j = i;
+		for (; j > 0 && s->positions[nodes[j - 1]] > s->positions[n]; j--) {
 			nodes[j] = nodes[j - 1];
 		}
 		nodes[j] = n;
 	}
 }
 
-/**
- * Check if the edges of two adjacent nodes of a layer cross less often when the nodes are swapped.
- * The neighbours of both have to be sorted by their position.
- */
-static bool is_swap_better(const NeighbourTable *t, const RzGraphNode *left, const RzGraphNode *right) {
-	size_t n_left, n_right;
-	const RzANode **of_left = neighbours_in(t, left, &n_left);
-	const RzANode **of_right = neighbours_in(t, right, &n_right);
+/* Check if the edges of two adjacent nodes of a layer cross less often when the nodes are swapped */
+static bool is_swap_better(CrossingSweep *s, ut32 left, ut32 right) {
+	const ut32 *of_left = s->neighbours + s->first_neighbour[left];
+	const ut32 *of_right = s->neighbours + s->first_neighbour[right];
+	const ut32 n_left = s->first_neighbour[left + 1] - s->first_neighbour[left];
+	const ut32 n_right = s->first_neighbour[right + 1] - s->first_neighbour[right];
+	if (n_left == 1 && n_right == 1) {
+		return s->positions[*of_left] > s->positions[*of_right];
+	}
+	if (s->unsorted[left]) {
+		sort_by_position(s, left);
+	}
+	if (s->unsorted[right]) {
+		sort_by_position(s, right);
+	}
 	/* pairs of edges which cross now, and which would cross after the swap */
 	ut64 crossings = 0, swapped = 0;
-	size_t smaller = 0, not_greater = 0;
-	for (size_t i = 0; i < n_left; i++) {
-		const int pos = of_left[i]->pos_in_layer;
-		while (smaller < n_right && of_right[smaller]->pos_in_layer < pos) {
+	ut32 smaller = 0, not_greater = 0;
+	for (ut32 i = 0; i < n_left; i++) {
+		const ut32 pos = s->positions[of_left[i]];
+		while (smaller < n_right && s->positions[of_right[smaller]] < pos) {
 			smaller++;
 		}
-		while (not_greater < n_right && of_right[not_greater]->pos_in_layer <= pos) {
+		while (not_greater < n_right && s->positions[of_right[not_greater]] <= pos) {
 			not_greater++;
 		}
 		crossings += smaller;
@@ -1004,26 +1063,60 @@ static bool is_swap_better(const NeighbourTable *t, const RzGraphNode *left, con
 	return crossings > swapped;
 }
 
-static bool layer_sweep(struct layer_t *layer, const NeighbourTable *t) {
-	bool changed = false;
-	for (int j = 0; j < layer->n_nodes; j++) {
-		size_t len;
-		const RzANode **neighbours = neighbours_in(t, layer->nodes[j], &len);
-		sort_by_position(neighbours, len);
+/**
+ * Compare the adjacent nodes of a layer from the first to the last one and swap them if that is better.
+ * Only those are compared which were not adjacent before or which have a neighbour that moved: all others
+ * would stay as they are.
+ *
+ * \param start Place of the first node of the layer
+ */
+static bool layer_sweep(CrossingSweep *s, ut32 start, int n_nodes) {
+	ut32 *order = s->order + start;
+	ut8 *unchecked = s->unchecked + start;
+	const int n_pairs = n_nodes - 1;
+	int first_moved = -1, last_moved = -1;
+	for (int j = 0; j < n_pairs; j++) {
+		const ut8 *next = memchr(unchecked + j, 1, n_pairs - j);
+		if (!next) {
+			break;
+		}
+		j = (int)(next - unchecked);
+		unchecked[j] = 0;
+		const ut32 left = order[j], right = order[j + 1];
+		if (!is_swap_better(s, left, right)) {
+			continue;
+		}
+		order[j] = right;
+		order[j + 1] = left;
+		unchecked[j + 1] = 1;
+		if (j > 0) {
+			unchecked[j - 1] = 1;
+		}
+		if (first_moved < 0) {
+			first_moved = j;
+		}
+		last_moved = j + 1;
 	}
-	for (int j = 0; j < layer->n_nodes - 1; j++) {
-		RzGraphNode *u = layer->nodes[j];
-		RzGraphNode *v = layer->nodes[j + 1];
-		if (is_swap_better(t, u, v)) {
-			layer->nodes[j] = v;
-			layer->nodes[j + 1] = u;
-			changed = true;
+	if (first_moved < 0) {
+		return false;
+	}
+	for (int j = first_moved; j <= last_moved; j++) {
+		const ut32 id = order[j];
+		if (s->positions[id] == j) {
+			continue;
+		}
+		s->positions[id] = j;
+		for (ut32 i = s->first_dependent[id]; i < s->first_dependent[id + 1]; i++) {
+			const ut32 dependent = s->dependents[i];
+			const ut32 place = s->starts[dependent] + s->positions[dependent];
+			s->unsorted[dependent] = 1;
+			s->unchecked[place] = 1;
+			if (s->positions[dependent] > 0) {
+				s->unchecked[place - 1] = 1;
+			}
 		}
 	}
-	for (int j = 0; j < layer->n_nodes; j++) {
-		get_anode(layer->nodes[j])->pos_in_layer = j;
-	}
-	return changed;
+	return true;
 }
 
 static void view_dummy(const RzGraphEdge *e, RzList /*<RzGraphEdge *>*/ *long_edges) {
@@ -1427,24 +1520,33 @@ static void create_layers(RzAGraph *g) {
 static void minimize_crossings(const RzAGraph *g) {
 	/* the layers downwards by the one in front of each, then upwards by the ones behind it */
 	for (int down = 1; down >= 0; down--) {
-		NeighbourTable t;
-		if (!neighbour_table_init(g, &t, !down, down)) {
+		CrossingSweep s;
+		if (!crossing_sweep_init(g, &s, down)) {
 			return;
 		}
-		bool cross_changed;
+		bool cross_changed, interrupted = false;
 		int max_changes = 4096;
 		do {
 			cross_changed = false;
 			max_changes--;
-			for (int i = 0; i < g->n_layers; i++) {
-				if (rz_interrupt_is_breaked(g->intr)) {
-					neighbour_table_fini(&t);
-					return;
+			ut32 start = down ? 0 : s.n_nodes;
+			for (int i = 0; i < g->n_layers && !interrupted; i++) {
+				const int n_nodes = g->layers[down ? i : g->n_layers - 1 - i].n_nodes;
+				if (!down) {
+					start -= n_nodes;
 				}
-				cross_changed |= layer_sweep(&g->layers[down ? i : g->n_layers - 1 - i], &t);
+				cross_changed |= layer_sweep(&s, start, n_nodes);
+				if (down) {
+					start += n_nodes;
+				}
+				interrupted = rz_interrupt_is_breaked(g->intr);
 			}
-		} while (cross_changed && max_changes);
-		neighbour_table_fini(&t);
+		} while (cross_changed && max_changes && !interrupted);
+		crossing_sweep_apply(g, &s);
+		crossing_sweep_fini(&s);
+		if (interrupted) {
+			return;
+		}
 	}
 }
 
@@ -2363,45 +2465,24 @@ static void fix_back_edge_dummy_nodes(RzAGraph *g, RzANode *from, RzANode *to) {
 static int agraph_get_edge_layout_slot(const RzAGraph *g, RzANode *src, RzANode *dst, bool outgoing) {
 	int cur_nth = 0;
 
-	if (outgoing && src->is_dummy) {
-		RzGraphNode *in_node = agraph_nth_neighbour(g, src->gnode, 0, false);
-		RzANode *in = (RzANode *)(in_node ? in_node->data : NULL);
-		cur_nth = agraph_get_edge_layout_slot(g, in, src, outgoing);
-	} else {
-		const ut64 exit_edges = outgoing ? agraph_out_degree(g, src->gnode) : agraph_in_degree(g, dst->gnode);
-		if (g->is_callgraph) {
-			cur_nth = 0;
-		} else if (exit_edges == 1) {
-			cur_nth = -1;
-		} else if (outgoing) {
-			RzGraphEdge *edge = agraph_find_graph_edge(g, src->gnode, dst->gnode);
-			const int nth = get_edge_nth(edge);
-			if (nth >= 0) {
-				cur_nth = nth;
-			} else {
-				RzPVector *edges = agraph_collect_edges(g, src->gnode, true, true);
-				if (edges) {
-					void **it;
-					int idx = 0;
-					rz_pvector_foreach (edges, it) {
-						RzGraphEdge *cur = *it;
-						if (cur && cur->to == dst->gnode) {
-							cur_nth = idx;
-							break;
-						}
-						idx++;
-					}
-					rz_pvector_free(edges);
-				}
-			}
+	const ut64 exit_edges = outgoing ? agraph_out_degree(g, src->gnode) : agraph_in_degree(g, dst->gnode);
+	if (g->is_callgraph) {
+		cur_nth = 0;
+	} else if (exit_edges == 1) {
+		cur_nth = -1;
+	} else if (outgoing) {
+		RzGraphEdge *edge = agraph_find_graph_edge(g, src->gnode, dst->gnode);
+		const int nth = get_edge_nth(edge);
+		if (nth >= 0) {
+			cur_nth = nth;
 		} else {
-			RzPVector *edges = agraph_collect_edges(g, dst->gnode, false, true);
+			RzPVector *edges = agraph_collect_edges(g, src->gnode, true, true);
 			if (edges) {
 				void **it;
 				int idx = 0;
 				rz_pvector_foreach (edges, it) {
 					RzGraphEdge *cur = *it;
-					if (cur && cur->from == src->gnode) {
+					if (cur && cur->to == dst->gnode) {
 						cur_nth = idx;
 						break;
 					}
@@ -2410,8 +2491,71 @@ static int agraph_get_edge_layout_slot(const RzAGraph *g, RzANode *src, RzANode 
 				rz_pvector_free(edges);
 			}
 		}
+	} else {
+		RzPVector *edges = agraph_collect_edges(g, dst->gnode, false, true);
+		if (edges) {
+			void **it;
+			int idx = 0;
+			rz_pvector_foreach (edges, it) {
+				RzGraphEdge *cur = *it;
+				if (cur && cur->from == src->gnode) {
+					cur_nth = idx;
+					break;
+				}
+				idx++;
+			}
+			rz_pvector_free(edges);
+		}
 	}
 	return cur_nth;
+}
+
+/// Where the edge starts which a dummy node belongs to
+typedef struct {
+	RzANode *source; ///< The node in front of all dummy nodes of the edge, NULL if there is none
+	RzANode *first; ///< The first dummy node
+} LongEdgeStart;
+
+/**
+ * \return The starts for all dummy nodes by their _vec_id. An edge has a dummy node in each layer which it
+ *         passes, so to look for its start at each of them would need the square of its length.
+ */
+static RZ_OWN LongEdgeStart *find_long_edge_starts(const RzAGraph *g) {
+	RzIterator it = (RzIterator){ 0 };
+	RzGraphNode *gn;
+	ut64 n_ids = 0;
+	if (!agraph_get_nodes(g, &it)) {
+		return NULL;
+	}
+	rz_iterator_foreach(&it, gn) {
+		n_ids = RZ_MAX(n_ids, gn->_vec_id + 1);
+	}
+	rz_iterator_fini(&it);
+	LongEdgeStart *starts = RZ_NEWS0(LongEdgeStart, n_ids + 1);
+	it = (RzIterator){ 0 };
+	if (!starts || !agraph_get_nodes(g, &it)) {
+		free(starts);
+		return NULL;
+	}
+	rz_iterator_foreach(&it, gn) {
+		RzANode *source = get_anode(gn);
+		RzPVector *edges = source->is_dummy ? NULL : agraph_collect_edges(g, gn, true, false);
+		if (!edges) {
+			continue;
+		}
+		void **ep;
+		rz_pvector_foreach (edges, ep) {
+			RzANode *first = get_anode(((RzGraphEdge *)*ep)->to);
+			for (RzANode *n = first; n && n->is_dummy && !starts[n->gnode->_vec_id].source;) {
+				starts[n->gnode->_vec_id] = (LongEdgeStart){ source, first };
+				const RzGraphNode *next = agraph_nth_neighbour(g, n->gnode, 0, true);
+				n = next ? get_anode(next) : NULL;
+			}
+		}
+		rz_pvector_free(edges);
+	}
+	rz_iterator_fini(&it);
+	return starts;
 }
 
 /*
@@ -2423,27 +2567,25 @@ static int agraph_get_edge_layout_slot(const RzAGraph *g, RzANode *src, RzANode 
  *   gets slot 0 regardless of creation order.
  *   Used only during rendering to decide horizontal line offsets.
  */
-static int agraph_get_edge_draw_slot(const RzAGraph *g, RzANode *src, RzANode *dst) {
+static int agraph_get_edge_draw_slot(const RzAGraph *g, const LongEdgeStart *starts, RzANode *src, RzANode *dst) {
 	rz_return_val_if_fail(g && src && dst, 0);
-	RzANode *anchor = src;
-	RzGraphNode *branch = dst->gnode;
-
-	while (anchor && anchor->is_dummy) {
-		branch = anchor->gnode;
-		RzGraphNode *in_node = agraph_nth_neighbour(g, anchor->gnode, 0, false);
-		anchor = in_node ? (RzANode *)in_node->data : NULL;
+	if (src->is_dummy) {
+		const LongEdgeStart *start = &starts[src->gnode->_vec_id];
+		if (!start->source) {
+			return 0;
+		}
+		src = start->source;
+		dst = start->first;
 	}
-	if (!anchor || !anchor->gnode || !branch) {
-		return agraph_get_edge_layout_slot(g, src, dst, true);
-	}
+	const RzGraphNode *branch = dst->gnode;
 	if (g->is_callgraph) {
 		return 0;
 	}
-	if (agraph_out_degree(g, anchor->gnode) == 1) {
+	if (agraph_out_degree(g, src->gnode) == 1) {
 		return -1;
 	}
 
-	RzPVector *draw_neighbours = agraph_collect_draw_neighbours(g, anchor->gnode);
+	RzPVector *draw_neighbours = agraph_collect_draw_neighbours(g, src->gnode);
 	if (!draw_neighbours) {
 		return agraph_get_edge_layout_slot(g, src, dst, true);
 	}
@@ -3661,6 +3803,11 @@ static void agraph_print_edges(RzAGraph *g) {
 		return;
 	}
 
+	LongEdgeStart *starts = find_long_edge_starts(g);
+	if (!starts) {
+		rz_iterator_fini(&it_nodes);
+		return;
+	}
 	RzList *lyr = rz_list_new();
 	RzList *bckedges = rz_list_new();
 	struct tmplayer *tl, *tm;
@@ -3732,20 +3879,12 @@ static void agraph_print_edges(RzAGraph *g) {
 				continue;
 			}
 			RzGraphEdge *edge = agraph_find_graph_edge(g, a->gnode, b->gnode);
-			out_nth = agraph_get_edge_draw_slot(g, a, b);
+			out_nth = agraph_get_edge_draw_slot(g, starts, a, b);
 			in_nth = agraph_get_edge_layout_slot(g, a, b, false);
 			bool parent_many = false;
 			if (a->is_dummy) {
-				RzANode *in = get_anode(agraph_nth_neighbour(g, ga, 0, false));
-				while (in && in->is_dummy) {
-					in = get_anode(agraph_nth_neighbour(g, in->gnode, 0, false));
-				}
-				if (in && in->gnode) {
-					const ut64 parent_out_degree = rz_graph_out_degree(g->graph, in->gnode);
-					parent_many = parent_out_degree > 2;
-				} else {
-					parent_many = false;
-				}
+				const RzANode *source = starts[ga->_vec_id].source;
+				parent_many = source && rz_graph_out_degree(g->graph, source->gnode) > 2;
 			}
 
 			style.dot_style = DOT_STYLE_NORMAL;
@@ -3959,6 +4098,7 @@ static void agraph_print_edges(RzAGraph *g) {
 
 	rz_list_free(lyr);
 	rz_list_free(bckedges);
+	free(starts);
 }
 
 static void agraph_toggle_callgraph(RzAGraph *g) {

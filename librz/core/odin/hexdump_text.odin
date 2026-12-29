@@ -62,6 +62,8 @@ rz_core_print_hexdump :: proc "contextless" (
 	length, base, step: c.int,
 	zoom_size: c.size_t,
 ) {
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	print_dump_text(core, util.rz_print_hexdump_str(core.print, addr, bytes, length, base, step, zoom_size), "hexdump", addr)
 }
 
@@ -161,6 +163,8 @@ rz_core_print_dump_str :: proc "c" (
 	if base == 0 {
 		return nil
 	}
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	bytes, start, size := read_dump(core, addr, length)
 	if bytes == nil {
 		return nil
@@ -225,6 +229,8 @@ rz_core_print_hexdump_or_hexdiff_str :: proc "c" (
 		core.num.value = u64(i64(length))
 		return text
 	}
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	bytes, start, size := read_dump(core, addr, length)
 	if bytes == nil {
 		return nil
@@ -328,6 +334,8 @@ rz_core_print_hexdump_refs :: proc "c" (core: ^Core, addr: u64, length: c.size_t
 		// Thumb is 16 bit ARM, but handles 32 bit data
 		bits = 32
 	}
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	io.rz_io_read_at_mapped(core.io, addr, bytes, length)
 	print := core.print
 	columns := print.cols

@@ -32,6 +32,8 @@ static WasmOpDef opcodes[256] = {
 	[WASM_OP_TEELOCAL] = { "tee_local", 2, 2 },
 	[WASM_OP_GETGLOBAL] = { "get_global", 2, 2 },
 	[WASM_OP_SETGLOBAL] = { "set_global", 2, 2 },
+	[WASM_OP_TABLEGET] = { "table.get", 2, 2 },
+	[WASM_OP_TABLESET] = { "table.set", 2, 2 },
 	[WASM_OP_I32LOAD] = { "i32.load", 3, 3 },
 	[WASM_OP_I64LOAD] = { "i64.load", 3, 3 },
 	[WASM_OP_F32LOAD] = { "f32.load", 3, 3 },
@@ -183,13 +185,21 @@ static WasmOpDef opcodes[256] = {
 	[WASM_OP_I32REINTERPRETF32] = { "i32.reinterpret/f32", 1, 1 },
 	[WASM_OP_I64REINTERPRETF64] = { "i64.reinterpret/f64", 1, 1 },
 	[WASM_OP_F32REINTERPRETI32] = { "f32.reinterpret/i32", 1, 1 },
-	[WASM_OP_F64REINTERPRETI64] = { "f64.reinterpret/i64", 1, 1 }
+	[WASM_OP_F64REINTERPRETI64] = { "f64.reinterpret/i64", 1, 1 },
+
+	// Sign extensions
+	[WASM_OP_I32EXTEND8S] = { "i32.extend8_s", 1, 1 },
+	[WASM_OP_I32EXTEND16S] = { "i32.extend16_s", 1, 1 },
+	[WASM_OP_I64EXTEND8S] = { "i64.extend8_s", 1, 1 },
+	[WASM_OP_I64EXTEND16S] = { "i64.extend16_s", 1, 1 },
+	[WASM_OP_I64EXTEND32S] = { "i64.extend32_s", 1, 1 }
 };
 
 static WasmOpDef opcodes_threads[256] = {
 	[WASM_OP_ATOMICNOTIFY] = { "atomic.notify", 3, 3 },
 	[WASM_OP_I32ATOMICWAIT] = { "i32.atomic.wait", 3, 3 },
 	[WASM_OP_I64ATOMICWAIT] = { "i64.atomic.wait", 3, 3 },
+	[WASM_OP_ATOMICFENCE] = { "atomic.fence", 2, 2 },
 	[WASM_OP_I32ATOMICLOAD] = { "i32.atomic.load", 3, 3 },
 	[WASM_OP_I64ATOMICLOAD] = { "i64.atomic.load", 3, 3 },
 	[WASM_OP_I32ATOMICLOAD8U] = { "i32.atomic.load8_u", 3, 3 },
@@ -529,6 +539,40 @@ static const SimdOpDef opcodes_simd[] = {
 	[0x113] = { "i32x4.relaxed_dot_i8x16_i7x16_add_s" },
 };
 
+typedef enum {
+	MISC_NONE,
+	MISC_INDEX,
+	MISC_TWO_INDICES,
+	MISC_SEGMENT_AND_INDEX, ///< the text has the index of the memory or table first
+} MiscOperands;
+
+typedef struct {
+	const char *txt;
+	MiscOperands operands;
+} MiscOpDef;
+
+// opcodes after the prefix 0xfc
+static const MiscOpDef opcodes_misc[] = {
+	[WASM_OP_I32TRUNCSATF32S] = { "i32.trunc_sat_f32_s" },
+	[WASM_OP_I32TRUNCSATF32U] = { "i32.trunc_sat_f32_u" },
+	[WASM_OP_I32TRUNCSATF64S] = { "i32.trunc_sat_f64_s" },
+	[WASM_OP_I32TRUNCSATF64U] = { "i32.trunc_sat_f64_u" },
+	[WASM_OP_I64TRUNCSATF32S] = { "i64.trunc_sat_f32_s" },
+	[WASM_OP_I64TRUNCSATF32U] = { "i64.trunc_sat_f32_u" },
+	[WASM_OP_I64TRUNCSATF64S] = { "i64.trunc_sat_f64_s" },
+	[WASM_OP_I64TRUNCSATF64U] = { "i64.trunc_sat_f64_u" },
+	[WASM_OP_MEMORYINIT] = { "memory.init", MISC_SEGMENT_AND_INDEX },
+	[WASM_OP_DATADROP] = { "data.drop", MISC_INDEX },
+	[WASM_OP_MEMORYCOPY] = { "memory.copy", MISC_TWO_INDICES },
+	[WASM_OP_MEMORYFILL] = { "memory.fill", MISC_INDEX },
+	[WASM_OP_TABLEINIT] = { "table.init", MISC_SEGMENT_AND_INDEX },
+	[WASM_OP_ELEMDROP] = { "elem.drop", MISC_INDEX },
+	[WASM_OP_TABLECOPY] = { "table.copy", MISC_TWO_INDICES },
+	[WASM_OP_TABLEGROW] = { "table.grow", MISC_INDEX },
+	[WASM_OP_TABLESIZE] = { "table.size", MISC_INDEX },
+	[WASM_OP_TABLEFILL] = { "table.fill", MISC_INDEX },
+};
+
 #ifndef WASM_NO_ASM
 // assembles the given line of wasm assembly.
 RZ_IPI int wasm_asm(const char *str, unsigned char *buf, int buf_len) {
@@ -581,7 +625,7 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		goto err;
 	}
 	int id = buf[0];
-	if (id < 0xc0) {
+	if (id <= WASM_OP_I64EXTEND32S) {
 		op->type = WASM_TYPE_OP_CORE;
 		op->op.core = id;
 		op->len = 1;
@@ -716,6 +760,11 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		case WASM_OP_I64REINTERPRETF64:
 		case WASM_OP_F32REINTERPRETI32:
 		case WASM_OP_F64REINTERPRETI64:
+		case WASM_OP_I32EXTEND8S:
+		case WASM_OP_I32EXTEND16S:
+		case WASM_OP_I64EXTEND8S:
+		case WASM_OP_I64EXTEND16S:
+		case WASM_OP_I64EXTEND32S:
 		case WASM_OP_END: {
 			rz_strbuf_set(sb, opdef->txt);
 		} break;
@@ -817,7 +866,9 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 		case WASM_OP_SETLOCAL:
 		case WASM_OP_TEELOCAL:
 		case WASM_OP_GETGLOBAL:
-		case WASM_OP_SETGLOBAL: {
+		case WASM_OP_SETGLOBAL:
+		case WASM_OP_TABLEGET:
+		case WASM_OP_TABLESET: {
 			ut32 val = 0;
 			size_t n = read_u32_leb128(buf + 1, buf + buf_len, &val);
 			if (!(n > 0 && n < buf_len)) {
@@ -1008,8 +1059,55 @@ RZ_IPI int wasm_dis(WasmOp *op, const unsigned char *buf, int buf_len) {
 			rz_strbuf_setf(sb, "%s %u %u", opdef->txt, flag, offset);
 			op->len += n;
 		} break;
+		case WASM_OP_ATOMICFENCE:
+			// The byte is reserved for the memory order.
+			if (buf_len < 3 || buf[2]) {
+				goto err;
+			}
+			rz_strbuf_set(sb, opdef->txt);
+			op->len++;
+			break;
 		default:
 			goto err;
+		}
+	} else if (id == 0xfc) {
+		op->type = WASM_TYPE_OP_MISC;
+		ut32 misc;
+		size_t n = read_u32_leb128(buf + 1, buf + buf_len, &misc);
+		if (!n || misc >= RZ_ARRAY_SIZE(opcodes_misc)) {
+			goto err;
+		}
+		op->len = 1 + n;
+		op->op.misc = misc;
+		const MiscOpDef *opdef = &opcodes_misc[misc];
+		ut32 first = 0, second = 0;
+		if (opdef->operands != MISC_NONE) {
+			n = read_u32_leb128(buf + op->len, buf + buf_len, &first);
+			if (!n) {
+				goto err;
+			}
+			op->len += n;
+		}
+		if (opdef->operands == MISC_TWO_INDICES || opdef->operands == MISC_SEGMENT_AND_INDEX) {
+			n = read_u32_leb128(buf + op->len, buf + buf_len, &second);
+			if (!n) {
+				goto err;
+			}
+			op->len += n;
+		}
+		switch (opdef->operands) {
+		case MISC_NONE:
+			rz_strbuf_set(sb, opdef->txt);
+			break;
+		case MISC_INDEX:
+			rz_strbuf_setf(sb, "%s %u", opdef->txt, first);
+			break;
+		case MISC_TWO_INDICES:
+			rz_strbuf_setf(sb, "%s %u %u", opdef->txt, first, second);
+			break;
+		case MISC_SEGMENT_AND_INDEX:
+			rz_strbuf_setf(sb, "%s %u %u", opdef->txt, second, first);
+			break;
 		}
 	} else if (id == 0xfd) {
 		if (buf_len < 2) {

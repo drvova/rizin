@@ -378,7 +378,9 @@ rz_cmd_print_8bit_hexpair_handler :: proc "c" (
 		return .Error
 	}
 	defer util.free(bytes)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
 	code := util.rz_lang_byte_array(bytes, c.size_t(length), .Json)
+	util.rz_interrupt_break_pop(core.intr)
 	defer util.free(code)
 	if util.str_is_empty(cstring(code)) {
 		return .Error

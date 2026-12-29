@@ -592,6 +592,8 @@ rz_core_disasm_all_possible_opcodes :: proc "c" (
 		return nil
 	}
 	util.rz_vector_reserve(&ops.v, uint(byte_count))
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
 	for position: u64 = 0; position < byte_count && !util.rz_interrupt_is_breaked(core.intr); position += 1 {
 		at := addr + position
 		arch.rz_asm_set_pc(core.rasm, at)

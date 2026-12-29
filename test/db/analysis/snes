@@ -183,3 +183,55 @@ rts
 0x00000000 0x00000013
 EOF
 RUN
+
+NAME=snes called functions change the register widths
+FILE=malloc://1024
+CMDS=<<EOF
+e asm.arch=snes
+# rep #0x30; rts
+wx c23060 @ 0x100
+# Returns with different widths: beq; sep #0x30; rts; rep #0x30; rts
+wx f003e23060c23060 @ 0x110
+# Restores the widths: php; jsr 0x0100; plp; rts
+wx 082000012860 @ 0x120
+# A loop and a call: sep #0x20; dex; bne; jsr 0x0140; rts
+wx e220cad0fd20400160 @ 0x130
+wx c21060 @ 0x140
+# Unknown target: rep #0x30; jmp (0x0200)
+wx c2306c0002 @ 0x150
+# Jumps to a pushed address: rep #0x30; pea 0x0200; rts
+wx c230f4000260 @ 0x160
+wx e230200001a90102a20102e230201001a901a201e230202001a901a201c230203001a901a20102e230205001a901a201e230206001a901a20160
+af
+pi 25
+afb~[0,1]
+EOF
+EXPECT=<<EOF
+sep #0x30
+jsr fcn.00000100
+lda #0x0201
+ldx #0x0201
+sep #0x30
+jsr fcn.00000110
+lda #0x01
+ldx #0x01
+sep #0x30
+jsr fcn.00000120
+lda #0x01
+ldx #0x01
+rep #0x30
+jsr fcn.00000130
+lda #0x01
+ldx #0x0201
+sep #0x30
+jsr fcn.00000150
+lda #0x01
+ldx #0x01
+sep #0x30
+jsr fcn.00000160
+lda #0x01
+ldx #0x01
+rts
+0x00000000 0x0000003a
+EOF
+RUN

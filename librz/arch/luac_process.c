@@ -5,6 +5,7 @@
 #include <rz_analysis.h>
 // #include <luac/lua_arch.h>
 #include <bin/format/luac/luac_common.h>
+#include "analysis_private.h"
 
 static bool luac_integrate_function(void *user, const ut64 k, const void *value) {
 	RZ_LOG_DEBUG("---->luac_integrate_function\n");
@@ -47,7 +48,7 @@ static int line_sample_cmp(const void *a, const void *b, void *user) {
 }
 
 static RzAnalysisFunction *create_function(RzAnalysis *analysis, const LuaProto *proto, const char *name, ut64 addr) {
-	RzAnalysisFunction *fcn = rz_analysis_create_function(analysis, name, addr, RZ_ANALYSIS_FCN_TYPE_FCN);
+	RzAnalysisFunction *fcn = rz_analysis_create_function_with_free_name(analysis, name, addr, RZ_ANALYSIS_FCN_TYPE_FCN);
 	if (!fcn) {
 		return NULL;
 	}
@@ -121,7 +122,7 @@ RZ_API bool rz_core_bin_apply_luac_debug(RzCore *core, RzBinFile *binfile) {
 		rz_return_val_if_fail(meta_name, NULL);
 		rz_meta_set(core->analysis, RZ_META_TYPE_COMMENT, meta_addr, 1, "Lua Metamethod Entry");
 
-		const RzAnalysisFunction *fcn = rz_analysis_create_function(core->analysis, meta_name, meta_addr, RZ_ANALYSIS_FCN_TYPE_IMP); // ? RZ_ANALYSIS_FCN_TYPE_SYM
+		const RzAnalysisFunction *fcn = rz_analysis_create_function_with_free_name(core->analysis, meta_name, meta_addr, RZ_ANALYSIS_FCN_TYPE_IMP); // ? RZ_ANALYSIS_FCN_TYPE_SYM
 		(void)fcn;
 		meta_addr += 4;
 	}

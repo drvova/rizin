@@ -1,12 +1,11 @@
 NAME=gdbserver continue
 FILE=bins/elf/analysis/pie
-BROKEN=1
 CMDS=<<EOF
-!scripts/gdbserver.py --port 12346 --binary bins/elf/analysis/pie
+!env -u LD_PRELOAD scripts/gdbserver.py --port 12346 --binary bins/elf/analysis/pie
 oodf gdb://127.0.0.1:12346
 db @ main
 dc
-%v main-`s`+1
+%v main-`s`
 doc
 EOF
 EXPECT=<<EOF
@@ -40,5 +39,26 @@ EOF
 EXPECT=<<EOF
 1
 7f1c67175bc493d6008bec675f0a05ed281d3867c4f2320300f0b4ebecff3f27
+EOF
+RUN
+
+NAME=gdbserver reports the signals of the system
+FILE=bins/elf/analysis/x64-loop
+TIMEOUT=30
+CMDS=<<EOF
+!scripts/gdbserver.py --port 12350 --binary bins/elf/analysis/x64-loop
+oodf gdb://127.0.0.1:12350
+wx 488b4500 @ rip
+dr rbp=0x8000000000000000
+dc > /dev/null
+di~signal=,signum=
+f+ fault @ rip
+dsui ret > /dev/null
+%v rip-fault
+EOF
+EXPECT=<<EOF
+signal=SIGBUS
+signum=7
+0x0
 EOF
 RUN

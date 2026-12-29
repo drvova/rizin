@@ -702,11 +702,6 @@ static void gadget_info_add_dependency(const RzCore *core, RzGadgetInfo *gadget_
 			break;
 		}
 		reg_info_dup->new_val = rz_bv_to_ut64(new_val);
-		if (rz_reg_is_role(rreg, reg_info->name, RZ_REG_NAME_SP)) {
-			RzBitVector *temp = rz_bv_sub(new_val, init_val, NULL);
-			gadget_info->stack_change += rz_bv_to_ut64(temp);
-			rz_bv_free(temp);
-		}
 		rz_bv_free(init_val);
 		rz_bv_free(new_val);
 
@@ -742,6 +737,14 @@ static bool is_handle_il_event_read(const RzCore *core, const RzILEventVarRead *
 	gadget_info_add_dependency(core, gadget_info, curr_event, reg_info);
 	rz_core_gadget_reg_info_free(reg_info);
 	return true;
+}
+
+/**
+ * \brief Add the change of the stack pointer, as a signed number with the width of the pointer.
+ */
+static void add_stack_change(RzGadgetInfo *gadget_info, const RzBitVector *old_val, const RzBitVector *new_val) {
+	const ut64 change = gadget_info->stack_change + rz_bv_to_ut64(new_val) - rz_bv_to_ut64(old_val);
+	gadget_info->stack_change = (ut64)rz_bits_sign_ext64(change, RZ_MIN(rz_bv_len(new_val), 64));
 }
 
 static bool fill_gadget_info_from_events(RzCore *core, RzGadgetInfo *gadget_info, const RzILEvent *curr_event,
@@ -830,21 +833,20 @@ static bool fill_gadget_info_from_events(RzCore *core, RzGadgetInfo *gadget_info
 			RzILEvent *evt = rz_pvector_pop(vec);
 			fill_gadget_info_from_events(core, gadget_info, event, evt, vec, true);
 		}
-		RzGadgetRegInfo *reg_info = rz_core_gadget_info_get_modified_register(gadget_info, var_write->variable);
-		if (!reg_info) {
-			RzBitVector *old_val = rz_il_value_to_bv(var_write->old_value);
-			RzBitVector *new_val = rz_il_value_to_bv(var_write->new_value);
-			if (!old_val || !new_val) {
-				rz_bv_free(old_val);
-				rz_bv_free(new_val);
-				break;
+		RzBitVector *old_val = rz_il_value_to_bv(var_write->old_value);
+		RzBitVector *new_val = rz_il_value_to_bv(var_write->new_value);
+		if (old_val && new_val) {
+			if (rz_reg_is_role(rreg, var_write->variable, RZ_REG_NAME_SP)) {
+				add_stack_change(gadget_info, old_val, new_val);
 			}
-			reg_info = rz_core_gadget_reg_info_new(core, event, rz_bv_to_ut64(old_val),
-				rz_bv_to_ut64(new_val));
-			rz_core_gadget_info_add_register(gadget_info, reg_info, is_dependency);
-			rz_bv_free(old_val);
-			rz_bv_free(new_val);
+			if (!rz_core_gadget_info_has_register(gadget_info, var_write->variable)) {
+				RzGadgetRegInfo *reg_info = rz_core_gadget_reg_info_new(core, event, rz_bv_to_ut64(old_val),
+					rz_bv_to_ut64(new_val));
+				rz_core_gadget_info_add_register(gadget_info, reg_info, is_dependency);
+			}
 		}
+		rz_bv_free(old_val);
+		rz_bv_free(new_val);
 	} break;
 	case RZ_IL_EVENT_MEM_READ: {
 		while (!rz_pvector_empty(vec)) {
@@ -872,59 +874,79 @@ static bool fill_gadget_info_from_events(RzCore *core, RzGadgetInfo *gadget_info
 }
 
 /**
- * \brief Let the VM write into \p overlay instead of the IO, whose cache belongs to the user.
- * \param overlay Created if it is NULL. The instructions of a gadget share it to see the writes of the previous ones.
+ * \brief Let the VM write into an overlay instead of the IO, whose cache belongs to the user.
+ * \return The overlay to release after the VM, or NULL on failure.
  */
-static bool use_memory_overlay(RzAnalysisILVM *il_vm, RzBuffer **overlay) {
+static RZ_OWN RzBuffer *use_memory_overlay(RzAnalysisILVM *il_vm) {
 	const RzAnalysisILMem *mem = rz_vector_index_ptr(&il_vm->ctx->memory, 0);
-	if (!*overlay) {
-		*overlay = rz_buf_new_sparse_overlay(mem->base_buf, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
-	}
-	RzILMem *il_mem = *overlay ? rz_il_mem_new_borrowed(*overlay, mem->key_size) : NULL;
+	RzBuffer *overlay = rz_buf_new_sparse_overlay(mem->base_buf, RZ_BUF_SPARSE_WRITE_MODE_SPARSE);
+	RzILMem *il_mem = overlay ? rz_il_mem_new_borrowed(overlay, mem->key_size) : NULL;
 	if (!il_mem) {
-		return false;
+		rz_buf_free(overlay);
+		return NULL;
 	}
 	rz_il_vm_add_mem(il_vm->vm, 0, il_mem);
-	return true;
+	return overlay;
 }
 
-static bool analyze_gadget(RzCore *core, const RzCoreAsmHit *hit, RzGadgetInfo *gadget_info, RzBuffer **overlay) {
-	rz_return_val_if_fail(core && core->analysis, false);
-	int ret = true;
+/**
+ * \brief Execute the instruction of \p hit in the VM of the analysis, and add what it does to \p gadget_info.
+ */
+static void analyze_instruction(RzCore *core, const RzCoreAsmHit *hit, RzGadgetInfo *gadget_info) {
+	RzAnalysisILVM *il_vm = rz_analysis_get_il_vm(core->analysis);
+	RzReg *reg = rz_analysis_get_reg(core->analysis);
+	// An instruction without RzIL does not replace the events of the previous one
+	rz_il_vm_clear_events(il_vm->vm);
+	rz_reg_set_value_by_role(reg, RZ_REG_NAME_PC, hit->addr);
+	// rz_core_il_step() would also change the flags of the registers
+	if (rz_analysis_il_vm_step(core->analysis, il_vm, reg, core->cons) != RZ_ANALYSIS_IL_STEP_RESULT_SUCCESS) {
+		RZ_LOG_ERROR("RzIL: cannot execute the instruction at 0x%08" PFMT64x " of a gadget\n", hit->addr);
+	}
 
 	// vec only borrows ptrs from vm->events.
 	RzPVector vec;
 	rz_pvector_init(&vec, NULL);
-	const ut64 old_addr = core->offset;
-	rz_core_seek(core, hit->addr, true);
-	rz_core_analysis_il_reinit(core);
-	RzAnalysisILVM *il_vm = rz_analysis_get_il_vm(core->analysis);
-	if (!il_vm || !use_memory_overlay(il_vm, overlay)) {
-		ret = false;
-		goto cleanup;
-	}
-
-	rz_core_il_step(core, 1);
-
-	RzILVM *vm = il_vm->vm;
-	if (!vm) {
-		ret = false;
-		goto cleanup;
-	}
 	void **it;
-	rz_pvector_foreach (vm->events, it) {
+	rz_pvector_foreach (il_vm->vm->events, it) {
 		RzILEvent *evt = *it;
 		if (!fill_gadget_info_from_events(core, gadget_info, NULL, evt,
 			    &vec, false)) {
 			break;
 		}
 	}
-
-cleanup:
 	rz_pvector_fini(&vec);
+}
+
+/**
+ * \brief Execute the instructions of \p hitlist, and add what they do to \p gadget_info.
+ *
+ * Each gadget starts with all registers set to zero, so that its description depends on nothing else than its code
+ * and the memory. The registers, the VM and the IO cache of the user are kept.
+ */
+static bool analyze_gadget(RzCore *core, const RzPVector /*<RzCoreAsmHit *>*/ *hitlist, RzGadgetInfo *gadget_info) {
+	RzReg *reg = rz_analysis_get_reg(core->analysis);
+	rz_reg_arena_push(reg);
+	rz_reg_arena_zero(reg, RZ_REG_TYPE_ANY);
+	RzAnalysisILVM *user_vm = rz_analysis_get_il_vm(core->analysis);
+	rz_analysis_set_il_vm(core->analysis, NULL);
+
+	RzBuffer *overlay = NULL;
+	if (rz_analysis_il_vm_setup(core->analysis)) {
+		overlay = use_memory_overlay(rz_analysis_get_il_vm(core->analysis));
+	}
+	const bool is_ready = overlay;
+	if (is_ready) {
+		void **it;
+		rz_pvector_foreach (hitlist, it) {
+			analyze_instruction(core, *it, gadget_info);
+		}
+	}
+
 	rz_analysis_il_vm_cleanup(core->analysis);
-	rz_core_seek(core, old_addr, true);
-	return ret;
+	rz_buf_free(overlay);
+	rz_analysis_set_il_vm(core->analysis, user_vm);
+	rz_reg_arena_pop(reg);
+	return is_ready;
 }
 
 static void gadget_print_standard_mode(const RzCore *core, const RzGadgetInfo *gadget_info, bool is_conditional) {
@@ -1690,28 +1712,26 @@ static RzGadgetInfo *perform_gadget_analysis(const RzGadgetType type, RzCore *co
 		return gadget_info;
 	}
 	const ut64 addr_start = ((RzCoreAsmHit *)rz_pvector_at(hitlist, 0))->addr;
+	ut32 gadget_size = 0;
+	void **iter;
+	rz_pvector_foreach (hitlist, iter) {
+		const RzCoreAsmHit *hit = *iter;
+		gadget_size += hit->len;
+	}
+	// Gadgets with another end can start at the same address
 	gadget_info = ht_up_find(ht_gadget_semantics, addr_start, NULL);
-	if (gadget_info) {
+	if (gadget_info && gadget_info->size == gadget_size) {
 		return gadget_info;
 	}
-	void **iter;
-	RzCoreAsmHit *hit;
 	gadget_info = rz_core_gadget_info_new(addr_start);
 	if (!gadget_info) {
 		return NULL;
 	}
-	ut32 gadget_size = 0;
-	RzBuffer *overlay = NULL;
-	rz_pvector_foreach (hitlist, iter) {
-		hit = *iter;
-		if (!analyze_gadget(core, hit, gadget_info, &overlay)) {
-			RZ_LOG_WARN("Failed to analyze gadget at 0x%" PFMT64x "\n", hit->addr);
-		}
-		gadget_size += hit->len;
-	}
-	rz_buf_free(overlay);
 	gadget_info->size = gadget_size;
-	ht_up_insert(ht_gadget_semantics, addr_start, gadget_info);
+	if (!analyze_gadget(core, hitlist, gadget_info)) {
+		RZ_LOG_WARN("Failed to analyze gadget at 0x%" PFMT64x "\n", addr_start);
+	}
+	ht_up_update(ht_gadget_semantics, addr_start, gadget_info);
 	return gadget_info;
 }
 
@@ -2197,7 +2217,7 @@ static int handle_gadget_search_address(RzCore *core, RzGadgetSearchContext *con
 	if (rz_list_empty(context->end_list)) {
 		free(buf);
 		rz_list_free(context->end_list);
-		return -1;
+		return 0;
 	}
 	rz_list_reverse(context->end_list);
 	const int max_inst_size_x86 = 15;
@@ -2307,9 +2327,6 @@ RZ_API RzCmdStatus rz_core_gadget_search(RZ_NONNULL RzCore *core, RZ_NONNULL RzG
 		rz_cmd_state_output_array_start(context->state);
 	}
 	rz_interrupt_break_push(core->intr, NULL, NULL);
-	// The analysis of the gadgets executes them with the registers of the user
-	RzReg *reg = rz_analysis_get_reg(core->analysis);
-	rz_reg_arena_push(reg);
 	if (context->max_count == 0) {
 		context->max_count = -1;
 	}
@@ -2342,6 +2359,10 @@ RZ_API RzCmdStatus rz_core_gadget_search(RZ_NONNULL RzCore *core, RZ_NONNULL RzG
 		}
 	}
 
+	// The code or the memory can be different from the previous search
+	ht_up_free(rz_analysis_get_gadget_semantics(core->analysis));
+	rz_analysis_set_gadget_semantics(core->analysis, NULL);
+
 	RzList *boundaries = rz_core_get_boundaries_select(core, "search.from", "search.to", "search.in");
 	RzIOMap *map;
 	RzListIter *itermap;
@@ -2367,7 +2388,6 @@ RZ_API RzCmdStatus rz_core_gadget_search(RZ_NONNULL RzCore *core, RZ_NONNULL RzG
 	rz_list_free(boundaries);
 
 cleanup:
-	rz_reg_arena_pop(reg);
 	ht_su_free(context->unique_hitlists);
 	if (rz_interrupt_is_breaked(core->intr)) {
 		eprintf("\n");

@@ -56,6 +56,182 @@ static void snes_widths_propagate(RzAnalysis *analysis, ut64 source, ut64 addr, 
 	ht_uu_update(ctx->entries, addr, packed);
 }
 
+// Limits for the search of the widths which a called function returns with
+#define SNES_CALLEE_MAX_STATES 512
+#define SNES_CALLEE_MAX_DEPTH  8
+
+/// The state on entry of an instruction of a called function
+typedef struct {
+	ut64 addr;
+	SnesWidths widths;
+	ut8 pushes; ///< Number of values on the stack above the return address
+} SnesCalleeState;
+
+typedef struct {
+	RzAnalysis *analysis;
+	SnesCalleeState states[SNES_CALLEE_MAX_STATES];
+	size_t count;
+	size_t budget; ///< Number of instructions which may still be decoded
+} SnesCalleeSearch;
+
+static bool snes_callee_reach(SnesCalleeSearch *search, size_t first, const SnesCalleeState *state) {
+	for (size_t i = first; i < search->count; i++) {
+		const SnesCalleeState *known = &search->states[i];
+		if (known->addr == state->addr && known->pushes == state->pushes && known->widths.M == state->widths.M &&
+			known->widths.X == state->widths.X && known->widths.saved == state->widths.saved) {
+			return true;
+		}
+	}
+	if (search->count >= SNES_CALLEE_MAX_STATES) {
+		return false;
+	}
+	search->states[search->count++] = *state;
+	return true;
+}
+
+/// Track the number of pushed values. Returns false if the stack is not used in pairs.
+static bool snes_callee_step_stack(ut8 opcode, const SnesWidths *widths, ut8 *pushes) {
+	switch (opcode) {
+	case 0x08: // php
+	case 0x0b: // phd
+	case 0x48: // pha
+	case 0x4b: // phk
+	case 0x5a: // phy
+	case 0x62: // per
+	case 0x8b: // phb
+	case 0xd4: // pei
+	case 0xda: // phx
+	case 0xf4: // pea
+		if (*pushes == UT8_MAX) {
+			return false;
+		}
+		(*pushes)++;
+		return true;
+	case 0x28: // plp
+		if (!(widths->saved & 1)) {
+			return false;
+		}
+		// fallthrough
+	case 0x2b: // pld
+	case 0x68: // pla
+	case 0x7a: // ply
+	case 0xab: // plb
+	case 0xfa: // plx
+		if (!*pushes) {
+			return false;
+		}
+		(*pushes)--;
+		return true;
+	case 0x1b: // tcs
+	case 0x9a: // txs
+		return false;
+	default:
+		return true;
+	}
+}
+
+/**
+ * \brief Find the widths which the function at \p addr returns with, if it is called with \p widths
+ *
+ * Follows all paths of the function and of the ones which it calls.
+ *
+ * \return false if the widths are unknown, and unchanged then: the function is too long, has an indirect
+ *         jump or call, uses its return address, never returns, or returns with different widths.
+ */
+static bool snes_callee_widths(SnesCalleeSearch *search, ut64 addr, RZ_INOUT SnesWidths *widths, size_t depth) {
+	if (depth >= SNES_CALLEE_MAX_DEPTH) {
+		return false;
+	}
+	const RzIOBind *iob = &search->analysis->iob;
+	const size_t first = search->count;
+	SnesCalleeState state = { .addr = addr, .widths = { .M = widths->M, .X = widths->X } };
+	SnesWidths result = { 0 };
+	bool returns = false;
+	bool known = snes_callee_reach(search, first, &state);
+	for (size_t i = first; known && i < search->count; i++) {
+		state = search->states[i];
+		ut8 buf[4] = { 0 };
+		if (!search->budget || !iob->is_valid_offset(iob->io, state.addr, 0) ||
+			!iob->read_at(iob->io, state.addr, buf, sizeof(buf))) {
+			known = false;
+			break;
+		}
+		search->budget--;
+		const int size = snes_op_get_size(state.widths.M, state.widths.X, &snes_op[buf[0]]);
+		if (!snes_callee_step_stack(buf[0], &state.widths, &state.pushes)) {
+			known = false;
+			break;
+		}
+		snes_widths_step(&state.widths, buf);
+		SnesCalleeState target = state;
+		state.addr += size;
+		switch (buf[0]) {
+		case 0x40: // rti
+		case 0x6c: // jmp (addr)
+		case 0x7c: // jmp (addr,X)
+		case 0xdc: // jmp [addr]
+		case 0xfc: // jsr (addr,X)
+			known = false;
+			break;
+		case 0xdb: // stp
+			break;
+		case 0x60: // rts
+		case 0x6b: // rtl
+			// Values above the return address are the target of a jump
+			if (state.pushes || (returns && (result.M != state.widths.M || result.X != state.widths.X))) {
+				known = false;
+				break;
+			}
+			result = state.widths;
+			returns = true;
+			break;
+		case 0x4c: // jmp addr
+			target.addr = (target.addr & 0xff0000) | rz_read_le16(buf + 1);
+			known = snes_callee_reach(search, first, &target);
+			break;
+		case 0x5c: // jmp long
+			target.addr = rz_read_le24(buf + 1);
+			known = snes_callee_reach(search, first, &target);
+			break;
+		case 0x80: // bra
+			target.addr = state.addr + (st8)buf[1];
+			known = snes_callee_reach(search, first, &target);
+			break;
+		case 0x82: // brl
+			target.addr = state.addr + (st16)rz_read_le16(buf + 1);
+			known = snes_callee_reach(search, first, &target);
+			break;
+		case 0x10: // bpl
+		case 0x30: // bmi
+		case 0x50: // bvc
+		case 0x70: // bvs
+		case 0x90: // bcc
+		case 0xb0: // bcs
+		case 0xd0: // bne
+		case 0xf0: // beq
+			target.addr = state.addr + (st8)buf[1];
+			known = snes_callee_reach(search, first, &target) && snes_callee_reach(search, first, &state);
+			break;
+		case 0x20: // jsr addr
+		case 0x22: // jsr long
+			target.addr = buf[0] == 0x20 ? (target.addr & 0xff0000) | rz_read_le16(buf + 1) : rz_read_le24(buf + 1);
+			known = snes_callee_widths(search, target.addr, &state.widths, depth + 1) &&
+				snes_callee_reach(search, first, &state);
+			break;
+		default:
+			known = snes_callee_reach(search, first, &state);
+			break;
+		}
+	}
+	search->count = first;
+	if (!known || !returns) {
+		return false;
+	}
+	widths->M = result.M;
+	widths->X = result.X;
+	return true;
+}
+
 static int snes_anop(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8 *data, int len, RzAnalysisOpMask mask) {
 	SnesAnalysisContext *ctx = analysis->plugin_data;
 	if (len < 1) {
@@ -414,9 +590,17 @@ static int snes_anop(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut
 		break;
 	}
 	snes_widths_step(&widths, data);
-	// A called function is expected to restore the widths.
 	if (!op->eob || op->fail != UT64_MAX) {
-		snes_widths_propagate(analysis, addr, addr + op->size, widths);
+		SnesWidths next = widths;
+		if (op->type == RZ_ANALYSIS_OP_TYPE_CALL && analysis->iob.io) {
+			// A function which can not be followed is expected to restore the widths.
+			SnesCalleeSearch search;
+			search.analysis = analysis;
+			search.count = 0;
+			search.budget = SNES_CALLEE_MAX_STATES;
+			snes_callee_widths(&search, op->jump, &next, 0);
+		}
+		snes_widths_propagate(analysis, addr, addr + op->size, next);
 	}
 	if (op->jump != UT64_MAX) {
 		if (op->type == RZ_ANALYSIS_OP_TYPE_CALL) {

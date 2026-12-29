@@ -254,21 +254,10 @@ static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 		if (!out_buf) {
 			return -1;
 		}
-		// dbg->reason.signum and dbg->reason.tid are not correct for native
-		// debugger. This is a hack
-		switch (core->dbg->reason.type) {
-		case RZ_DEBUG_REASON_BREAKPOINT:
-		case RZ_DEBUG_REASON_STEP:
-		case RZ_DEBUG_REASON_TRAP:
-		default: // remove when possible
-			return snprintf(out_buf, max_len - 1, "T05thread:%x;",
-				core->dbg->tid);
-		}
-		// Fallback for when it's fixed
-		/*
-		return snprintf (out_buf, max_len - 1, "T%02xthread:%x;",
-				 core->dbg->reason.type, core->dbg->reason.tid);
-		*/
+		// Breakpoints, steps and debuggers without signals are reported as SIGTRAP
+		ret = core->dbg->reason.signum > 0 ? gdbr_signal_from_host(core->dbg->reason.signum) : GDBR_SIGNAL_TRAP;
+		// dbg->reason.tid is not correct for the native debugger
+		return snprintf(out_buf, max_len - 1, "T%02xthread:%x;", ret, core->dbg->tid);
 	case 'd':
 		switch (cmd[1]) {
 		case 'm': // dm

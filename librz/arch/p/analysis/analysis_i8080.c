@@ -148,46 +148,47 @@ static int i8080_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, const ut8
 		op->jump = rz_read_le16(data + 1);
 		op->fail = addr + ilen;
 		break;
+	// rst is a call with one byte, the called routine returns behind it
 	case 0xc7: // rst 0
 		op->jump = 0x00;
 		op->fail = addr + ilen;
-		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 	case 0xcf: // rst 8
 		op->jump = 0x08;
 		op->fail = addr + ilen;
-		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 	case 0xd7: // rst 16
 		op->jump = 0x10;
 		op->fail = addr + ilen;
-		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 	case 0xdf: // rst 24
 		op->jump = 0x18;
 		op->fail = addr + ilen;
-		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 	case 0xe7: // rst 32
 		op->jump = 0x20;
 		op->fail = addr + ilen;
-		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 	case 0xef: // rst 40
 		op->jump = 0x28;
 		op->fail = addr + ilen;
-		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 	case 0xf7: // rst 48
 		op->jump = 0x30;
 		op->fail = addr + ilen;
-		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 	case 0xff: // rst 56
 		op->jump = 0x38;
 		op->fail = addr + ilen;
-		op->type = RZ_ANALYSIS_OP_TYPE_JMP;
-		break; // copypasta from gb and z80
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
+		break;
 	}
 	return op->size = ilen;
 }

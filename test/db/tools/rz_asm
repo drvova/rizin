@@ -951,6 +951,15 @@ EOF
 EXPECT_ERR=
 RUN
 
+NAME=rz-asm names which are a part of other names
+TOOL=rz-asm
+ARGS=-a x86 -b 32
+FILE=.equ A,1; .equ AB,2; l_1:; nop; l_10:; mov eax, AB; mov ecx, A; mov edx, 0xA; jmp l_10; jmp l_1; call l_1+1
+EXPECT=<<EOF
+90b802000000b901000000ba0a000000ebefebece8e8ffffff
+EOF
+RUN
+
 NAME=rz-asm lm32 break has no debug output
 TOOL=rz-asm
 ARGS=-a lm32 -d ac000002

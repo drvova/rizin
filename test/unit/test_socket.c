@@ -500,6 +500,46 @@ static bool test_socket_udp(void) {
 	mu_end;
 }
 
+static bool test_socket_udp_ipv6(void) {
+	int peer = socket(AF_INET6, SOCK_DGRAM, 0);
+	struct sockaddr_in6 address = { 0 };
+	address.sin6_family = AF_INET6;
+	address.sin6_addr = in6addr_loopback;
+	if (peer < 0 || bind(peer, (struct sockaddr *)&address, sizeof(address)) < 0) {
+		// This system has no IPv6
+		close(peer);
+		mu_end;
+	}
+	socklen_t length = sizeof(address);
+	mu_assert_eq(getsockname(peer, (struct sockaddr *)&address, &length), 0, "getsockname");
+	char port[16];
+	snprintf(port, sizeof(port), "%d", ntohs(address.sin6_port));
+	int local_port = 0;
+	// First with a port which the system chooses, then with the same one from the options
+	for (int i = 0; i < 2; i++) {
+		RzSocket *sock = rz_socket_new(false);
+		sock->local = true;
+		sock->port = local_port;
+		mu_assert_true(rz_socket_connect_udp(sock, "::1", port, 1), "connect");
+		mu_assert_eq(rz_socket_write(sock, "ping", 4), 4, "write");
+		char buf[8] = { 0 };
+		struct sockaddr_in6 sender;
+		length = sizeof(sender);
+		mu_assert_eq(recvfrom(peer, buf, sizeof(buf), 0, (struct sockaddr *)&sender, &length), 4, "received");
+		mu_assert_streq(buf, "ping", "contents");
+		if (local_port) {
+			mu_assert_eq(ntohs(sender.sin6_port), local_port, "local port");
+		}
+		local_port = ntohs(sender.sin6_port);
+		mu_assert_eq(sendto(peer, "answer", 6, 0, (struct sockaddr *)&sender, length), 6, "answer");
+		mu_assert_eq(rz_socket_read_block(sock, (ut8 *)buf, 6), 6, "answer received");
+		mu_assert_streq(buf, "answer", "contents of the answer");
+		rz_socket_free(sock);
+	}
+	close(peer);
+	mu_end;
+}
+
 #if __linux__
 // Only Linux has more than one loopback address by default
 static bool test_socket_udp_local_port(void) {
@@ -634,7 +674,8 @@ static bool test_socket_serial(void) {
 	int master = posix_openpt(O_RDWR | O_NOCTTY);
 	mu_assert_true(master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0, "terminal");
 	RzSocket *sock = rz_socket_new(false);
-	mu_assert_eq(rz_socket_connect_serial(sock, "/nonexistent", 9600, 0), -1, "missing file");
+	// Nothing can exist below a file which is not a directory
+	mu_assert_eq(rz_socket_connect_serial(sock, "/dev/null/missing", 9600, 0), -1, "missing file");
 	const struct {
 		int speed;
 		speed_t expected;
@@ -1144,6 +1185,7 @@ bool all_tests() {
 	mu_run_test(test_socket_unix);
 	mu_run_test(test_socket_failure_closes_once);
 	mu_run_test(test_socket_udp);
+	mu_run_test(test_socket_udp_ipv6);
 #if __linux__
 	mu_run_test(test_socket_udp_local_port);
 #endif

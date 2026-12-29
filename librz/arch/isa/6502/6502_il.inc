@@ -719,17 +719,26 @@ static RzILOpEffect *_6502_il_op_alr(_6502ILAddr *addr) {
 
 /**
  * ARR (AND,ROR), but C and V come from the bits 6 and 5 of the result
+ *
+ * The decimal mode of the NMOS version corrects each digit of the result which was at least 5 before the rotation.
+ * C is set if the highest one was corrected, and V if the rotation changed bit 6.
  */
 static RzILOpEffect *_6502_il_op_arr(_6502ILAddr *addr) {
 	RzILOpEffect *and_ = _6502_il_op_and(addr);
 	_6502ILAddr acc;
 	_6502_il_accumulator(&acc);
+	// leaves the value before the rotation in tmp and the one after it in res
 	RzILOpEffect *ror = _6502_il_op_ror(&acc);
-	return SEQ4(
-		and_,
-		ror,
+	RzILOpEffect *binary = SEQ2(
 		SETG("C", INV(IS_ZERO(LOGAND(VARG("a"), U8(0x40))))),
 		SETG("V", XOR(VARG("C"), INV(IS_ZERO(LOGAND(VARG("a"), U8(0x20)))))));
+	RzILOpBitVector *low = ITE(UGE(digit(VARL("tmp"), 0x0f), U8(5)), ADD(VARL("res"), U8(6)), VARL("res"));
+	RzILOpEffect *decimal = SEQ4(
+		SETG("V", INV(IS_ZERO(LOGAND(LOGXOR(VARL("tmp"), VARL("res")), U8(0x40))))),
+		SETG("C", UGE(VARL("tmp"), U8(0x50))),
+		SETG("a", LOGOR(digit(VARL("res"), 0xf0), digit(low, 0x0f))),
+		SETG("a", ADD(VARG("a"), ITE(VARG("C"), U8(0x60), U8(0)))));
+	return SEQ3(and_, ror, BRANCH(VARG("D"), decimal, binary));
 }
 
 /**

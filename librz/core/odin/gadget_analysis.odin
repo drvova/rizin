@@ -18,6 +18,8 @@ import util "rz:util/odin"
 ROLE_SP :: 1
 @(private)
 ROLE_BP :: 3
+@(private = "file")
+ROLE_PC :: 0
 
 // Returns whether a gadget of the type ends with the operation. Direct jumps and calls
 // are not useful.
@@ -72,15 +74,21 @@ is_gadget_terminator :: proc "contextless" (
 	)
 }
 
-// Returns whether the value could be converted.
+// Returns zero for the number of bits if the value could not be converted.
 @(private = "file")
-number_of :: proc "contextless" (value: ^il.Value) -> (number: u64, ok: bool) {
-	bits := il.rz_il_value_to_bv(value)
-	if bits == nil {
+number_of :: proc "contextless" (value: ^il.Value) -> (number: u64, bits: u32) {
+	vector := il.rz_il_value_to_bv(value)
+	if vector == nil {
 		return
 	}
-	defer util.rz_bv_free(bits)
-	return util.rz_bv_to_ut64(bits), true
+	defer util.rz_bv_free(vector)
+	return util.rz_bv_to_ut64(vector), util.rz_bv_len(vector)
+}
+
+@(private = "file")
+sign_extend :: proc "contextless" (value: u64, bits: u32) -> u64 {
+	unused_bits := 64 - min(bits, 64)
+	return u64(i64(value << unused_bits) >> unused_bits)
 }
 
 // The events of one instruction. A read of a variable is only a dependency if there is a
@@ -126,11 +134,6 @@ add_dependency :: proc "contextless" (events: ^Gadget_Events, event: ^il.Event, 
 		new_value := il.rz_il_value_to_bv(write.new_value)
 		if old_value != nil && new_value != nil {
 			dependency.new_val = util.rz_bv_to_ut64(new_value)
-			if reg.rz_reg_is_role(events.registers, register.name, ROLE_SP) {
-				change := util.rz_bv_sub(new_value, old_value, nil)
-				events.info.stack_change += util.rz_bv_to_ut64(change)
-				util.rz_bv_free(change)
-			}
 		}
 		util.rz_bv_free(old_value)
 		util.rz_bv_free(new_value)
@@ -152,7 +155,10 @@ add_reads :: proc "contextless" (events: ^Gadget_Events, event: ^il.Event) {
 			add_dependency(events, event, register)
 			continue
 		}
-		value := number_of(read.value) or_continue
+		value, bits := number_of(read.value)
+		if bits == 0 {
+			continue
+		}
 		register := rz_core_gadget_reg_info_new(events.core, read_event, value, value)
 		add_dependency(events, event, register)
 		rz_core_gadget_reg_info_free(register)
@@ -166,12 +172,17 @@ add_written_register :: proc "contextless" (events: ^Gadget_Events, event: ^il.E
 		return
 	}
 	add_reads(events, event)
-	if rz_core_gadget_info_get_modified_register(events.info, write.variable) != nil {
+	old_value, old_bits := number_of(write.old_value)
+	new_value, new_bits := number_of(write.new_value)
+	if old_bits == 0 || new_bits == 0 {
 		return
 	}
-	old_value, has_old := number_of(write.old_value)
-	new_value, has_new := number_of(write.new_value)
-	if has_old && has_new {
+	if reg.rz_reg_is_role(events.registers, write.variable, ROLE_SP) {
+		// A signed number with the width of the stack pointer
+		change := events.info.stack_change + new_value - old_value
+		events.info.stack_change = sign_extend(change, new_bits)
+	}
+	if !rz_core_gadget_info_has_register(events.info, write.variable) {
 		register := rz_core_gadget_reg_info_new(events.core, event, old_value, new_value)
 		rz_core_gadget_info_add_register(events.info, register, false)
 	}
@@ -181,8 +192,8 @@ add_written_register :: proc "contextless" (events: ^Gadget_Events, event: ^il.E
 add_event :: proc "contextless" (events: ^Gadget_Events, event: ^il.Event) {
 	#partial switch event.type {
 	case .Var_Read:
-		value, ok := number_of(event.data.var_read.value)
-		if !ok {
+		value, bits := number_of(event.data.var_read.value)
+		if bits == 0 {
 			return
 		}
 		register := rz_core_gadget_info_get_modified_register(events.info, event.data.var_read.variable)
@@ -201,62 +212,85 @@ add_event :: proc "contextless" (events: ^Gadget_Events, event: ^il.Event) {
 	}
 }
 
-// Lets the VM write into the overlay instead of the IO, whose cache belongs to the user.
-// The instructions of a gadget share the overlay to see the writes of the previous ones.
-// It is created if it is nil.
+// Lets the VM write into an overlay instead of the IO, whose cache belongs to the user.
+// Returns the overlay to release after the VM, or nil.
 @(private = "file")
-use_memory_overlay :: proc "contextless" (il_vm: ^arch.Analysis_IL_VM, overlay: ^^util.Buffer) -> bool {
+use_memory_overlay :: proc "contextless" (il_vm: ^arch.Analysis_IL_VM) -> ^util.Buffer {
 	memory := (^arch.Analysis_IL_Mem)(il_vm.ctx.memory.a)
-	if overlay^ == nil {
-		overlay^ = util.rz_buf_new_sparse_overlay(memory.base_buf, .Sparse)
-		if overlay^ == nil {
-			return false
-		}
+	overlay := util.rz_buf_new_sparse_overlay(memory.base_buf, .Sparse)
+	if overlay == nil {
+		return nil
 	}
-	il_memory := il.rz_il_mem_new_borrowed(overlay^, memory.key_size)
+	il_memory := il.rz_il_mem_new_borrowed(overlay, memory.key_size)
 	if il_memory == nil {
-		return false
+		util.rz_buf_free(overlay)
+		return nil
 	}
 	il.rz_il_vm_add_mem(il_vm.vm, 0, il_memory)
-	return true
+	return overlay
 }
 
-// Executes the RzIL of an instruction, and adds what it does. Returns false if that is
-// not possible.
+// Executes an instruction in the VM of the analysis, and adds what it does.
 @(private = "file")
-analyze_instruction :: proc "contextless" (
-	core: ^Core,
-	hit: ^Asm_Hit,
-	info: ^Gadget_Info,
-	overlay: ^^util.Buffer,
-) -> bool {
-	old_offset := core.offset
-	rz_core_seek(core, hit.addr, true)
-	defer {
-		arch.rz_analysis_il_vm_cleanup(core.analysis)
-		rz_core_seek(core, old_offset, true)
-	}
-	rz_core_analysis_il_reinit(core)
+analyze_instruction :: proc "contextless" (core: ^Core, hit: ^Asm_Hit, info: ^Gadget_Info) {
 	il_vm := arch.rz_analysis_get_il_vm(core.analysis)
-	if il_vm == nil || !use_memory_overlay(il_vm, overlay) {
-		return false
-	}
-	rz_core_il_step(core, 1)
-	if il_vm.vm == nil {
-		return false
-	}
 	events := Gadget_Events {
 		core      = core,
 		registers = arch.rz_analysis_get_reg(core.analysis),
 		info      = info,
 	}
+	// An instruction without RzIL does not replace the events of the previous one
+	il.rz_il_vm_clear_events(il_vm.vm)
+	reg.rz_reg_set_value_by_role(events.registers, ROLE_PC, hit.addr)
+	// rz_core_il_step() would also change the flags of the registers
+	if arch.rz_analysis_il_vm_step(core.analysis, il_vm, events.registers, core.cons) != .Success {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Error,
+			nil,
+			"RzIL: cannot execute the instruction at 0x%08llx of a gadget\n",
+			hit.addr,
+		)
+	}
 	if reg.rz_reg_get_list(events.registers, c.int(reg.Register_Type.Gpr)) == nil {
-		return true
+		return
 	}
 	util.rz_pvector_init(&events.reads, nil)
 	defer util.rz_pvector_fini(&events.reads)
 	for event in pointers_of(il_vm.vm.events, ^il.Event) {
 		add_event(&events, event)
+	}
+}
+
+// Executes the instructions of a gadget, and adds what they do. Returns false if that is
+// not possible.
+//
+// Each gadget starts with all registers set to zero, so that its description depends on
+// nothing else than its code and the memory. The registers, the VM and the IO cache of
+// the user are kept.
+@(private = "file")
+execute_gadget :: proc "contextless" (core: ^Core, hits: []^Asm_Hit, info: ^Gadget_Info) -> bool {
+	registers := arch.rz_analysis_get_reg(core.analysis)
+	reg.rz_reg_arena_push(registers)
+	defer reg.rz_reg_arena_pop(registers)
+	reg.rz_reg_arena_zero(registers, c.int(reg.Register_Type.Any))
+	user_vm := arch.rz_analysis_get_il_vm(core.analysis)
+	defer arch.rz_analysis_set_il_vm(core.analysis, user_vm)
+	arch.rz_analysis_set_il_vm(core.analysis, nil)
+
+	if !arch.rz_analysis_il_vm_setup(core.analysis) {
+		return false
+	}
+	overlay := use_memory_overlay(arch.rz_analysis_get_il_vm(core.analysis))
+	defer util.rz_buf_free(overlay)
+	defer arch.rz_analysis_il_vm_cleanup(core.analysis)
+	if overlay == nil {
+		return false
+	}
+	for hit in hits {
+		analyze_instruction(core, hit, info)
 	}
 	return true
 }
@@ -284,31 +318,24 @@ analyze_gadget :: proc "contextless" (
 		return nil
 	}
 	start := hits[0].addr
+	size: u32
+	for hit in hits {
+		size += u32(hit.len)
+	}
+	// Gadgets with another end can start at the same address
 	info := (^Gadget_Info)(util.ht_up_find(known, start, nil))
-	if info != nil {
+	if info != nil && info.size == size {
 		return info
 	}
 	info = rz_core_gadget_info_new(start)
 	if info == nil {
 		return nil
 	}
-	overlay: ^util.Buffer
-	defer util.rz_buf_free(overlay)
-	for hit in hits {
-		if !analyze_instruction(core, hit, info, &overlay) {
-			util.rz_log(
-				#procedure,
-				#file,
-				#line,
-				.Warn,
-				nil,
-				"Failed to analyze gadget at 0x%llx\n",
-				hit.addr,
-			)
-		}
-		info.size += u32(hit.len)
+	info.size = size
+	if !execute_gadget(core, hits, info) {
+		util.rz_log(#procedure, #file, #line, .Warn, nil, "Failed to analyze gadget at 0x%llx\n", start)
 	}
-	util.ht_up_insert(known, start, info)
+	util.ht_up_update(known, start, info)
 	return info
 }
 

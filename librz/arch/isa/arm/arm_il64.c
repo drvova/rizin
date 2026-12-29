@@ -1156,6 +1156,13 @@ static void label_hvc(RzILVM *vm, RzILOpEffect *op) {
 	// stub, nothing to do here
 }
 
+/**
+ * \brief Load a value from \p addr, extend it and assign it to \p dst_reg
+ *
+ * The value of a load to the zero register is assigned to a local variable, as the memory is accessed nevertheless.
+ *
+ * \return NULL if \p dst_reg is not supported
+ */
 static RzILOpEffect *load_effect(ut32 bits, bool is_signed, arm64_reg dst_reg, RZ_OWN RzILOpBitVector *addr) {
 	RzILOpBitVector *val = bits == 8 ? LOAD(addr) : LOADW(bits, addr);
 	if (bits != 64) {
@@ -1168,6 +1175,9 @@ static RzILOpEffect *load_effect(ut32 bits, bool is_signed, arm64_reg dst_reg, R
 		} else {
 			val = UNSIGNED(64, val);
 		}
+	}
+	if (dst_reg == ARM64_REG_XZR || dst_reg == ARM64_REG_WZR) {
+		return SETL("discarded", val);
 	}
 	dst_reg = xreg_of_reg(dst_reg);
 	return write_reg(dst_reg, val);
@@ -1206,14 +1216,14 @@ static RzILOpEffect *writeback(cs_insn *insn, size_t addr_op, RZ_BORROW RzILOpBi
  *           ARM64_INS_LDAPURSB, ARM64_INS_LDAPURSH, ARM64_INS_LDAPURSW, ARM64_INS_LDAR, ARM64_INS_LDARB, ARM64_INS_LDARH,
  *           ARM64_INS_LDAXP, ARM64_INS_LDXP, ARM64_INS_LDAXR, ARM64_INS_LDAXRB, ARM64_INS_LDAXRH,
  *           ARM64_INS_LDLAR, ARM64_INS_LDLARB, ARM64_INS_LDLARH,
- *           ARM64_INS_LDP, ARM64_INS_LDNP, ARM64_INS_LDPSW,
+ *           ARM64_INS_LDP, ARM64_INS_LDNP, ARM64_INS_LDPSW, ARM64_INS_LDIAPP,
  *           ARM64_INS_LDRAA, ARM64_INS_LDRAB,
  *           ARM64_INS_LDTR, ARM64_INS_LDTRB, ARM64_INS_LDTRH, ARM64_INS_LDTRSW, ARM64_INS_LDTRSB, ARM64_INS_LDTRSH,
  *           ARM64_INS_LDXR, ARM64_INS_LDXRB, ARM64_INS_LDXRH
  * ARM: ldr, ldrb, ldrh, ldru, ldrub, ldruh, ldrsw, ldrsb, ldrsh, ldursw, ldurwb, ldursh,
  *      ldapr, ldaprb, ldaprh, ldapur, ldapurb, ldapurh, ldapursb, ldapursh, ldapursw,
  *      ldaxp, ldxp, ldaxr, ldaxrb, ldaxrh, ldar, ldarb, ldarh,
- *      ldp, ldnp,
+ *      ldp, ldnp, ldiapp,
  *      ldtr, ldtrb, ldtrh, ldtrsw, ldtrsb, ldtrsh, ldxr, ldxrb, ldxrh
  */
 static RzILOpEffect *ldr(cs_insn *insn) {
@@ -1221,6 +1231,9 @@ static RzILOpEffect *ldr(cs_insn *insn) {
 		return NULL;
 	}
 	bool pair = insn->id == ARM64_INS_LDAXP || insn->id == ARM64_INS_LDXP ||
+#if CS_NEXT_VERSION >= 6
+		insn->id == ARM64_INS_LDIAPP ||
+#endif
 		insn->id == ARM64_INS_LDP || insn->id == ARM64_INS_LDNP || insn->id == ARM64_INS_LDPSW;
 	if (pair && !ISREG(1)) {
 		return NULL;
@@ -1289,8 +1302,8 @@ static RzILOpEffect *ldr(cs_insn *insn) {
 		break;
 	default:
 		// ARM64_INS_LDR, ARM64_INS_LDRU, ARM64_INS_LDAPR, ARM64_INS_LDAPUR, ARM64_INS_LDAR, ARM64_INS_LDAXR, ARM64_INS_LDLAR,
-		// ARM64_INS_LDP, ARM64_INS_LDNP, ARM64_INS_LDRAA, ARM64_INS_LDRAB, ARM64_INS_LDTR, ARM64_INS_LDXR
-		loadsz = is_wreg(dst_reg) ? 32 : 64;
+		// ARM64_INS_LDP, ARM64_INS_LDNP, ARM64_INS_LDIAPP, ARM64_INS_LDRAA, ARM64_INS_LDRAB, ARM64_INS_LDTR, ARM64_INS_LDXR
+		loadsz = reg_bits(dst_reg) == 32 ? 32 : 64;
 		break;
 	}
 	RzILOpEffect *eff = NULL;
@@ -1324,9 +1337,9 @@ static RzILOpEffect *ldr(cs_insn *insn) {
  *           ARM64_INS_STLLR, ARM64_INS_STLLRB, ARM64_INS_STLLRH, ARM64_INS_STLR, ARM64_INS_STLRB, ARM64_INS_STLRH,
  *           ARM64_INS_STLUR, ARM64_INS_STLURB, ARM64_INS_STLURH, ARM64_INS_STP, ARM64_INS_STXR, ARM64_INS_STXRB,
  *           ARM64_INS_STXRH, ARM64_INS_STXP, ARM64_INS_STLXR, ARM64_INS_STLXRB. ARM64_INS_STLXRH, ARM64_INS_STLXP,
- *           ARM64_INS_STNP, ARM64_INS_STTR, ARM64_INS_STTRB, ARM64_INS_STTRH
+ *           ARM64_INS_STNP, ARM64_INS_STILP, ARM64_INS_STTR, ARM64_INS_STTRB, ARM64_INS_STTRH
  * ARM: str, stur, strb, sturb, strh, sturh, stllr, stllrb, stllrh, stlr, stlrb, stlrh, stlur, stlurb, stlurh, stp, stxr, stxrb,
- *           stxrh, stxp, stlxr, stlxrb. stlxrh, stlxp, stnp, sttr, sttrb, sttrh
+ *           stxrh, stxp, stlxr, stlxrb. stlxrh, stlxp, stnp, stilp, sttr, sttrb, sttrh
  */
 static RzILOpEffect *str(cs_insn *insn) {
 	if (!ISREG(0) || !REGBITS(0)) {
@@ -1334,7 +1347,11 @@ static RzILOpEffect *str(cs_insn *insn) {
 	}
 	bool result = insn->id == ARM64_INS_STXR || insn->id == ARM64_INS_STXRB || insn->id == ARM64_INS_STXRH || insn->id == ARM64_INS_STXP ||
 		insn->id == ARM64_INS_STLXR || insn->id == ARM64_INS_STLXRB || insn->id == ARM64_INS_STLXRH || insn->id == ARM64_INS_STLXP;
-	bool pair = insn->id == ARM64_INS_STP || insn->id == ARM64_INS_STNP || insn->id == ARM64_INS_STXP || insn->id == ARM64_INS_STLXP;
+	bool pair =
+#if CS_NEXT_VERSION >= 6
+		insn->id == ARM64_INS_STILP ||
+#endif
+		insn->id == ARM64_INS_STP || insn->id == ARM64_INS_STNP || insn->id == ARM64_INS_STXP || insn->id == ARM64_INS_STLXP;
 	size_t src_op = result ? 1 : 0;
 	size_t addr_op = (result ? 1 : 0) + 1 + (pair ? 1 : 0);
 	ut32 addr_bits = 64;
@@ -1370,7 +1387,7 @@ static RzILOpEffect *str(cs_insn *insn) {
 		break;
 	default:
 		// ARM64_INS_STR, ARM64_INS_STUR, ARM64_INS_STLLR, ARM64_INS_STLR, ARM64_INS_STLUR, ARM64_INS_STP,
-		// ARM64_INS_STXR, ARM64_INS_STXP, ARM64_INS_STLXR, ARM64_INS_STLXP, ARM64_INS_STNP, ARM64_INS_STTR
+		// ARM64_INS_STXR, ARM64_INS_STXP, ARM64_INS_STLXR, ARM64_INS_STLXP, ARM64_INS_STNP, ARM64_INS_STILP, ARM64_INS_STTR
 		bits = REGBITS(src_op);
 		if (!bits) {
 			rz_il_op_pure_free(addr);
@@ -2855,6 +2872,9 @@ RZ_IPI RzILOpEffect *rz_arm_cs_64_il(csh *handle, cs_insn *insn) {
 	case ARM64_INS_LDRAA:
 	case ARM64_INS_LDRAB:
 #endif
+#if CS_NEXT_VERSION >= 6
+	case ARM64_INS_LDIAPP:
+#endif
 		return ldr(insn);
 #if CS_API_MAJOR > 4
 	case ARM64_INS_LDADD:
@@ -3138,6 +3158,9 @@ RZ_IPI RzILOpEffect *rz_arm_cs_64_il(csh *handle, cs_insn *insn) {
 	case ARM64_INS_STLUR:
 	case ARM64_INS_STLURB:
 	case ARM64_INS_STLURH:
+#endif
+#if CS_NEXT_VERSION >= 6
+	case ARM64_INS_STILP:
 #endif
 		return str(insn);
 #if CS_API_MAJOR > 4

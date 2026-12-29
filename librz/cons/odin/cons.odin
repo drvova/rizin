@@ -227,9 +227,15 @@ rz_cons_pop :: proc "c" (cons: ^Cons) {
 @(export)
 rz_cons_context_new :: proc "c" (parent: ^Context) -> ^Context {
 	state := (^Context)(util.calloc(1, size_of(Context)))
-	if state != nil {
-		init_context(state, parent)
+	if state == nil {
+		return nil
 	}
+	state.intr = util.rz_interrupt_new()
+	if state.intr == nil {
+		util.free(state)
+		return nil
+	}
+	init_context(state, parent)
 	return state
 }
 
@@ -237,18 +243,24 @@ rz_cons_context_new :: proc "c" (parent: ^Context) -> ^Context {
 rz_cons_context_free :: proc "c" (state: ^Context) {
 	if state != nil {
 		fini_context(state)
+		util.rz_interrupt_free(state.intr)
 		util.free(state)
 	}
 }
 
+// Use the context of a task, together with its state of interruptions. It has to be valid
+// until another one is loaded or rz_cons_context_reset() is called.
 @(export)
 rz_cons_context_load :: proc "c" (cons: ^Cons, state: ^Context) {
 	cons.current = state
+	util.rz_interrupt_set_task(cons.intr, state.intr)
 }
 
+// Use the context of the main task again, together with its state of interruptions.
 @(export)
 rz_cons_context_reset :: proc "c" (cons: ^Cons) {
 	cons.current = &cons.default_context
+	util.rz_interrupt_set_task(cons.intr, nil)
 }
 
 @(export)
@@ -271,6 +283,8 @@ rz_cons_context_break_pop :: proc "c" (state: ^Context) {
 	}
 }
 
+// Interrupt the task which has the context, whether it is running or not. Nothing happens for
+// the context of the main task and for nil.
 @(export)
 rz_cons_context_break :: proc "c" (state: ^Context) {
 	if state != nil && state.intr != nil {

@@ -1978,6 +1978,7 @@ RZ_API void rz_core_fini(RzCore *c) {
 	RZ_FREE(c->stkcmd);
 	RZ_FREE(c->offname_cache);
 	RZ_FREE(c->block);
+	rz_core_debug_remove_profile(c);
 
 	RZ_FREE_CUSTOM(c->num, rz_num_free);
 	RZ_FREE(c->table_query);

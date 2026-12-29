@@ -139,3 +139,46 @@ type: nop
 type: ret
 EOF
 RUN
+
+NAME=wasm types of the extensions of the first version
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=wasm
+wx c0c42500260100fc00fc0a0000fc0c0000fc1000fe0300fc1200
+ao 1 @ 0~type
+ao 1 @ 1~type
+ao 1 @ 2~type
+ao 1 @ 4~type
+ao 1 @ 7~type
+ao 1 @ 9~type
+ao 1 @ 13~type
+ao 1 @ 17~type
+ao 1 @ 20~type
+pi 1 @ 23
+EOF
+EXPECT=<<EOF
+type: cast
+type: cast
+type: load
+type: store
+type: cast
+type: store
+type: store
+type: unk
+type: sync
+invalid
+EOF
+RUN
+
+NAME=wasm end of a block with instructions of the final specification
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=wasm
+wx 044041004102fc0b00fc09050b0b
+ao 1 @ 0~jump,fail
+EOF
+EXPECT=<<EOF
+jump: 0x0000000c
+fail: 0x00000002
+EOF
+RUN

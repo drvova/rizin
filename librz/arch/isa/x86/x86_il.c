@@ -43,7 +43,7 @@
 	"cr0", "cr1", "cr2", "cr3", "cr4", "cr5", "cr6", "cr7", \
 		"dr0", "dr1", "dr2", "dr3", "dr4", "dr5", "dr6", "dr7"
 
-/* SSE registers (xmm0-xmm7 are the only ones present in the reg profile). */
+/* SSE registers in all modes with 32 or 64 bits */
 #define XMM_REGS \
 	"xmm0", /* X86_REG_XMM0 */ \
 		"xmm1", /* X86_REG_XMM1 */ \
@@ -53,6 +53,17 @@
 		"xmm5", /* X86_REG_XMM5 */ \
 		"xmm6", /* X86_REG_XMM6 */ \
 		"xmm7" /* X86_REG_XMM7 */
+
+/* SSE registers which only exist in 64-bit mode. The profile has no xmm16-xmm31. */
+#define XMM_REGS_64 \
+	"xmm8", /* X86_REG_XMM8 */ \
+		"xmm9", /* X86_REG_XMM9 */ \
+		"xmm10", /* X86_REG_XMM10 */ \
+		"xmm11", /* X86_REG_XMM11 */ \
+		"xmm12", /* X86_REG_XMM12 */ \
+		"xmm13", /* X86_REG_XMM13 */ \
+		"xmm14", /* X86_REG_XMM14 */ \
+		"xmm15" /* X86_REG_XMM15 */
 
 /**
  * \brief All registers bound to IL variables for x86 16-bit
@@ -125,6 +136,7 @@ const char *x86_bound_regs_64[] = {
 	CONTROL_AND_DEBUG_REGS,
 	FPU_REGS,
 	XMM_REGS,
+	XMM_REGS_64,
 	NULL
 };
 
@@ -377,6 +389,7 @@ static bool x86_il_has_register(X86Reg reg, int bits) {
 	case ZYDIS_REGCLASS_SEGMENT:
 		return bits != 16 || (reg != X86_REG_FS && reg != X86_REG_GS);
 	case ZYDIS_REGCLASS_XMM:
+		return bits != 16 && id < (bits == 64 ? 16 : 8);
 	case ZYDIS_REGCLASS_CONTROL:
 	case ZYDIS_REGCLASS_DEBUG:
 		return bits != 16 && id < 8;

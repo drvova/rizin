@@ -857,6 +857,11 @@ static bool is_entry_flag(RzFlagItem *f) {
  * \return false if there is already a function at the address, then \p fcn still belongs to the caller
  */
 static bool add_decoded_function(RzCore *core, RzAnalysisFunction *fcn) {
+	RzAnalysisFunction *existing = rz_analysis_get_function_at(core->analysis, fcn->addr);
+	if (existing) {
+		RZ_LOG_WARN("Function '%s' already defined at specified address 0x%08" PFMT64x "\n", existing->name, fcn->addr);
+		return false;
+	}
 	rz_analysis_function_force_rename(fcn, fcn->name);
 	return rz_analysis_add_function(core->analysis, fcn);
 }
@@ -964,7 +969,7 @@ static int core_analysis_fcn(RzCore *core, ut64 at, ut64 from, int reftype, int 
 				}
 				free(fcn->name);
 				fcn->name = new_name;
-			} else {
+			} else if (!rz_analysis_get_function_at(core->analysis, fcn->addr)) { // skipped nops can lead to a known one
 				RZ_FREE(fcn->name);
 				const char *fcnpfx = rz_analysis_fcntype_tostring(fcn->type);
 				if (!fcnpfx || !*fcnpfx || !strcmp(fcnpfx, "fcn")) {
@@ -3510,6 +3515,14 @@ RZ_API bool rz_platform_index_add_flags_comments(RzCore *core) {
 	return true;
 }
 
+/**
+ * \brief Rename the function which starts at \p addr and its flag
+ *
+ * The function gets the name `fcn.<addr>` if \p _name is the name of a register.
+ *
+ * \return false if there is no function at \p addr, or if another function has the name.
+ *         The function and the flags are unchanged then.
+ */
 /* TODO: move into rz_analysis_function_rename (); */
 RZ_API bool rz_core_analysis_function_rename(RzCore *core, ut64 addr, const char *_name) {
 	rz_return_val_if_fail(core && _name, false);
@@ -3520,6 +3533,11 @@ RZ_API bool rz_core_analysis_function_rename(RzCore *core, ut64 addr, const char
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, addr);
 	if (fcn) {
 		RzFlagItem *flag = rz_flag_get(core->flags, fcn->name);
+		if (!rz_analysis_function_rename(fcn, name)) {
+			RZ_LOG_ERROR("core: cannot rename the function at 0x%08" PFMT64x ", another one has the name '%s'\n", addr, name);
+			free(name);
+			return false;
+		}
 		if (flag && flag->space && strcmp(flag->space->name, RZ_FLAGS_FS_FUNCTIONS) == 0) {
 			// Only flags in the functions fs should be renamed, e.g. we don't want to rename symbol flags.
 			if (!rz_flag_rename(core->flags, flag, name)) {
@@ -3535,7 +3553,6 @@ RZ_API bool rz_core_analysis_function_rename(RzCore *core, ut64 addr, const char
 			rz_flag_set(core->flags, name, fcn->addr, rz_analysis_function_size_from_entry(fcn));
 			rz_flag_space_pop(core->flags);
 		}
-		rz_analysis_function_rename(fcn, name);
 		if (acb->on_fcn_rename) {
 			acb->on_fcn_rename(core->analysis, core, fcn, name);
 		}
@@ -3625,13 +3642,17 @@ RZ_API bool rz_core_analysis_function_add(RzCore *core, const char *name, ut64 a
 			}
 		}
 	}
-	if (RZ_STR_ISNOTEMPTY(name) && !rz_core_analysis_function_rename(core, addr, name)) {
-		RZ_LOG_ERROR("core: cannot find function at 0x%08" PFMT64x "\n", addr);
-		return false;
+	bool named = true;
+	if (RZ_STR_ISNOTEMPTY(name)) {
+		if (!rz_analysis_get_function_at(core->analysis, addr)) {
+			RZ_LOG_ERROR("core: cannot find function at 0x%08" PFMT64x "\n", addr);
+			return false;
+		}
+		named = rz_core_analysis_function_rename(core, addr, name);
 	}
 	rz_core_analysis_propagate_noreturn(core, addr);
 	rz_core_analysis_flag_every_function(core);
-	return true;
+	return named;
 }
 
 RZ_IPI char *rz_core_analysis_function_signature(RzCore *core, RzOutputMode mode, char *fcn_name) {
@@ -4282,6 +4303,215 @@ static XrefRefKind xref_ref_kind(RzCore *core, ut64 from, ut64 target) {
 	}
 	rz_analysis_op_free(op);
 	return kind;
+}
+
+/** \brief What a DATA reference tells about its target. */
+typedef enum {
+	DATA_REF_NUMBER = 0, ///< nothing: a number, or a part of another address
+	DATA_REF_ACCESS, ///< it is loaded or stored, so it is data
+	DATA_REF_ADDRESS, ///< its address is used, as for a callback
+} DataRefUse;
+
+/** \brief Check if \p op computes only the high or low part of an address, another instruction adds the rest. */
+static bool is_part_of_address(const RzAnalysisOp *op) {
+	static const char *const names[] = {
+		"adrp", "movw", "movt", // ARM
+		"lis", // PowerPC
+		"lui", "c.lui", "auipc", // MIPS, RISC-V
+		"sethi", // SPARC
+		"ldil", "addil", // HPPA
+		"movhi", // V850
+		"ldah", // Alpha
+		"lu12i.w", "pcalau12i", "pcaddu12i", // LoongArch
+	};
+	if (!op->mnemonic) {
+		return false;
+	}
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(names); i++) {
+		const size_t len = strlen(names[i]);
+		if (!strncmp(op->mnemonic, names[i], len) && (!op->mnemonic[len] || op->mnemonic[len] == ' ')) {
+			return true;
+		}
+	}
+	// the prefix of Hexagon has the upper 26 bits of the next immediate
+	return strstr(op->mnemonic, "immext(");
+}
+
+/** \brief Check if the number in the instruction \p op can not be an address, because the file is loaded anywhere. */
+static bool is_number_in_pie(RzCore *core, RzBinObject *bo, const RzAnalysisOp *op) {
+	const RzBinInfo *info = bo ? rz_bin_object_get_info(bo) : NULL;
+	// PE files have relocations for such addresses
+	return info && info->has_pie && info->rclass && rz_str_startswith(info->rclass, "elf") &&
+		!rz_core_getreloc(core, op->addr, op->size);
+}
+
+/** \brief Find out how \p xref uses its target. \p bo is NULL for a file without sections. */
+static DataRefUse data_ref_use(RzCore *core, RzBinObject *bo, const RzAnalysisXRef *xref) {
+	const ut64 target = xref->to;
+	if (bo && !addr_in_exec_section(bo, xref->from)) {
+		// only a pointer counts, data can be decoded as any instruction
+		ut64 value;
+		const int size = rz_analysis_get_address_bits(core->analysis) / 8;
+		return rz_io_read_i(core->io, xref->from, &value, size, rz_config_get_b(core->config, "cfg.bigendian")) && value == target
+			? DATA_REF_ADDRESS
+			: DATA_REF_NUMBER;
+	}
+	RzAnalysisOp *op = rz_core_analysis_op(core, xref->from, RZ_ANALYSIS_OP_MASK_VAL | RZ_ANALYSIS_OP_MASK_DISASM);
+	if (!op) {
+		return DATA_REF_ADDRESS;
+	}
+	const int type = op->type & RZ_ANALYSIS_OP_TYPE_MASK & ~RZ_ANALYSIS_OP_TYPE_COND;
+	const bool is_number = op->val == target;
+	const bool has_memory = (op->dst && op->dst->memref) || (op->src[0] && op->src[0]->memref);
+	DataRefUse use = is_number ? DATA_REF_NUMBER : DATA_REF_ADDRESS;
+	if (is_part_of_address(op)) {
+		use = DATA_REF_NUMBER;
+	} else if (type != RZ_ANALYSIS_OP_TYPE_LEA && !is_number && (op->disp == target || (op->ptr == target && has_memory))) {
+		use = DATA_REF_ACCESS;
+	} else {
+		switch (type) {
+		case RZ_ANALYSIS_OP_TYPE_LOAD:
+		case RZ_ANALYSIS_OP_TYPE_STORE:
+			use = DATA_REF_ACCESS;
+			break;
+		case RZ_ANALYSIS_OP_TYPE_JMP:
+		case RZ_ANALYSIS_OP_TYPE_UJMP:
+		case RZ_ANALYSIS_OP_TYPE_CALL:
+		case RZ_ANALYSIS_OP_TYPE_UCALL:
+		case RZ_ANALYSIS_OP_TYPE_RET:
+		case RZ_ANALYSIS_OP_TYPE_CMP:
+		case RZ_ANALYSIS_OP_TYPE_ACMP:
+			use = DATA_REF_NUMBER;
+			break;
+		case RZ_ANALYSIS_OP_TYPE_LEA:
+			use = DATA_REF_ADDRESS;
+			break;
+		case RZ_ANALYSIS_OP_TYPE_MOV:
+		case RZ_ANALYSIS_OP_TYPE_PUSH:
+		case RZ_ANALYSIS_OP_TYPE_UPUSH:
+			use = is_number && is_number_in_pie(core, bo, op) ? DATA_REF_NUMBER : DATA_REF_ADDRESS;
+			break;
+		default:
+			break;
+		}
+	}
+	rz_analysis_op_free(op);
+	return use;
+}
+
+/**
+ * \brief Get the address of the code to which \p pointer can lead, by its alignment
+ *
+ * The lowest bit is set in a pointer to Thumb code, and only there.
+ */
+static bool code_of_pointer(RzCore *core, ut64 pointer, RZ_OUT ut64 *addr) {
+	*addr = pointer;
+	if (rz_asm_is_arch(core->rasm, "arm") && rz_analysis_get_address_bits(core->analysis) == 32) {
+		*addr = pointer & ~1ULL;
+		int bits = rz_analysis_hint_bits_at(core->analysis, *addr, NULL);
+		if (!bits) {
+			bits = rz_analysis_get_bits(core->analysis);
+		}
+		return bits == 16 ? pointer & 1 : !(pointer & 3);
+	}
+	const int align = rz_analysis_archinfo(core->analysis, RZ_ANALYSIS_ARCHINFO_TEXT_ALIGN);
+	return align < 2 || !(pointer % align);
+}
+
+/** \brief Check if there are only valid instructions from \p addr to the first branch, call or return. */
+static bool is_valid_code_to_branch(RzCore *core, ut64 addr) {
+	const int max_ops = 64;
+	for (int i = 0; i < max_ops; i++) {
+		RzAnalysisOp *op = rz_core_analysis_op(core, addr, RZ_ANALYSIS_OP_MASK_BASIC);
+		if (!op) {
+			return false;
+		}
+		const int type = op->type & RZ_ANALYSIS_OP_TYPE_MASK;
+		addr += op->size;
+		rz_analysis_op_free(op);
+		switch (type) {
+		case RZ_ANALYSIS_OP_TYPE_ILL:
+			return false;
+		case RZ_ANALYSIS_OP_TYPE_TRAP:
+			// padding if it is the first one
+			return i > 0;
+		case RZ_ANALYSIS_OP_TYPE_JMP:
+		case RZ_ANALYSIS_OP_TYPE_UJMP:
+		case RZ_ANALYSIS_OP_TYPE_CALL:
+		case RZ_ANALYSIS_OP_TYPE_UCALL:
+		case RZ_ANALYSIS_OP_TYPE_RET:
+			return true;
+		default:
+			break;
+		}
+	}
+	return true;
+}
+
+/** \brief Check if a function can start at \p addr, by its place, its instructions and all DATA references to \p pointer. */
+static bool is_code_of_data_refs(RzCore *core, ut64 addr, ut64 pointer) {
+	if (!rz_io_is_valid_offset(core->io, addr, RZ_PERM_X) ||
+		rz_analysis_get_fcn_in(core->analysis, addr, -1)) {
+		return false;
+	}
+	RzBinObject *bo = rz_bin_cur_object(core->bin);
+	if (bo && (!bo->sections || rz_pvector_empty(bo->sections))) {
+		bo = NULL;
+	}
+	// The map of a code segment often has headers and constants as well, only the sections tell them apart
+	if (bo && (!addr_in_exec_section(bo, addr) || rz_bin_object_get_string_at(bo, addr, true))) {
+		return false;
+	}
+	if (!is_valid_code_to_branch(core, addr)) {
+		return false;
+	}
+	bool is_code = false;
+	RzList *xrefs = rz_analysis_xrefs_get_to(core->analysis, pointer);
+	RzListIter *iter;
+	RzAnalysisXRef *xref;
+	rz_list_foreach (xrefs, iter, xref) {
+		if (xref->type != RZ_ANALYSIS_XREF_TYPE_DATA) {
+			continue;
+		}
+		const DataRefUse use = data_ref_use(core, bo, xref);
+		if (use == DATA_REF_ACCESS) {
+			is_code = false;
+			break;
+		}
+		is_code |= use == DATA_REF_ADDRESS;
+	}
+	rz_list_free(xrefs);
+	return is_code;
+}
+
+/**
+ * \brief Create functions at the code which DATA references point to, as for callbacks
+ *
+ * Constants between code, targets of loads and stores, and code inside of known functions are left out.
+ */
+RZ_IPI void rz_core_analysis_data_refs_to_code(RzCore *core) {
+	RzSetU *checked = rz_set_u_new();
+	if (!checked) {
+		return;
+	}
+	RzList *xrefs = rz_analysis_xrefs_list(core->analysis);
+	RzListIter *iter;
+	RzAnalysisXRef *xref;
+	rz_list_foreach (xrefs, iter, xref) {
+		if (rz_interrupt_is_breaked(core->intr)) {
+			break;
+		}
+		if (xref->type != RZ_ANALYSIS_XREF_TYPE_DATA || rz_set_u_contains(checked, xref->to)) {
+			continue;
+		}
+		rz_set_u_add(checked, xref->to);
+		ut64 addr;
+		if (code_of_pointer(core, xref->to, &addr) && is_code_of_data_refs(core, addr, xref->to)) {
+			rz_core_analysis_fcn(core, addr, xref->from, xref->type, 1);
+		}
+	}
+	rz_list_free(xrefs);
+	rz_set_u_free(checked);
 }
 
 static void analysis_mark_xrefs_as_data(RzCore *core) {
@@ -5325,7 +5555,10 @@ RZ_IPI bool rz_core_analysis_function_set_signature(RzCore *core, RzAnalysisFunc
 	}
 	// TODO: move this into rz_analysis_function_set_type_str()
 	if (strcmp(fcn->name, fcnname)) {
-		(void)rz_core_analysis_function_rename(core, fcn->addr, fcnname);
+		if (!rz_core_analysis_function_rename(core, fcn->addr, fcnname)) {
+			// the type with this name belongs to another function
+			goto err;
+		}
 		fcn = rz_analysis_get_fcn_in(core->analysis, fcn->addr, -1);
 	}
 	if (fcn) {

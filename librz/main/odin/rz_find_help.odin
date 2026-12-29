@@ -26,7 +26,7 @@ OPTIONS := [?]cstring {
 	"-m", "", "Magic search, file-type carver",
 	"-M", "str", "Set a binary mask to be applied on keywords",
 	"-n", "", "Do not stop on read errors",
-	"-r", "", "Print using rizin commands",
+	"-r", "", "Print the hits of -e, -m, -s, -w and -x as rizin commands",
 	"-s", "str", "Search for a specific string (can be used multiple times)",
 	"-w", "str", "Search for a specific wide string (can be used multiple times). Assumes str is UTF-8.",
 	"-I", "str", "Search for an entry in import table.",
@@ -46,7 +46,7 @@ print_find_usage :: proc "contextless" () {
 		TITLE_COLOR +
 		"Usage: " +
 		TITLE_RESET +
-		"rz-find [-mXnzZhqvCBV] [-a align] [-b sz] [-f/t from/to] [-[e|s|w|S|I] str] [-x hex] [-R cmd] -|file|dir ..\n",
+		"rz-find [-mXnrzZhqvCBV] [-a align] [-b sz] [-f/t from/to] [-[e|s|w|S|I] str] [-x hex] [-R cmd] -|file|dir ..\n",
 	)
 }
 

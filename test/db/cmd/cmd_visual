@@ -636,6 +636,51 @@ DONE
 EOF
 RUN
 
+NAME=Visual functions: x shows the xrefs to the selected function and X its refs, as in the visual mode
+FILE=malloc://1024
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+e scr.interactive=true
+e scr.columns=100
+e scr.rows=34
+e scr.color=0
+e asm.bytes=false
+wx e80c010000c3 @ 0x111
+wx c3 @ 0x222
+af @ 0x111
+s 0x111
+< xqXqq; V
+echo
+< vxqXqjxqXqqq; V
+echo
+s
+s 0x20
+< vjx\nq; V
+echo
+s
+s 0x20
+< vkX\nq; V
+echo
+s
+EOF
+REGEXP_FILTER_OUT=([a-z]+\.x?refs\]> 0x\w+|0x\w+\n)
+EXPECT=<<EOF
+addr.xrefs]> 0x0000000000000111
+addr.refs]> 0x0000000000000111
+fcn.xrefs]> 0x0000000000000111
+fcn.refs]> 0x0000000000000111
+fcn.xrefs]> 0x0000000000000222
+fcn.refs]> 0x0000000000000222
+0x111
+
+fcn.xrefs]> 0x0000000000000222
+0x111
+
+fcn.refs]> 0x0000000000000111
+0x222
+EOF
+RUN
+
 NAME=Visual debug traces
 FILE=malloc://1024
 ARGS=-a x86 -b 64

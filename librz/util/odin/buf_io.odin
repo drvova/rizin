@@ -311,11 +311,7 @@ io_init :: proc "c" (buffer: ^Buffer, user: rawptr) -> c.bool {
 @(private = "file")
 io_seek :: proc "c" (buffer: ^Buffer, address: i64, whence: c.int) -> i64 {
 	state := (^Io_Buffer)(buffer.priv)
-	offset := buffer_seek_offset(state.offset, 0, address, whence)
-	if offset != -1 {
-		state.offset = u64(offset)
-	}
-	return offset
+	return buffer_seek_io_offset(&state.offset, address, whence)
 }
 
 // Reading and writing do not move the cursor, which the Hexagon plugin depends

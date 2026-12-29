@@ -23,7 +23,10 @@ array_size :: proc "contextless" (core: ^Core, argc: c.int, argv: [^]cstring) ->
 }
 
 @(private = "file")
-print_code :: proc "contextless" (core: ^Core, code: [^]u8) -> Command_Status {
+print_code :: proc "contextless" (core: ^Core, bytes: [^]u8, size: u32, type: util.Byte_Array_Type) -> Command_Status {
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	code := util.rz_lang_byte_array(bytes, c.size_t(size), type)
+	util.rz_interrupt_break_pop(core.intr)
 	if code == nil {
 		return .Error
 	}
@@ -50,14 +53,14 @@ print_array :: proc "contextless" (
 		return .Error
 	}
 	defer util.free(bytes)
-	return print_code(core, util.rz_lang_byte_array(bytes, c.size_t(size), type))
+	return print_code(core, bytes, u32(size), type)
 }
 
 // Prints the words of the block.
 @(private = "file")
 print_word_array :: proc "contextless" (core: ^Core, big_endian, little_endian: util.Byte_Array_Type) -> Command_Status {
 	type := big_endian if config.rz_config_get_b(core.config, "cfg.bigendian") else little_endian
-	return print_code(core, util.rz_lang_byte_array(core.block, c.size_t(core.blocksize), type))
+	return print_code(core, core.block, core.blocksize, type)
 }
 
 rz_cmd_print_byte_array_rizin_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {

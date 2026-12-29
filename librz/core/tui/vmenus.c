@@ -354,7 +354,7 @@ static const char *help_vv_visual[] = {
 	"h,q", "", "go back, quit",
 	"p,P", "", "switch next/prev print mode",
 	"v", "", "view selected function arguments and variables",
-	"x,X", "", "see xrefs to the selected function",
+	"x,X", "", "see xrefs/refs to/from the selected function",
 	"tab", "", "toggle disasm column selection (to scroll in code)",
 	"!", "", "run 'afls' to sort all functions by address",
 	".", "", "seek to current function address",
@@ -628,6 +628,17 @@ static void addVar(RzCore *core, int ch, const char *msg) {
 	free(src);
 	free(name);
 	free(type);
+}
+
+/**
+ * \brief Show the references to or from the selected function, the seek only changes if one of them is followed.
+ */
+static void show_function_refs(RzCore *core, ut64 addr, bool xref_to) {
+	ut64 orig = core->offset;
+	rz_core_seek(core, addr, true);
+	if (!rz_core_visual_xrefs(core, xref_to, true) && core->offset == addr) {
+		rz_core_seek(core, orig, true);
+	}
 }
 
 static void set_current_option_to_seek(RzCore *core) {
@@ -904,10 +915,10 @@ RZ_IPI void rz_core_visual_analysis(RzCore *core, const char *input) {
 			}
 			break;
 		case 'x':
-			rz_core_visual_xrefs(core, false, true);
+			show_function_refs(core, addr, true);
 			break;
 		case 'X':
-			rz_core_visual_xrefs(core, true, true);
+			show_function_refs(core, addr, false);
 			break;
 		case 's':
 			rz_core_analysis_function_signature_editor(core, addr);

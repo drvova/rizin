@@ -268,6 +268,10 @@ name_analyzed_function :: proc "contextless" (core: ^Core, fcn: ^arch.Analysis_F
 		fcn.name = name
 		return
 	}
+	// Skipped nops can lead to a known function
+	if arch.rz_analysis_get_function_at(core.analysis, fcn.addr) != nil {
+		return
+	}
 	prefix := arch.rz_analysis_fcntype_tostring(fcn.type)
 	if util.str_is_empty(prefix) || prefix == "fcn" {
 		prefix = config.rz_config_get(core.config, "analysis.fcnprefix")
@@ -422,6 +426,19 @@ decode_function :: proc "contextless" (
 // name. Returns false if there is already a function at the address, then the caller has to free it.
 @(private = "file")
 add_decoded_function :: proc "contextless" (core: ^Core, fcn: ^arch.Analysis_Function) -> bool {
+	if existing := arch.rz_analysis_get_function_at(core.analysis, fcn.addr); existing != nil {
+		util.rz_log(
+			#procedure,
+			#file,
+			#line,
+			.Warn,
+			nil,
+			"Function '%s' already defined at specified address 0x%08llx\n",
+			existing.name,
+			fcn.addr,
+		)
+		return false
+	}
 	arch.rz_analysis_function_force_rename(fcn, fcn.name)
 	return bool(arch.rz_analysis_add_function(core.analysis, fcn))
 }

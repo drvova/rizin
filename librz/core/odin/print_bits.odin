@@ -35,15 +35,23 @@ rz_cmd_base64_decode_handler :: proc "c" (
 	return print_base64(core, util.rz_base64_decode_dyn(core.block, i64(core.blocksize)), "rz_base64_decode_dyn")
 }
 
-// The bits of data, the highest one of each byte first. The result is released with free().
 @(private = "file")
-bits_of :: proc "contextless" (data: [^]u8, count: int) -> [^]u8 {
+BITS_PER_INTERRUPT_CHECK :: 0x10000
+
+// The bits of data, the highest one of each byte first. An interrupt leaves the rest out. The result is
+// released with free().
+@(private = "file")
+bits_of :: proc "contextless" (core: ^Core, data: [^]u8, count: int) -> [^]u8 {
 	text := ([^]u8)(util.calloc(c.size_t(count) + 1, 1))
 	if text == nil {
 		report_error("Fail to allocate memory\n")
 		return nil
 	}
-	util.rz_str_bits(text, data, c.int(count), nil)
+	util.rz_interrupt_break_push(core.intr, nil, nil)
+	defer util.rz_interrupt_break_pop(core.intr)
+	for i := 0; i < count && !util.rz_interrupt_is_breaked(core.intr); i += BITS_PER_INTERRUPT_CHECK {
+		util.rz_str_bits(text[i:], data[i / 8:], c.int(min(count - i, BITS_PER_INTERRUPT_CHECK)), nil)
+	}
 	return text
 }
 
@@ -82,7 +90,7 @@ rz_print_bitstream_handler :: proc "c" (
 	if skipped_bytes != 0 {
 		rz_core_seek(core, previous + u64(skipped_bytes), true)
 	}
-	bits := bits_of(core.block, count)
+	bits := bits_of(core, core.block, count)
 	if skipped_bytes != 0 {
 		rz_core_seek(core, previous, true)
 	}
@@ -124,5 +132,5 @@ rz_print_byte_bitstream_handler :: proc "c" (
 	}
 	defer util.free(bytes)
 	io.rz_io_read_at_mapped(core.io, addr, bytes, c.size_t(size))
-	return print_owned_line(core, bits_of(bytes, size * 8))
+	return print_owned_line(core, bits_of(core, bytes, size * 8))
 }

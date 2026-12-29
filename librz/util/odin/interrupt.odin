@@ -29,6 +29,10 @@ Interrupt :: struct {
 	sleep_begin:    proc "c" (user: rawptr) -> rawptr,
 	sleep_end:      proc "c" (user, bed: rawptr),
 	break_callback: Interrupt_Callback,
+	// State of the running task, nil if this one is used.
+	task:           ^Interrupt,
+	// Signals were hooked for the task.
+	task_hooked:    bool,
 }
 
 // test_rz_interrupt_layout checks the C side of the same layout.
@@ -42,7 +46,9 @@ Interrupt :: struct {
 #assert(offset_of(Interrupt, sleep_begin) == align_of(u64) + 8 + 4 * size_of(rawptr))
 #assert(offset_of(Interrupt, sleep_end) == align_of(u64) + 8 + 5 * size_of(rawptr))
 #assert(offset_of(Interrupt, break_callback) == align_of(u64) + 8 + 6 * size_of(rawptr))
-#assert(size_of(Interrupt) == align_of(u64) + 8 + 7 * size_of(rawptr))
+#assert(offset_of(Interrupt, task) == align_of(u64) + 8 + 7 * size_of(rawptr))
+#assert(offset_of(Interrupt, task_hooked) == align_of(u64) + 8 + 8 * size_of(rawptr))
+#assert(size_of(Interrupt) == align_of(u64) + 8 + 9 * size_of(rawptr))
 
 @(private = "file")
 Interrupt_Frame :: struct {
@@ -89,13 +95,58 @@ unhook_sigint :: proc "contextless" () {
 	}
 }
 
+@(private = "file")
+is_first_frame_hooked :: proc "contextless" (interrupt: ^Interrupt) -> bool {
+	stack := interrupt.break_stack
+	return stack != nil && !rz_stack_is_empty(stack) && (^Interrupt_Frame)(stack.elements[0]).hooked
+}
+
 // Unhook signals if they were hooked together with the first frame.
 @(private = "file")
 unhook_first_frame :: proc "contextless" (interrupt: ^Interrupt) {
-	stack := interrupt.break_stack
-	if stack != nil && !rz_stack_is_empty(stack) && (^Interrupt_Frame)(stack.elements[0]).hooked {
+	if is_first_frame_hooked(interrupt) {
 		unhook_sigint()
 	}
+}
+
+@(private = "file")
+current_state :: proc "contextless" (interrupt: ^Interrupt) -> ^Interrupt {
+	return interrupt.task if interrupt.task != nil else interrupt
+}
+
+// Mirrors rz_interrupt_set_breaked() of the header.
+interrupt_set_breaked :: proc "contextless" (interrupt: ^Interrupt, is_breaked: bool) {
+	if interrupt != nil {
+		current_state(interrupt).is_breaked = is_breaked
+	}
+}
+
+// Use the state of another task until the next call, nil for that of the main task, which
+// the interrupt has itself.
+//
+// All functions work on the state of the task then, so that an interruption of one task
+// does not reach another one. rz_interrupt_raise() can be called with the task itself at
+// any time. Only the state in use hooks signals: a SIGINT belongs to the task which was
+// running when it arrived.
+@(export)
+rz_interrupt_set_task :: proc "c" (interrupt: ^Interrupt, task: ^Interrupt) {
+	if interrupt == nil || interrupt.task == task {
+		return
+	}
+	was_hooked := interrupt.task_hooked if interrupt.task != nil else is_first_frame_hooked(interrupt)
+	if was_hooked && intrinsics.volatile_load(&sigint_received) != 0 {
+		current_state(interrupt).is_breaked = true
+		intrinsics.volatile_store(&sigint_received, 0)
+	}
+	interrupt.task_hooked = task != nil && interrupt.hook_signals
+	// In this order there is no moment without the handler between two tasks.
+	if interrupt.task_hooked || task == nil && is_first_frame_hooked(interrupt) {
+		hook_sigint()
+	}
+	if was_hooked {
+		unhook_sigint()
+	}
+	interrupt.task = task
 }
 
 // Send SIGINT to this process.
@@ -121,6 +172,7 @@ rz_interrupt_new :: proc "c" () -> ^Interrupt {
 @(export)
 rz_interrupt_free :: proc "c" (interrupt: ^Interrupt) {
 	if interrupt != nil {
+		rz_interrupt_set_task(interrupt, nil)
 		unhook_first_frame(interrupt)
 		rz_stack_free(interrupt.break_stack)
 		free(interrupt)
@@ -133,9 +185,10 @@ rz_interrupt_raise :: proc "c" (interrupt: ^Interrupt) {
 	if interrupt == nil {
 		return
 	}
-	interrupt.is_breaked = true
-	if interrupt.current != nil {
-		interrupt.current(interrupt.current_user)
+	state := current_state(interrupt)
+	state.is_breaked = true
+	if state.current != nil {
+		state.current(state.current_user)
 	}
 }
 
@@ -143,20 +196,24 @@ rz_interrupt_raise :: proc "c" (interrupt: ^Interrupt) {
 // signals if hook_signals is set.
 @(export)
 rz_interrupt_break_push :: proc "c" (interrupt: ^Interrupt, callback: Interrupt_Callback, user: rawptr) {
-	if interrupt == nil || interrupt.break_stack == nil {
+	if interrupt == nil {
+		return
+	}
+	state := current_state(interrupt)
+	if state.break_stack == nil {
 		return
 	}
 	frame := (^Interrupt_Frame)(calloc(1, size_of(Interrupt_Frame)))
 	if frame == nil {
 		return
 	}
-	is_first := bool(rz_stack_is_empty(interrupt.break_stack))
+	is_first := bool(rz_stack_is_empty(state.break_stack))
 	frame^ = {
-		callback = interrupt.current,
-		user     = interrupt.current_user,
-		hooked   = is_first && interrupt.hook_signals,
+		callback = state.current,
+		user     = state.current_user,
+		hooked   = is_first && state.hook_signals,
 	}
-	if !rz_stack_push(interrupt.break_stack, frame) {
+	if !rz_stack_push(state.break_stack, frame) {
 		free(frame)
 		return
 	}
@@ -164,24 +221,28 @@ rz_interrupt_break_push :: proc "c" (interrupt: ^Interrupt, callback: Interrupt_
 		if frame.hooked {
 			hook_sigint()
 		}
-		interrupt.is_breaked = false
+		state.is_breaked = false
 	}
-	interrupt.current = callback
-	interrupt.current_user = user
+	state.current = callback
+	state.current_user = user
 }
 
 @(export)
 rz_interrupt_break_pop :: proc "c" (interrupt: ^Interrupt) {
-	if interrupt == nil || interrupt.break_stack == nil || rz_stack_is_empty(interrupt.break_stack) {
+	if interrupt == nil {
 		return
 	}
-	if rz_stack_size(interrupt.break_stack) == 1 {
-		unhook_first_frame(interrupt)
-		interrupt.is_breaked = false
+	state := current_state(interrupt)
+	if state.break_stack == nil || rz_stack_is_empty(state.break_stack) {
+		return
 	}
-	frame := (^Interrupt_Frame)(rz_stack_pop(interrupt.break_stack))
-	interrupt.current = frame.callback
-	interrupt.current_user = frame.user
+	if rz_stack_size(state.break_stack) == 1 {
+		unhook_first_frame(state)
+		state.is_breaked = false
+	}
+	frame := (^Interrupt_Frame)(rz_stack_pop(state.break_stack))
+	state.current = frame.callback
+	state.current_user = frame.user
 	free(frame)
 }
 
@@ -192,10 +253,11 @@ rz_interrupt_timeout :: proc "c" (interrupt: ^Interrupt, timeout: c.int) {
 	if interrupt == nil {
 		return
 	}
-	if timeout == 0 || interrupt.timeout != 0 {
-		interrupt.timeout = 0
+	state := current_state(interrupt)
+	if timeout == 0 || state.timeout != 0 {
+		state.timeout = 0
 	} else {
-		interrupt.timeout = rz_time_now_mono() + u64(timeout) << TIMEOUT_SHIFT
+		state.timeout = rz_time_now_mono() + u64(timeout) << TIMEOUT_SHIFT
 	}
 }
 
@@ -214,7 +276,7 @@ rz_interrupt_break_clear :: proc "c" (interrupt: ^Interrupt) {
 	if interrupt.hook_signals {
 		intrinsics.volatile_store(&sigint_received, 0)
 	}
-	interrupt.is_breaked = false
+	current_state(interrupt).is_breaked = false
 }
 
 // Remove all callbacks and the timeout, and unhook signals.
@@ -223,15 +285,16 @@ rz_interrupt_break_end :: proc "c" (interrupt: ^Interrupt) {
 	if interrupt == nil {
 		return
 	}
-	interrupt.is_breaked = false
-	interrupt.timeout = 0
-	unhook_first_frame(interrupt)
-	if interrupt.break_stack != nil {
-		rz_stack_free(interrupt.break_stack)
-		interrupt.break_stack = rz_stack_newf(STACK_CAPACITY, free)
+	state := current_state(interrupt)
+	state.is_breaked = false
+	state.timeout = 0
+	unhook_first_frame(state)
+	if state.break_stack != nil {
+		rz_stack_free(state.break_stack)
+		state.break_stack = rz_stack_newf(STACK_CAPACITY, free)
 	}
-	interrupt.current = nil
-	interrupt.current_user = nil
+	state.current = nil
+	state.current_user = nil
 }
 
 // Check for an interruption, an expired timeout or a received SIGINT. Loops call
@@ -241,12 +304,13 @@ rz_interrupt_is_breaked :: proc "c" (interrupt: ^Interrupt) -> c.bool {
 	if interrupt == nil {
 		return false
 	}
+	state := current_state(interrupt)
 	if interrupt.hook_signals && intrinsics.volatile_load(&sigint_received) != 0 {
-		interrupt.is_breaked = true
+		state.is_breaked = true
 	}
-	if interrupt.timeout > 0 && rz_time_now_mono() > interrupt.timeout {
-		interrupt.is_breaked = true
-		interrupt.timeout = 0
+	if state.timeout > 0 && rz_time_now_mono() > state.timeout {
+		state.is_breaked = true
+		state.timeout = 0
 	}
-	return interrupt.is_breaked
+	return state.is_breaked
 }

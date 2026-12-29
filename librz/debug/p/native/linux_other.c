@@ -76,7 +76,9 @@ static int rz_debug_native_continue(RzDebug *dbg, int pid, int tid, int sig) {
 		RzDebugPid *th;
 		RzListIter *it;
 		rz_list_foreach (dbg->threads, it, th) {
-			ret = rz_debug_ptrace(dbg, PTRACE_CONT, th->pid, 0, 0);
+			// Only the current thread was stopped by the signal
+			const int thread_sig = th->pid == tid ? contsig : 0;
+			ret = rz_debug_ptrace(dbg, PTRACE_CONT, th->pid, 0, (rz_ptrace_data_t)(size_t)thread_sig);
 			if (ret) {
 				RZ_LOG_ERROR("(%d) is running or dead.\n", th->pid);
 			}

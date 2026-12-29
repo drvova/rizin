@@ -105,6 +105,21 @@ buffer_seek_offset :: #force_inline proc "contextless" (current, length: u64, ad
 	return -1 if overflow else max(offset, -1)
 }
 
+// Counterpart of seek_io_offset(): seeks in the whole address space of an IO, while
+// buffer_seek_offset() ends at max(i64). address is relative to the start if whence is not
+// BUFFER_SEEK_CURRENT, because an IO has no end. All values are valid for BUFFER_SEEK_SET, the
+// negative ones are the upper half of the addresses. Returns max(i64) for all offsets which
+// are not expressible, or -1 if the seek leaves the address space.
+buffer_seek_io_offset :: proc "contextless" (offset: ^u64, address: i64, whence: c.int) -> i64 {
+	start := offset^ if whence == BUFFER_SEEK_CURRENT else 0
+	target := start + u64(address)
+	if whence != BUFFER_SEEK_SET && (target > start if address < 0 else target < start) {
+		return -1
+	}
+	offset^ = target
+	return i64(min(target, u64(max(i64))))
+}
+
 // Bytes and mapped files share their implementation of everything except
 // resizing, and are called directly instead of through the method table.
 @(private = "file")

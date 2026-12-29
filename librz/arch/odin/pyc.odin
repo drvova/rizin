@@ -85,13 +85,33 @@ pyc_find_code :: proc "contextless" (bin: ^binary.Bin, address: u64) -> ^binary.
 	return nil
 }
 
+// Finds an instruction at or before the address, to decode the code from there on.
+// Instructions of 1 or 3 bytes can only be found from the start of the code, or behind
+// two bytes which are both no instruction with an argument, because no argument can
+// reach over them. Such bytes are usually near, so that only the last ones before the
+// address are searched.
+@(private = "file")
+find_instruction_start :: proc "contextless" (state: ^Pyc_State, bin: ^binary.Bin, code: ^binary.Pyc_Code_Object, address: u64) -> u64 {
+	data: [128]u8
+	code_start := u64(code.start_offset)
+	size := int(min(address - code_start, len(data)))
+	if size == 0 || !bin.iob.read_at(bin.iob.io, address - u64(size), raw_data(&data), c.size_t(size)) {
+		return code_start
+	}
+	for i := size; i > 1; i -= 1 {
+		if !pyc_has_argument(state, data[i - 1]) && !pyc_has_argument(state, data[i - 2]) {
+			return address - u64(size) + u64(i)
+		}
+	}
+	return code_start
+}
+
 // Tells if the EXTENDED_ARG at the address is an instruction and not in the argument
-// of another one. Instructions of 1 or 3 bytes can only be found from the start of
-// the code.
+// of another one.
 @(private = "file")
 is_instruction_start :: proc "contextless" (state: ^Pyc_State, bin: ^binary.Bin, code: ^binary.Pyc_Code_Object, address: u64) -> bool {
 	data: [512]u8
-	position := u64(code.start_offset)
+	position := find_instruction_start(state, bin, code, address)
 	for position < address {
 		size := int(min(address - position, len(data)))
 		if !bin.iob.read_at(bin.iob.io, position, raw_data(&data), c.size_t(size)) {

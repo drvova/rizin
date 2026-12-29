@@ -55,7 +55,7 @@ luac_find_function :: proc "contextless" (analysis: ^Analysis, proto: ^binary.Lu
 	}
 	name := util.rz_str_newf("proto%d", proto.index)
 	defer util.free(rawptr(name))
-	function := rz_analysis_create_function(analysis, name, addr, FCN_TYPE_FCN)
+	function := create_function_with_free_name(analysis, name, addr, FCN_TYPE_FCN)
 	if function == nil {
 		util.rz_log(
 			#procedure,
@@ -196,7 +196,7 @@ rz_core_bin_apply_luac_debug :: proc "c" (core: ^Core, file: ^binary.Bin_File) -
 		}
 		addr := u64(LUAC_METAMETHODS + 4 * index)
 		rz_meta_set(analysis, .Comment, addr, 1, "Lua Metamethod Entry")
-		rz_analysis_create_function(analysis, name, addr, FCN_TYPE_IMP)
+		create_function_with_free_name(analysis, name, addr, FCN_TYPE_IMP)
 	}
 
 	protos := util.pointers(info.protos_vec)

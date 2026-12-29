@@ -934,3 +934,35 @@ rcx = 0x0000000000000006
 9900
 EOF
 RUN
+
+NAME=esil x86-64 xmm8 to xmm15
+FILE=malloc://0x200
+ARGS=-a x86 -b 64
+CMDS=<<EOF
+# movd xmm8, eax; movd ecx, xmm8; pextrb rdx, xmm15, 9
+wx 66440f6ec066440f7ec166440f3a14fa09
+ar rax=0x55667788
+ar xmm9l=0x1111111111111111
+ar xmm15l=0x2222222222222222
+ar xmm15h=0x99aabbccddeeff00
+ao 3~^esil
+3aes
+ar xmm8
+ar rcx
+ar rdx
+ar xmm9
+ar xmm15
+ar x64
+EOF
+EXPECT=<<EOF
+esil: eax,xmm8l,=
+esil: xmm8l,ecx,=,0xffffffff,rcx,&=
+esil: 8,xmm15h,>>,0xff,&,edx,=,0xffffffff,rdx,&=
+xmm8 = 0x00000000000000000000000055667788
+rcx = 0x0000000055667788
+rdx = 0x00000000000000ff
+xmm9 = 0x00000000000000001111111111111111
+xmm15 = 0x99aabbccddeeff002222222222222222
+x64 = 0x0000000000000000
+EOF
+RUN
