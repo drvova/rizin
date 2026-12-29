@@ -45,9 +45,14 @@ handle_resize :: proc "c" (signal: c.int) {
 	intrinsics.volatile_store(&window_resized, 1)
 }
 
+// Whether there is a change of the size that report_resize() has not reported yet.
+is_resized :: proc "contextless" () -> bool {
+	return intrinsics.volatile_load(&window_resized) != 0
+}
+
 // Call the callback for a new size if the terminal was resized.
 report_resize :: proc "contextless" (cons: ^Cons) {
-	if intrinsics.volatile_load(&window_resized) == 0 {
+	if !is_resized() {
 		return
 	}
 	intrinsics.volatile_store(&window_resized, 0)

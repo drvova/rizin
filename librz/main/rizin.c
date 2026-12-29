@@ -592,13 +592,6 @@ RZ_API int rz_main_rizin(int argc, const char **argv) {
 	bool stderr2stdout = false;
 	bool noStderr = false;
 
-#ifdef __UNIX
-	sigset_t sigBlockMask;
-	sigemptyset(&sigBlockMask);
-	sigaddset(&sigBlockMask, SIGWINCH);
-	rz_signal_sigmask(SIG_BLOCK, &sigBlockMask, NULL);
-#endif
-
 	rz_sys_env_init();
 	// Create rz-run profile with startup environ
 	char **env = rz_sys_get_environ();
