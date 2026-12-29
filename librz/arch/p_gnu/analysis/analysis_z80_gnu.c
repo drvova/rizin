@@ -273,37 +273,46 @@ static int z80_analysis_op(RzAnalysis *analysis, RzAnalysisOp *op, ut64 addr, co
 		op->type = RZ_ANALYSIS_OP_TYPE_UJMP;
 		break;
 
+	// rst is a call with one byte, in every interrupt mode. The called routine returns behind it.
 	case 0xc7: // rst 0
 		op->jump = 0x00;
-		op->type = RZ_ANALYSIS_OP_TYPE_SWI;
+		op->fail = addr + ilen;
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 	case 0xcf: // rst 8
 		op->jump = 0x08;
-		op->type = RZ_ANALYSIS_OP_TYPE_SWI;
+		op->fail = addr + ilen;
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 	case 0xd7: // rst 16
 		op->jump = 0x10;
-		op->type = RZ_ANALYSIS_OP_TYPE_SWI;
+		op->fail = addr + ilen;
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 	case 0xdf: // rst 24
 		op->jump = 0x18;
-		op->type = RZ_ANALYSIS_OP_TYPE_SWI;
+		op->fail = addr + ilen;
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 	case 0xe7: // rst 32
 		op->jump = 0x20;
-		op->type = RZ_ANALYSIS_OP_TYPE_SWI;
+		op->fail = addr + ilen;
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 	case 0xef: // rst 40
 		op->jump = 0x28;
-		op->type = RZ_ANALYSIS_OP_TYPE_SWI;
+		op->fail = addr + ilen;
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 	case 0xf7: // rst 48
 		op->jump = 0x30;
-		op->type = RZ_ANALYSIS_OP_TYPE_SWI;
+		op->fail = addr + ilen;
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 	case 0xff: // rst 56
 		op->jump = 0x38;
-		op->type = RZ_ANALYSIS_OP_TYPE_SWI;
+		op->fail = addr + ilen;
+		op->type = RZ_ANALYSIS_OP_TYPE_CALL;
 		break;
 
 	// conditional call

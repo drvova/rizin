@@ -56,3 +56,32 @@ EXPECT=<<EOF
 0x00000008 jr nz, 0x7f
 EOF
 RUN
+
+NAME=z80 rst is a call
+FILE=malloc://0x200
+CMDS=<<EOF
+e asm.arch=z80
+# ld b, a; rst 0x08; rst 0x28; ld a, 1; ret
+wx 47cfef3e01c9 @ 0x100
+wx c9 @ 0x08
+wx e1c9 @ 0x28
+af @ 0x100
+afl
+axf @ 0x101
+axf @ 0x102
+pdf @ 0x100
+EOF
+EXPECT=<<EOF
+0x00000008    1 1            fcn.00000008
+0x00000028    1 2            fcn.00000028
+0x00000100    1 6            fcn.00000100
+C 0x8 fcn.00000008
+C 0x28 fcn.00000028
+/ fcn.00000100();
+|           0x00000100      ld    b, a
+|           0x00000101      rst   fcn.00000008
+|           0x00000102      rst   fcn.00000028
+|           0x00000103      ld    a, 0x01
+\           0x00000105      ret
+EOF
+RUN

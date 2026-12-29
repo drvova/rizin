@@ -158,9 +158,10 @@ z80_analyze :: proc "c" (
 			op.fail = next
 		case 5:
 			op.type = arch.OP_TYPE_PUSH
-		case 7: // rst
-			op.type = arch.OP_TYPE_SWI
+		case 7: // rst, a call with one byte in every interrupt mode, whose routine returns behind it
+			op.type = arch.OP_TYPE_CALL
 			op.jump = u64(opcode & 0x38)
+			op.fail = next
 		}
 	}
 	return op.size
