@@ -715,20 +715,9 @@ static bool test_drx_list(void) {
 	mu_assert_eq(d.plugin.drx(d.dbg, 0, 0x2000, 0, 0, 0, DRX_API_GET_BP), 2, "index");
 	mu_assert_eq(d.plugin.drx(d.dbg, 0, 0x3000, 0, 0, 0, DRX_API_GET_BP), -1, "no index");
 
-	char *path = NULL;
-	int fd = rz_file_mkstemp("native", &path);
-	fflush(stdout);
-	int old = dup(1);
-	dup2(fd, 1);
+	rz_cons_reset(d.dbg->cons);
 	d.plugin.drx(d.dbg, 0, 0, 0, 0, 0, DRX_API_LIST);
-	fflush(stdout);
-	dup2(old, 1);
-	close(old);
-	close(fd);
-	char *text = rz_file_slurp(path, NULL);
-	unlink(path);
-	free(path);
-	mu_assert_streq(text,
+	mu_assert_streq(rz_cons_get_buffer(d.dbg->cons),
 		"- dr0 Lx 0x00000000 1\n"
 		"* dr1 Gw 0x00001000 4\n"
 		"* dr2 Lx 0x00002000 1\n"
@@ -736,7 +725,7 @@ static bool test_drx_list(void) {
 		"- dr6 Lx 0x00000000 1\n"
 		"- dr7 Lx 0x00d00018 1\n",
 		"list");
-	free(text);
+	rz_cons_reset(d.dbg->cons);
 	mu_assert_true(d.plugin.drx(d.dbg, 1, 0, 0, 0, 0, DRX_API_REMOVE_BP), "remove");
 	mu_assert_eq(rz_reg_getv(reg, "dr1"), 0, "dr1");
 	mu_assert_eq(rz_reg_getv(reg, "dr7"), 0xd00010, "dr7");
