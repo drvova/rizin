@@ -366,22 +366,31 @@ static void core_objc_free(RzCoreObjc *o) {
 	}
 }
 
-static void collect_method_list(RzCoreObjc *o, ut64 addr) {
+/**
+ * \brief Collect the methods of the list at \p addr
+ * \param visited Addresses of the classes, categories and methods which were read. Each method counts once,
+ *                damaged classes can share their lists.
+ */
+static void collect_method_list(RzCoreObjc *o, ut64 addr, RzSetU *visited) {
 	ObjcMethodList list;
 	if (isInvalid(addr) || !read_method_list(o, addr, &list)) {
 		return;
 	}
 	for (ut64 at = list.first; at < list.end && !rz_interrupt_is_breaked(o->core->intr); at += list.entsize) {
 		ObjcMethod method;
+		if (rz_set_u_contains(visited, at)) {
+			continue;
+		}
 		if (!read_method(o, at, list.relative, &method)) {
 			break;
 		}
+		rz_set_u_add(visited, at);
 		rz_vector_push(&o->methods, &method);
 	}
 }
 
 /** \brief Collect the methods of the class at \p addr, false if it cannot be read */
-static bool collect_class(RzCoreObjc *o, ut64 addr) {
+static bool collect_class(RzCoreObjc *o, ut64 addr, RzSetU *visited) {
 	const ut64 data_mask = o->word_size == 4 ? OBJC2_CLASS_DATA_MASK_32 : OBJC2_CLASS_DATA_MASK_64;
 	const ut64 methods_offset = o->word_size == 4 ? OBJC2_CLASS_RO_METHODS_OFFSET_32 : OBJC2_CLASS_RO_METHODS_OFFSET_64;
 	bool ok;
@@ -394,7 +403,7 @@ static bool collect_class(RzCoreObjc *o, ut64 addr) {
 	}
 	ut64 methods = readPointer(o, (class_ro & data_mask) + methods_offset, &ok);
 	if (ok) {
-		collect_method_list(o, methods);
+		collect_method_list(o, methods, visited);
 	}
 	return ok;
 }
@@ -409,11 +418,11 @@ static void collect_class_list(RzCoreObjc *o, RZ_NULLABLE const RzBinSection *li
 			continue;
 		}
 		rz_set_u_add(visited, cls);
-		collect_class(o, cls);
+		collect_class(o, cls, visited);
 		bool is_read;
 		ut64 metaclass = readPointer(o, cls, &is_read);
 		if (is_read && isValid(metaclass)) {
-			collect_class(o, metaclass);
+			collect_class(o, metaclass, visited);
 		}
 	}
 }
@@ -432,7 +441,7 @@ static void collect_category_list(RzCoreObjc *o, RZ_NULLABLE const RzBinSection 
 			bool is_read;
 			ut64 methods = readPointer(o, category + words[i] * o->word_size, &is_read);
 			if (is_read) {
-				collect_method_list(o, methods);
+				collect_method_list(o, methods, visited);
 			}
 		}
 	}
@@ -455,7 +464,7 @@ static void collect_methods(RzCoreObjc *o) {
 	} else if (o->_data) {
 		const size_t class_size = OBJC2_CLASS_WORDS * o->word_size;
 		for (ut64 off = 0; off < o->_data->vsize && !rz_interrupt_is_breaked(o->core->intr); off += class_size) {
-			if (!collect_class(o, o->_data->vaddr + off)) {
+			if (!collect_class(o, o->_data->vaddr + off, visited)) {
 				break;
 			}
 		}

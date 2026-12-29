@@ -370,8 +370,10 @@ find_sections :: proc "contextless" (sections: ^util.Pointer_Vector) -> (found: 
 	return found, found.constants != nil && found.selrefs != nil && has_methods
 }
 
+// Collects the methods of a list. The set has the addresses of the classes, categories and methods
+// which were read. Each method counts once, damaged classes can share their lists.
 @(private = "file")
-collect_method_list :: proc "contextless" (references: ^Objc_References, addr: u64) {
+collect_method_list :: proc "contextless" (references: ^Objc_References, addr: u64, visited: ^util.Integer_Set) {
 	if !is_valid_pointer(addr) {
 		return
 	}
@@ -382,17 +384,21 @@ collect_method_list :: proc "contextless" (references: ^Objc_References, addr: u
 	for at := list.first;
 	    at < list.end && !util.rz_interrupt_is_breaked(references.core.intr);
 	    at += list.entry_size {
+		if util.rz_set_u_contains(visited, at) {
+			continue
+		}
 		method, method_ok := read_method(references, at, list.is_relative)
 		if !method_ok {
 			break
 		}
+		util.rz_set_u_add(visited, at)
 		util.rz_vector_push(&references.methods, &method)
 	}
 }
 
 // Collects the methods of a class. Returns false if it cannot be read.
 @(private = "file")
-collect_class :: proc "contextless" (references: ^Objc_References, class: u64) -> bool {
+collect_class :: proc "contextless" (references: ^Objc_References, class: u64, visited: ^util.Integer_Set) -> bool {
 	is_32_bit := references.word_size == 4
 	info := read_pointer(references, class + CLASS_DATA_WORD * references.word_size) or_return
 	if !is_valid_pointer(info) {
@@ -403,7 +409,7 @@ collect_class :: proc "contextless" (references: ^Objc_References, class: u64) -
 		references,
 		info + (CLASS_BASE_METHODS_OFFSET_32 if is_32_bit else CLASS_BASE_METHODS_OFFSET_64),
 	) or_return
-	collect_method_list(references, methods)
+	collect_method_list(references, methods, visited)
 	return true
 }
 
@@ -434,20 +440,21 @@ collect_listed :: proc "contextless" (
 		if are_categories {
 			for word in category_method_words {
 				if methods, is_read := read_pointer(references, element + word * word_size); is_read {
-					collect_method_list(references, methods)
+					collect_method_list(references, methods, visited)
 				}
 			}
 			continue
 		}
-		collect_class(references, element)
+		collect_class(references, element, visited)
 		if metaclass, is_read := read_pointer(references, element); is_read && is_valid_pointer(metaclass) {
-			collect_class(references, metaclass)
+			collect_class(references, metaclass, visited)
 		}
 	}
 }
 
-// Collects the methods of all classes and categories. The lists have every class, wherever it is and whatever its size is: Swift classes are longer. Without the list of classes,
-// __objc_data is taken for an array of classes and metaclasses.
+// Collects the methods of all classes and categories. The lists have every class, wherever it is
+// and whatever its size is: Swift classes are longer. Without the list of classes, __objc_data is
+// taken for an array of classes and metaclasses.
 @(private = "file")
 collect_methods :: proc "contextless" (references: ^Objc_References) {
 	visited := util.rz_set_u_new()
@@ -461,7 +468,7 @@ collect_methods :: proc "contextless" (references: ^Objc_References) {
 	} else if references.data != nil {
 		for offset: u64; offset < references.data.vsize; offset += CLASS_WORDS * references.word_size {
 			if util.rz_interrupt_is_breaked(references.core.intr) ||
-			   !collect_class(references, references.data.vaddr + offset) {
+			   !collect_class(references, references.data.vaddr + offset, visited) {
 				break
 			}
 		}
