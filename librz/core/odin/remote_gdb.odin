@@ -92,23 +92,6 @@ client_register_size :: proc "contextless" (gdb: ^Gdb, name: cstring) -> int {
 	return 0
 }
 
-// Remove the registers which a client does not know. They have a place far behind the other
-// registers, and would shift the numbers of all registers after them.
-@(private = "file")
-remove_fake_registers :: proc "contextless" (gdb: ^Gdb) {
-	if gdb.registers == nil {
-		return
-	}
-	count := 0
-	for index := 0; gdb.registers[index].name[0] != 0; index += 1 {
-		if register_name(&gdb.registers[index]) != "fake" {
-			gdb.registers[count] = gdb.registers[index]
-			count += 1
-		}
-	}
-	gdb.registers[count] = {}
-}
-
 @(private = "file")
 fill_unknown :: proc "contextless" (digits: []u8) {
 	for &digit in digits {
@@ -213,8 +196,7 @@ access_registers :: proc "contextless" (gdb: ^Gdb, core: ^Core, command: cstring
 		if item == nil || !set_register(core, item, big_endian, digits) {
 			return -1
 		}
-		debug.rz_debug_reg_sync(core.dbg, REGISTER_TYPE_ANY, 1)
-		return 0
+		return 0 if debug.rz_debug_reg_sync(core.dbg, item.arena, 1) else -1
 	}
 	size := client_register_size(gdb, name)
 	if size == 0 && item != nil {
@@ -254,6 +236,23 @@ list_threads :: proc "contextless" (core: ^Core, output: []u8) -> c.int {
 	return 0
 }
 
+// Selects a thread of the program, so that a client is told if it does not exist. Any
+// thread is accepted if the debugger can not list them.
+@(private = "file")
+select_thread :: proc "contextless" (dbg: ^debug.Debug, tid: c.int) -> bool {
+	threads := dbg.cur.threads(dbg, dbg.pid) if dbg.cur != nil && dbg.cur.threads != nil else nil
+	if threads == nil {
+		return bool(debug.rz_debug_select(dbg, dbg.pid, tid))
+	}
+	defer util.rz_list_free(threads)
+	for node := threads.head; node != nil; node = node.next {
+		if (^debug.Debug_Process)(node.val).pid == tid {
+			return bool(debug.rz_debug_select(dbg, dbg.pid, tid))
+		}
+	}
+	return false
+}
+
 // `dp`, `dpt`, `dptr` and `dpt=<thread>`.
 @(private = "file")
 access_threads :: proc "contextless" (core: ^Core, command: cstring, output: []u8) -> c.int {
@@ -270,7 +269,7 @@ access_threads :: proc "contextless" (core: ^Core, command: cstring, output: []u
 		case 'r':
 			return dbg.tid
 		case '=':
-			return 0 if debug.rz_debug_select(dbg, dbg.pid, libc.atoi(cstring(arguments[2:]))) else -1
+			return 0 if select_thread(dbg, libc.atoi(cstring(arguments[2:]))) else -1
 		}
 		return rz_core_cmd(core, command, 0)
 	}
@@ -303,6 +302,24 @@ read_file_name :: proc "contextless" (core: ^Core, command: cstring, output: []u
 	return 0
 }
 
+// Runs `dc`, `dck`, `ds` or `dsk <signal>`, which is a step that passes the signal.
+@(private = "file")
+resume_program :: proc "contextless" (core: ^Core, command: cstring) -> c.int {
+	dbg := core.dbg
+	result: c.int
+	if has_prefix(command, "dsk") {
+		reg.rz_reg_arena_swap(dbg.reg, 1)
+		result = 0 if debug.rz_debug_step_kill(dbg, libc.atoi(text_after(command, len("dsk")))) != 0 else -1
+	} else {
+		result = rz_core_cmd(core, command, 0)
+	}
+	if dbg.reason.type == .Exit_Pid && !debug.rz_debug_is_dead(dbg) {
+		// The protocol has no stop for a program that is about to exit, only for its end
+		debug.rz_debug_continue(dbg)
+	}
+	return result
+}
+
 @(private = "file")
 answer_server :: proc "c" (gdb: ^Gdb, user: rawptr, command: cstring, output: [^]u8, output_size: c.size_t) -> c.int {
 	core := (^Core)(user)
@@ -315,6 +332,13 @@ answer_server :: proc "c" (gdb: ^Gdb, user: rawptr, command: cstring, output: [^
 	case '?':
 		if output == nil {
 			return -1
+		}
+		if debug.rz_debug_is_dead(core.dbg) {
+			status := core.dbg.reason.exit_status
+			if status < 0 {
+				return libc.snprintf(output, output_size - 1, "X%02x", gdbr_signal_from_host(-status))
+			}
+			return libc.snprintf(output, output_size - 1, "W%02x", status)
 		}
 		// Breakpoints, steps and debuggers without signals are reported as SIGTRAP
 		signal := core.dbg.reason.signum
@@ -330,6 +354,8 @@ answer_server :: proc "c" (gdb: ^Gdb, user: rawptr, command: cstring, output: [^
 			return access_threads(core, command, buffer)
 		case 'r':
 			return access_registers(gdb, core, command, buffer)
+		case 'c', 's':
+			return resume_program(core, command)
 		}
 	case 'i':
 		return read_file_name(core, command, buffer) if name[1] == 'f' else -1
@@ -359,7 +385,6 @@ serve_clients :: proc "contextless" (core: ^Core, listener: ^socket.Socket, port
 	gdb.server_debug = c.bool(shows_messages)
 	arch := util.rz_sys_arch_id(config.rz_config_get(core.config, "asm.arch"))
 	gdbr_set_architecture(gdb, arch, c.int(config.rz_config_get_i(core.config, "asm.bits")))
-	remove_fake_registers(gdb)
 
 	core.gdbserver_up = 1
 	defer core.gdbserver_up = 0

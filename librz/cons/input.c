@@ -630,6 +630,44 @@ RZ_API bool rz_cons_readbuffer_readchar(RZ_NONNULL RZ_BORROW RzCons *cons, char 
 	return true;
 }
 
+#if !__WINDOWS__
+/**
+ * Block until stdin has something to read, and handle changes of the size of the terminal meanwhile.
+ *
+ * SIGWINCH is blocked except in pselect(), so that it can not arrive unnoticed between the check of its flag
+ * and the call. It is blocked only here, because programs that are started inherit the blocked signals.
+ *
+ * \return false if stdin is closed
+ */
+static bool wait_for_input(RzCons *cons) {
+	sigset_t resized, previous, waiting;
+	sigemptyset(&resized);
+	sigaddset(&resized, SIGWINCH);
+	while (true) {
+		rz_signal_sigmask(SIG_BLOCK, &resized, &previous);
+		int ready = -1;
+		bool closed = false;
+		if (!sigwinchFlag) {
+			waiting = previous;
+			sigdelset(&waiting, SIGWINCH);
+			fd_set readfds;
+			FD_ZERO(&readfds);
+			FD_SET(STDIN_FILENO, &readfds);
+			ready = pselect(STDIN_FILENO + 1, &readfds, NULL, NULL, NULL, &waiting);
+			closed = ready == -1 && errno == EBADF;
+		}
+		rz_signal_sigmask(SIG_SETMASK, &previous, NULL);
+		if (ready != -1 || closed) {
+			return !closed;
+		}
+		if (sigwinchFlag) {
+			sigwinchFlag = 0;
+			resizeWin(cons);
+		}
+	}
+}
+#endif
+
 RZ_API int rz_cons_readchar(RZ_NONNULL RZ_BORROW RzCons *cons) {
 	char buf[2], ch;
 	buf[0] = -1;
@@ -642,30 +680,11 @@ RZ_API int rz_cons_readchar(RZ_NONNULL RZ_BORROW RzCons *cons) {
 #else
 	void *bed = rz_interrupt_sleep_begin(cons->intr);
 
-	// Blocks until either stdin has something to read or a signal happens.
-	// This serves to check if the terminal window was resized. It avoids the race
-	// condition that could happen if we did not use pselect or select in case SIGWINCH
-	// was handled immediately before the blocking call (select or read). The race is
-	// prevented from happening by having SIGWINCH blocked process-wide except for in
-	// pselect (that is what pselect is for).
-	fd_set readfds;
-	sigset_t sigmask;
-	FD_ZERO(&readfds);
-	FD_SET(STDIN_FILENO, &readfds);
-	rz_signal_sigmask(0, NULL, &sigmask);
-	sigdelset(&sigmask, SIGWINCH);
-	while (pselect(STDIN_FILENO + 1, &readfds, NULL, NULL, NULL, &sigmask) == -1) {
-		if (errno == EBADF) {
-			rz_interrupt_sleep_end(cons->intr, bed);
-			eprintf("rz_cons_readchar (): EBADF\n");
-			return -1;
-		}
-		if (sigwinchFlag) {
-			sigwinchFlag = 0;
-			resizeWin(cons);
-		}
+	if (!wait_for_input(cons)) {
+		rz_interrupt_sleep_end(cons->intr, bed);
+		eprintf("rz_cons_readchar (): EBADF\n");
+		return -1;
 	}
-
 	ssize_t ret = read(STDIN_FILENO, buf, 1);
 	rz_interrupt_sleep_end(cons->intr, bed);
 	if (ret != 1) {

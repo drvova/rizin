@@ -44,6 +44,43 @@ static void *ping_back_th(void *user) {
 	return (void *)(size_t)1;
 }
 
+typedef struct {
+	const char *address;
+	const char *host;
+	const char *port;
+	const char *joined;
+} Address;
+
+bool test_socket_address(void) {
+	static const Address addresses[] = {
+		{ "localhost:80", "localhost", "80", "localhost:80" },
+		{ "127.0.0.1:80/7", "127.0.0.1", "80/7", "127.0.0.1:80/7" },
+		{ "localhost", "localhost", NULL, "localhost" },
+		{ "", "", NULL, "" },
+		{ ":80", "", "80", ":80" },
+		{ "host:", "host", "", "host:" },
+		{ "[::1]:80", "::1", "80", "[::1]:80" },
+		{ "[fe80::1%eth0]:80:key", "fe80::1%eth0", "80:key", "[fe80::1%eth0]:80:key" },
+		{ "[::1]", "::1", NULL, "[::1]" },
+		{ "[127.0.0.1]:80", "127.0.0.1", "80", "127.0.0.1:80" },
+		{ "[::1", "[", ":1", "[::1" },
+		{ "[::1]x:80", "[", ":1]x:80", "[::1]x:80" },
+		{ "[]:1", "", "1", ":1" },
+	};
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(addresses); i++) {
+		const Address *expect = &addresses[i];
+		char *text = rz_str_dup(expect->address);
+		char *host = text;
+		char *port = rz_socket_split_address(&host);
+		mu_assert_streq(host, expect->host, expect->address);
+		mu_assert_nullable_streq(port, expect->port, expect->address);
+		char *joined = rz_socket_join_address(host, port);
+		mu_assert_streq_free(joined, expect->joined, expect->address);
+		free(text);
+	}
+	mu_end;
+}
+
 bool test_socket_tcp() {
 	char port[16];
 
@@ -1157,6 +1194,7 @@ bool all_tests() {
 	RzThread *pert = rz_th_new(perturbator_th, NULL);
 #endif
 
+	mu_run_test(test_socket_address);
 	mu_run_test(test_socket_tcp);
 	mu_run_test(test_stop_pipe_nostop);
 	mu_run_test(test_stop_pipe_stop);

@@ -235,7 +235,8 @@ rz_debug_trace_ins_after :: proc "c" (debug: ^Debug) -> c.bool {
 	return true
 }
 
-// Adds a tracepoint for the instruction at pc, see rz_debug_trace_op().
+// Adds a tracepoint for the instruction at pc, which is about to be executed.
+// See rz_debug_trace_op().
 @(export)
 rz_debug_trace_pc :: proc "c" (debug: ^Debug, pc: u64) -> c.int {
 	if !debug.iob.is_valid_offset(debug.iob.io, pc, 0) {
@@ -270,11 +271,7 @@ rz_debug_trace_pc :: proc "c" (debug: ^Debug, pc: u64) -> c.int {
 	return 1
 }
 
-// The address of the last instruction, or max(u64) before the first one.
-@(private = "file")
-previous_pc: u64 = max(u64)
-
-// Adds a tracepoint for the instruction before op, but with the size of op.
+// Adds a tracepoint for op, and runs its ESIL if the trace is enabled.
 @(export)
 rz_debug_trace_op :: proc "c" (debug: ^Debug, op: ^Analysis_Op) {
 	if debug.trace.enabled != 0 {
@@ -291,10 +288,7 @@ rz_debug_trace_op :: proc "c" (debug: ^Debug, op: ^Analysis_Op) {
 			)
 		}
 	}
-	if previous_pc != max(u64) {
-		rz_debug_trace_add(debug, previous_pc, op.size)
-	}
-	previous_pc = op.addr
+	rz_debug_trace_add(debug, op.addr, op.size)
 }
 
 // Returns the last tracepoint at addr with the current tag.

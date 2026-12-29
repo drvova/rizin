@@ -8,7 +8,7 @@ Runs rizin as a server or as a client of the remote commands (R) and prints what
 All connections stay on 127.0.0.1, with ports chosen by the system.
 
 usage:
-    python3 remote_commands.py http|allow|directories|proxy|tcp-server|clients|changed-connection|gone-peer|session|visual|gdb
+    python3 remote_commands.py http|allow|directories|proxy|tcp-server|clients|changed-connection|gone-peer|session|visual|gdb|gdb-end|gdb-errors|gdb-client|gdb-output|addresses
 """
 
 import os
@@ -323,23 +323,25 @@ def test_visual():
     print(popen.returncode)
 
 
+def ask(sock, text):
+    """Sends a packet to a gdb server and returns the content of the answer"""
+    sock.sendall(b"$%s#%02x" % (text, sum(text) & 0xFF))
+    answer = b""
+    while not re.search(rb"#[0-9a-f]{2}$", answer):
+        part = sock.recv(65536)
+        if not part:
+            return "closed"
+        answer += part
+    sock.sendall(b"+")
+    text = answer.split(b"$")[1].rsplit(b"#", 1)[0].decode()
+    # "a*" and a character with the count + 29 repeat the a
+    return re.sub(r"(.)\*(.)", lambda m: m[1] * (ord(m[2]) - 28), text)
+
+
 def test_gdb():
     """The registers and signals of the gdb server, for several clients"""
     port = free_port()
     popen = start_rizin("-c", f"Rg {port} bins/elf/analysis/x64-loop", "=")
-
-    def ask(sock, text):
-        sock.sendall(b"$%s#%02x" % (text, sum(text) & 0xFF))
-        answer = b""
-        while not re.search(rb"#[0-9a-f]{2}$", answer):
-            part = sock.recv(65536)
-            if not part:
-                return "closed"
-            answer += part
-        sock.sendall(b"+")
-        text = answer.split(b"$")[1].rsplit(b"#", 1)[0].decode()
-        # "a*" and a character with the count + 29 repeat the a
-        return re.sub(r"(.)\*(.)", lambda m: m[1] * (ord(m[2]) - 28), text)
 
     with connect(port, popen) as sock:
         print(ask(sock, b"qAttached"))
@@ -368,6 +370,182 @@ def test_gdb():
     print(finish(popen), end="")
 
 
+def stop(sock, text):
+    """Resumes the program of a gdb server and returns the reason of the stop"""
+    return ask(sock, text).split("thread")[0]
+
+
+def test_gdb_end():
+    """The gdb server tells how the program ends, and passes signals with steps and with vCont"""
+    loop = "bins/elf/analysis/x64-loop"
+    for program, packets in (
+        ("/bin/true", (b"c", b"?", b"c", b"s")),
+        ("/bin/false", (b"vCont;c", b"?")),
+        (loop, (b"s", b"C0f", b"?", b"c")),
+        (loop, (b"vCont?", b"vCont;s", b"vCont;C1f:1", b"?")),
+        # The step which passes a signal without a handler ends the program
+        (loop, (b"S0f", b"?")),
+        (loop, (b"vCont;S0a", b"?")),
+        (loop, (b"vCont;S00;c", b"S", b"vCont", b"vCont;x", b"S0f;0", b"s")),
+    ):
+        port = free_port()
+        popen = start_rizin("-c", f"Rg {port} {program}", "=")
+        with connect(port, popen) as sock:
+            print([stop(sock, x) for x in packets])
+            sock.sendall(b"$k#6b")
+            while sock.recv(4096):
+                pass
+        finish(popen)
+
+
+def test_gdb_errors():
+    """A request that fails does not end the connection to the gdb server"""
+    port = free_port()
+    popen = start_rizin("-c", f"Rg {port} bins/elf/analysis/x64-loop", "=")
+    with connect(port, popen) as sock:
+        for packet in (
+            *(b"p1000", b"pffffffff", b"p80000000", b"pfffffffffffffffff", b"p", b"px"),
+            *(b"P1000=00", b"Pffffffff=00", b"P0", b"P0=", b"P0=xy", b"P22=00000000"),
+            b"Hg7fffffff",
+        ):
+            print(packet.decode(), ask(sock, packet))
+        print(ask(sock, b"P0=0100000000000000"), ask(sock, b"p0"))
+        sock.sendall(b"$k#6b")
+        while sock.recv(4096):
+            pass
+    finish(popen)
+
+
+def test_gdb_client():
+    """rizin as a client of its own gdb server, with both ways to connect"""
+    for args, commands in (
+        (("-D", "gdb"), ""),
+        ((), "oodf gdb://127.0.0.1:%d;"),
+    ):
+        port = free_port()
+        server = start_rizin("-c", f"Rg {port} bins/elf/analysis/x64-loop", "=")
+        connect(port, server).close()
+        commands = commands and commands % port
+        for command in (
+            "dr rbp=0x1122334455667788;dr rbp",
+            "dr eflags=0x246;dr eflags",
+            "dr xmm3=0x1122334455667788;dr xmm3",
+            "dr st0=0x1122334455667788;dr st0",
+            "dr nosuch=1",
+            "dr fctrl=0x37e",
+        ):
+            commands += f"{command};"
+        name = f"gdb://127.0.0.1:{port}" if args else "="
+        popen = subprocess.run(
+            ["rizin", "-N", "-q", "-e", "scr.color=0", *args, "-c", commands, name],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=LIMIT,
+            check=False,
+        )
+        wanted = re.compile("^(?:[a-z0-9]+ = |ERROR: (?:No such|Failed))")
+        lines = popen.stdout.decode(errors="replace").splitlines()
+        print("\n".join(x for x in lines if wanted.match(x)))
+        server.kill()
+        server.communicate()
+
+
+class GdbStub(threading.Thread):
+    """GDB server of a program that prints a text before it stops, with the description of lldb-server"""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        # The order of the registers in the reply to g is not the one of their numbers
+        self.registers = """<?xml version="1.0"?>
+<target version="1.0">
+<architecture>i386:x86-64</architecture>
+<feature>
+<reg name="rax" bitsize="64" regnum="0" offset="8" generic="arg1"/>
+<reg name="eax" bitsize="32" regnum="1" offset="8"/><reg name="rip" bitsize="64" regnum="2" offset="0" generic="pc"/>
+</feature>
+</target>"""
+        self.sock = socket.create_server(("127.0.0.1", 0))
+        self.sock.settimeout(LIMIT)
+        self.port = self.sock.getsockname()[1]
+        self.start()
+
+    def run(self):
+        try:
+            self.serve(self.sock.accept()[0])
+        except OSError:
+            pass  # rizin has ended
+
+    def serve(self, sock):
+        """Answers all packets of a client"""
+        data = b""
+        answers = {
+            b"qSupported": [b"PacketSize=1000;qXfer:features:read+"],
+            b"qXfer": [b"l" + self.registers.encode()],
+            b"?": [b"T05thread:1;"],
+            b"vCont?": [b"vCont;c;C;s;S"],
+            b"g": [b"1100000000000000" b"8877665544332211"],
+            b"qC": [b"QC1"],
+            b"Hg1": [b"OK"],
+            b"Hc1": [b"OK"],
+            b"vCont;c": [
+                b"O" + b"first line\n".hex().encode(),
+                b"O" + b"x".hex().encode(),
+                b"T0bthread:1;",
+            ],
+        }
+        with sock:
+            while part := sock.recv(4096):
+                data += part
+                while packet := re.search(rb"\$([^#]*)#..", data):
+                    data = data[packet.end() :]
+                    for answer in answers.get(packet[1].split(b":")[0], [b""]):
+                        checksum = sum(answer) & 0xFF
+                        sock.sendall(b"+$%s#%02x" % (answer, checksum))
+
+
+def test_gdb_output():
+    """The text of the program is shown and is not taken for a stop, and registers have the offsets of the server"""
+    stub = GdbStub()
+    popen = subprocess.run(
+        ["rizin", "-N", "-q", "-D", "gdb", "-b", "64", "-e", "scr.color=0"]
+        + ["-c", "dr;dr PC;dr rax;dr eax;dc;di~^signal=", f"gdb://127.0.0.1:{stub.port}"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=LIMIT,
+        check=False,
+    )
+    print("first line\nx" in popen.stderr.decode(errors="replace"))
+    print(popen.stdout.decode(errors="replace"), end="")
+
+
+def test_addresses():
+    """The host can be an IPv6 address in brackets. The port x does not exist, so nothing connects."""
+    wanted = re.compile("Cannot connect to .*|address '.*|Missing port|Port not specified|Wrong format")
+    with tempfile.TemporaryDirectory() as directory:
+        profile = os.path.join(directory, "profile.rz")
+        with open(profile, "w", encoding="ascii") as file:
+            file.write("program=/bin/true\nconnect=[::1]:0\n")
+        for command in (
+            *("R+ tcp://[::1]:x/", "R+ http://[::1]:x/", "wfs [::1]:1:2", "wfs [::1]"),
+            *("oodf gdb://[::1]:0/1", "on tcp://[::1]", "on tcp://[::1]:0", "Rt [::1]:0 s"),
+            *("on qnx://[::1]", "on qnx://[::1]:0/", profile),
+        ):
+            start = ["rizin", "-N", "-q", "-e", "scr.color=0", "-c", command, "="]
+            popen = subprocess.run(
+                ["rz-run", command] if command == profile else start,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=LIMIT,
+                check=False,
+            )
+            messages = wanted.findall(popen.stdout.decode(errors="replace"))
+            name = "rz-run" if command == profile else command
+            print(name, "->", ", ".join(dict.fromkeys(messages)))
+
+
 TESTS = {
     "http": test_http,
     "allow": test_allow,
@@ -380,6 +558,11 @@ TESTS = {
     "session": test_session,
     "visual": test_visual,
     "gdb": test_gdb,
+    "gdb-end": test_gdb_end,
+    "gdb-errors": test_gdb_errors,
+    "gdb-client": test_gdb_client,
+    "gdb-output": test_gdb_output,
+    "addresses": test_addresses,
 }
 
 if __name__ == "__main__":

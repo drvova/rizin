@@ -86,21 +86,18 @@ static int debug_qnx_write_at(RzIOQnx *qnx, const ut8 *buf, int sz, ut64 addr) {
 static RzIODesc *__open(RzIO *io, const char *file, int rw, int mode) {
 	RzIOQnx *qnx = NULL;
 	RzIODesc *rioqnx = NULL;
-	char host[128], *port, *p;
+	char address[128], *host = address, *port, *p;
 
 	if (!__plugin_open(io, file, 0)) {
 		return NULL;
 	}
 
-	strncpy(host, file + 6, sizeof(host) - 1);
-	host[sizeof(host) - 1] = '\0';
-	port = strchr(host, ':');
+	rz_str_ncpy(address, file + 6, sizeof(address));
+	port = rz_socket_split_address(&host);
 	if (!port) {
 		eprintf("Port not specified. Please use qnx://[host]:[port]\n");
 		return NULL;
 	}
-	*port = '\0';
-	port++;
 	p = strchr(port, '/');
 	if (p) {
 		*p = 0;

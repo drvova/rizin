@@ -68,7 +68,10 @@ rz_core_debug_step_one :: proc "c" (core: ^Core, count: c.int) -> c.bool {
 	regs.rz_reg_arena_swap(core.dbg.reg, 1)
 	// The BSD systems need the registers for a step
 	debug.rz_debug_reg_sync(core.dbg, GENERAL_REGISTERS, 0)
-	debug.rz_debug_trace_pc(core.dbg, debug.rz_debug_reg_get(core.dbg, "PC"))
+	if core.dbg.trace.enabled == 0 {
+		// Otherwise rz_debug_step() traces each step.
+		debug.rz_debug_trace_pc(core.dbg, debug.rz_debug_reg_get(core.dbg, "PC"))
+	}
 	ok := debug.rz_debug_step(core.dbg, count) != 0
 	if !ok {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "core: failed to step\n")

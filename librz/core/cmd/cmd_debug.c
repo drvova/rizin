@@ -36,16 +36,6 @@ struct trace_node {
 	int refs;
 };
 
-// Writes the text to the file of the profile, a new one if there is none.
-static bool set_profile_string(RzCore *core, const char *str) {
-	const char *file = rz_config_get(core->config, "dbg.profile");
-	if (RZ_STR_ISEMPTY(file)) {
-		return rz_core_debug_new_profile(core, str);
-	}
-	return rz_file_dump(file, (const ut8 *)str, (int)strlen(str), 0) &&
-		rz_file_dump(file, (const ut8 *)"\n", 1, 1);
-}
-
 static void cmd_debug_cont_syscall(RzCore *core, const char *_str) {
 	// TODO : handle more than one stopping syscall
 	int i, *syscalls = NULL;
@@ -254,12 +244,39 @@ static int step_until(RzCore *core, ut64 addr) {
 	return true;
 }
 
-static int step_until_esil(RzCore *core, const char *esilstr) {
+/**
+ * \brief Evaluate an ESIL expression with the registers of the debugged program
+ *
+ * The registers of the emulation have the same values afterwards as before.
+ *
+ * \return whether the value is not 0, or -1 if the expression has no value
+ */
+static int debug_esil_condition(RzCore *core, RzAnalysisEsil *esil, const char *esilstr) {
+	RzReg *emulated = rz_analysis_get_reg(core->analysis);
+	rz_reg_arena_push(emulated);
+	static const int types[] = { RZ_REG_TYPE_GPR, RZ_REG_TYPE_FLG };
+	for (size_t i = 0; i < RZ_ARRAY_SIZE(types); i++) {
+		RzListIter *it;
+		RzRegItem *item;
+		rz_list_foreach (rz_reg_get_list(emulated, types[i]), it, item) {
+			RzRegItem *debugged = rz_reg_get(core->dbg->reg, item->name, RZ_REG_TYPE_ANY);
+			if (debugged) {
+				rz_reg_set_value(emulated, item, rz_reg_get_value(core->dbg->reg, debugged));
+			}
+		}
+	}
+	const int result = rz_analysis_esil_condition(esil, esilstr);
+	rz_reg_arena_pop(emulated);
+	return result;
+}
+
+static bool step_until_esil(RzCore *core, const char *esilstr) {
 	RzAnalysisEsil *esil = rz_analysis_get_esil(core->analysis);
 	if (!esil || !esilstr || !core->dbg || !core->dbg->analysis) {
 		RZ_LOG_ERROR("core: Not initialized %p. Run 'aei' first.\n", esil);
 		return false;
 	}
+	int condition = 0;
 	rz_interrupt_break_push(core->intr, NULL, NULL);
 	for (;;) {
 		if (rz_interrupt_is_breaked(core->intr)) {
@@ -275,14 +292,19 @@ static int step_until_esil(RzCore *core, const char *esilstr) {
 			break;
 		}
 		rz_debug_reg_sync(core->dbg, RZ_REG_TYPE_ANY, false);
-		if (rz_analysis_esil_condition(esil, esilstr)) {
+		condition = debug_esil_condition(core, esil, esilstr);
+		if (condition < 0) {
+			RZ_LOG_ERROR("core: The ESIL expression '%s' has no value\n", esilstr);
+			break;
+		}
+		if (condition) {
 			RZ_LOG_WARN("core: esil condition breakpoint!\n");
 			break;
 		}
 	}
 	rz_core_reg_update_flags(core);
 	rz_interrupt_break_pop(core->intr);
-	return true;
+	return condition >= 0;
 }
 
 static bool is_repeatable_inst(RzCore *core, ut64 addr) {
@@ -1894,9 +1916,9 @@ RZ_IPI RzCmdStatus rz_cmd_debug_step_until_optype_handler(RzCore *core, int argc
 
 // dsue
 RZ_IPI RzCmdStatus rz_cmd_debug_step_until_esil_handler(RzCore *core, int argc, const char **argv) {
-	step_until_esil(core, argv[1]);
+	const bool ok = step_until_esil(core, argv[1]);
 	rz_core_dbg_follow_seek_register(core);
-	return RZ_CMD_STATUS_OK;
+	return bool2status(ok);
 }
 
 // dsuf
@@ -2921,7 +2943,7 @@ RZ_IPI RzCmdStatus rz_cmd_debug_process_profile_handler(RzCore *core, int argc, 
 		rz_list_free(l);
 	}
 	char *str = rz_list_to_str(list, '\n', true);
-	const bool ok = set_profile_string(core, str);
+	const bool ok = rz_core_debug_new_profile(core, str);
 	free(str);
 	rz_list_free(list);
 	return bool2status(ok);

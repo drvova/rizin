@@ -262,13 +262,16 @@ reg_write :: proc "c" (debug: ^Debug, type: c.int, data: [^]u8, size: c.int) -> 
 		return 0
 	}
 	arena := debug.reg.sets[type].arena
+	written := true
 	item: ^reg.Item
 	for {
 		item = reg.rz_reg_next_diff(debug.reg, type, state.data, length, item, bits)
 		if item == nil {
-			return 1
+			return c.int(written)
 		}
-		gdbr_write_reg(connection, item.name, arena.bytes[item.offset / 8:], item.size / 8)
+		if gdbr_write_reg(connection, item.name, arena.bytes[item.offset / 8:], item.size / 8) < 0 {
+			written = false
+		}
 	}
 }
 
@@ -524,6 +527,8 @@ wait :: proc "c" (debug: ^Debug, pid: c.int) -> Reason_Type {
 	return reason.reason
 }
 
+// Uses the connection of the current file, which has selected the process already.
+// Returns the current thread of the server, or -1 if the file is not a connection.
 @(private = "file")
 attach :: proc "c" (debug: ^Debug, pid: c.int) -> c.int {
 	state := (^State)(debug.plugin_data)
@@ -533,17 +538,17 @@ attach :: proc "c" (debug: ^Debug, pid: c.int) -> c.int {
 	   descriptor.plugin == nil ||
 	   descriptor.plugin.name == nil ||
 	   descriptor.data == nil {
-		return 0
+		return -1
 	}
 	connection := file_data(descriptor)
 	if connection == nil {
 		libc.fprintf(libc.stderr, "ERROR: Underlying IO descriptor is not a GDB one..\n")
-		return 0
+		return -1
 	}
 	state.fd = descriptor.fd
 	state.connection = connection
 	gdbr_set_architecture(connection, util.rz_sys_arch_id(debug.arch), rz_analysis_get_bits(debug.analysis))
-	return 1
+	return connection.tid
 }
 
 @(private = "file")

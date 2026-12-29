@@ -33,6 +33,7 @@ int handle_vFile_open(libgdbr_t *g);
 int handle_vFile_pread(libgdbr_t *g, ut8 *buf, size_t buf_len);
 int handle_vFile_close(libgdbr_t *g);
 int handle_stop_reason(libgdbr_t *g);
+bool handle_output(libgdbr_t *g);
 
 // LLDB
 int handle_lldb_read_reg(libgdbr_t *g);

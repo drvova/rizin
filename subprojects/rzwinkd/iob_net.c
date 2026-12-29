@@ -82,17 +82,17 @@ static void *iob_net_open(const char *path) {
 		return NULL;
 	}
 
-	char *host = strdup(path);
-	char *port = strchr(host, ':');
+	char *address = strdup(path);
+	char *host = address;
+	char *port = rz_socket_split_address(&host);
 	if (RZ_STR_ISEMPTY(port)) {
-		free(host);
+		free(address);
 		free(obj);
 		return NULL;
 	}
-	*port++ = 0;
 	char *key = strchr(port, ':');
 	if (RZ_STR_ISEMPTY(key)) {
-		free(host);
+		free(address);
 		free(obj);
 		return NULL;
 	}
@@ -124,13 +124,13 @@ static void *iob_net_open(const char *path) {
 	}
 	if (!sock || !rz_socket_connect_udp(sock, host, port, 1)) {
 		rz_socket_free(sock);
-		free(host);
+		free(address);
 		free(obj);
 		return NULL;
 	}
 	obj->sock = sock;
 
-	free(host);
+	free(address);
 	return (void *)obj;
 }
 

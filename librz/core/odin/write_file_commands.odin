@@ -172,8 +172,11 @@ receive :: proc "contextless" (port: cstring, buffer: []u8) -> (length: int, ok:
 rz_write_from_socket_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
 	size := evaluate(core, argv[2]) if argc > 2 else u64(core.blocksize)
 	// the host in front of the ':' has no meaning
-	separator := libc.strchr(argv[1], ':')
-	if separator == nil || libc.strchr(cstring(separator[1:]), ':') != nil {
+	address := ([^]u8)(util.rz_str_dup(argv[1]))
+	defer util.free(address)
+	host := address
+	port := socket.rz_socket_split_address(&host)
+	if port == nil || libc.strchr(cstring(port), ':') != nil {
 		util.rz_log(#procedure, #file, #line, .Error, nil, "core: Wrong format for <host:port>\n")
 		return .Error
 	}
@@ -182,7 +185,7 @@ rz_write_from_socket_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cst
 		return .Error
 	}
 	defer util.free(buffer)
-	length, ok := receive(cstring(separator[1:]), buffer[:size])
+	length, ok := receive(cstring(port), buffer[:size])
 	if !ok {
 		return .Error
 	}

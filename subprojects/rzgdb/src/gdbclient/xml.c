@@ -164,8 +164,11 @@ typedef struct {
 	char name[32];
 	char type[8];
 	ut32 size;
+	ut32 offset; ///< Place in the reply to g in bytes, UT32_MAX if it is behind the previous register
 	ut32 flagnum;
 } gdbr_xml_reg_t;
+
+#define PC_ALIAS_SIZE 64
 
 static void _write_flag_bits(char *buf, const gdbr_xml_flags_t *flags);
 static int _resolve_arch(libgdbr_t *g, char *xml_data);
@@ -174,7 +177,7 @@ static RzList *_extract_regs(char *regstr, RzList *flags, char *pc_alias);
 static RzDebugPid *_extract_pid_info(const char *info, const char *path, int tid);
 
 static int gdbr_parse_target_xml(libgdbr_t *g, char *xml_data, ut64 len) {
-	char *regstr, *flagstr, *tmp, *profile = NULL, pc_alias[64], flag_bits[65];
+	char *regstr, *flagstr, *tmp, *profile = NULL, pc_alias[PC_ALIAS_SIZE], flag_bits[65];
 	RzList *flags, *regs;
 	RzListIter *iter;
 	gdbr_xml_flags_t *tmpflag;
@@ -212,6 +215,9 @@ static int gdbr_parse_target_xml(libgdbr_t *g, char *xml_data, ut64 len) {
 		}
 		memcpy(arch_regs[regnum].name, tmpreg->name, sizeof(tmpreg->name));
 		arch_regs[regnum].size = tmpreg->size;
+		if (tmpreg->offset != UT32_MAX) {
+			regoff = (ut64)tmpreg->offset * 8;
+		}
 		arch_regs[regnum].offset = regoff;
 		if (profile_len + 128 >= profile_max_len) {
 			if (!(tmp = realloc(profile, profile_max_len + 512))) {
@@ -734,6 +740,10 @@ static RzDebugPid *_extract_pid_info(const char *info, const char *path, int tid
 	return pid_info;
 }
 
+static void _set_pc_alias(char *pc_alias, const char *name, ut32 name_len) {
+	snprintf(pc_alias, PC_ALIAS_SIZE, "=PC\t%.*s\n", (int)RZ_MIN(name_len, 31), name);
+}
+
 static RzList *_extract_regs(char *regstr, RzList *flags, char *pc_alias) {
 	char *regstr_end, *regname, *regtype, *tmp1, *tmpregstr, *feature_end, *typegroup, *feature_start;
 	ut32 flagnum, regname_len, regsize, regnum;
@@ -825,6 +835,14 @@ static RzList *_extract_regs(char *regstr, RzList *flags, char *pc_alias) {
 			}
 			regnum = strtoul(tmp1, NULL, 10);
 		}
+		// lldb-server tells the offsets, because the order of the registers in the reply to g is another one
+		ut32 regoffset = UT32_MAX;
+		if ((tmp1 = strstr(regstr, "offset=\"")) && isdigit((ut8)tmp1[8])) {
+			regoffset = strtoul(tmp1 + 8, NULL, 10);
+		}
+		if (strstr(regstr, "generic=\"pc\"")) {
+			_set_pc_alias(pc_alias, regname, regname_len);
+		}
 		flagnum = rz_list_length(flags);
 		if ((tmp1 = strstr(regstr, "group="))) {
 			tmp1 += 7;
@@ -846,9 +864,7 @@ static RzList *_extract_regs(char *regstr, RzList *flags, char *pc_alias) {
 			if (rz_str_startswith(tmp1, "vec") || rz_str_startswith(tmp1, "i387_ext") || rz_str_startswith(tmp1, "ieee_single") || rz_str_startswith(tmp1, "ieee_double")) {
 				regtype = "fpu";
 			} else if (rz_str_startswith(tmp1, "code_ptr")) {
-				strcpy(pc_alias, "=PC	");
-				strncpy(pc_alias + 4, regname, regname_len);
-				strcpy(pc_alias + 4 + regname_len, "\n");
+				_set_pc_alias(pc_alias, regname, regname_len);
 			} else {
 				// Check all flags. If reg is a flag, write flag data
 				flagnum = 0;
@@ -887,6 +903,7 @@ static RzList *_extract_regs(char *regstr, RzList *flags, char *pc_alias) {
 		strncpy(tmpreg->type, regtype, sizeof(tmpreg->type) - 1);
 		tmpreg->type[sizeof(tmpreg->type) - 1] = '\0';
 		tmpreg->size = regsize;
+		tmpreg->offset = regoffset;
 		tmpreg->flagnum = flagnum;
 		if (regnum == UINT32_MAX) {
 			rz_list_push(regs, tmpreg);
@@ -903,9 +920,14 @@ static RzList *_extract_regs(char *regstr, RzList *flags, char *pc_alias) {
 			rz_list_set_n(regs, regnum, tmpreg);
 		}
 		*regstr_end = '/';
-		regstr = regstr_end + 3;
+		regstr = regstr_end + 1;
+		if (*regstr == '>') {
+			regstr++;
+		}
+		// There can be any white space between the elements, or none
+		regstr = (char *)rz_str_trim_head_ro(regstr);
 		if (rz_str_startswith(regstr, "</feature>")) {
-			regstr += sizeof("</feature>");
+			regstr += strlen("</feature>");
 			// Revert to default
 			typegroup = "gpr";
 		}

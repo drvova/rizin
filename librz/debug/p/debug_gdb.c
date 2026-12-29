@@ -378,14 +378,17 @@ static int rz_debug_gdb_reg_write(RzDebug *dbg, int type, const ut8 *buf, int si
 	// We default to little endian if there's no way to get the configuration,
 	// since this was the behaviour prior to the change.
 	RzRegArena *arena = dbg->reg->regset[type].arena;
+	bool written = true;
 	for (;;) {
 		current = rz_reg_next_diff(dbg->reg, type, ctx->reg_buf, buflen, current, bits);
 		if (!current) {
 			break;
 		}
-		gdbr_write_reg(desc, current->name, (char *)arena->bytes + (current->offset / 8), current->size / 8);
+		if (gdbr_write_reg(desc, current->name, (char *)arena->bytes + (current->offset / 8), current->size / 8) < 0) {
+			written = false;
+		}
 	}
-	return true;
+	return written;
 }
 
 static int rz_debug_gdb_continue(RzDebug *dbg, int pid, int tid, int sig) {
@@ -428,18 +431,20 @@ static RzDebugReasonType rz_debug_gdb_wait(RzDebug *dbg, int pid) {
 	return desc->stop_reason.reason;
 }
 
+/// Use the connection of the current file, which has selected the process already.
+/// Returns the current thread of the server, or -1 if the file is not a connection.
 static int rz_debug_gdb_attach(RzDebug *dbg, int pid) {
 	RzDebugGdbCtx *ctx = dbg->plugin_data;
 	RzIODesc *d = dbg->iob.io->desc;
 	dbg->swstep = false;
 	// eprintf ("XWJSTEP TOFALSE\n");
 	if (!(d && d->plugin && d->plugin->name && d->data)) {
-		return false;
+		return -1;
 	}
 	RzIOGdb *g = get_file_data(d);
 	if (!g) {
 		eprintf("ERROR: Underlying IO descriptor is not a GDB one..\n");
-		return false;
+		return -1;
 	}
 	ctx->fd = d->fd;
 	ctx->support_sw_bp = UNKNOWN;
@@ -448,7 +453,7 @@ static int rz_debug_gdb_attach(RzDebug *dbg, int pid) {
 	int arch = rz_sys_arch_id(dbg->arch);
 	int bits = rz_analysis_get_bits(dbg->analysis);
 	gdbr_set_architecture(ctx->desc, arch, bits);
-	return true;
+	return ctx->desc->tid;
 }
 
 static int rz_debug_gdb_detach(RzDebug *dbg, int pid) {

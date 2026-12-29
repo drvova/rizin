@@ -892,11 +892,11 @@ RZ_API int rz_run_config_env(RzRunProfile *p) {
 		RZ_LOG_WARN("rz-run: setrlimits not supported for this platform\n");
 #endif
 	if (p->_connect) {
-		char *q = strchr(p->_connect, ':');
-		if (q) {
+		char *host = p->_connect;
+		char *port = rz_socket_split_address(&host);
+		if (port) {
 			RzSocket *fd = rz_socket_new(0);
-			*q = 0;
-			if (!rz_socket_connect_tcp(fd, p->_connect, q + 1, 30)) {
+			if (!rz_socket_connect_tcp(fd, host, port, 30)) {
 				RZ_LOG_ERROR("rz-run: cannot connect\n");
 				rz_socket_free(fd);
 				return 1;

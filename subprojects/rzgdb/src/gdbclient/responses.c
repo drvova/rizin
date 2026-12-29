@@ -260,23 +260,28 @@ static int stop_reason_terminated(libgdbr_t *g) {
 	return ret;
 }
 
+/**
+ * \brief Print the text of an output packet, which a server sends while the program runs
+ * \return false if the last packet is another one, true if it was handled
+ */
+bool handle_output(libgdbr_t *g) {
+	// There are two digits for each character, so this is not OK
+	if (g->data_len < 1 || g->data[0] != 'O' || g->data_len % 2 == 0) {
+		return false;
+	}
+	const int length = (g->data_len - 1) / 2;
+	unpack_hex(g->data + 1, g->data_len - 1, g->data + 1);
+	fwrite(g->data + 1, 1, length, stderr);
+	send_ack(g);
+	return true;
+}
+
 int handle_stop_reason(libgdbr_t *g) {
 	send_ack(g);
 	if (g->data_len < 3) {
 		return -1;
 	}
 	switch (g->data[0]) {
-	case 'O':
-		unpack_hex(g->data + 1, g->data_len - 1, g->data + 1);
-		// g->data[g->data_len - 1] = '\0';
-		eprintf("%s", g->data + 1);
-		if (send_ack(g) < 0) {
-			return -1;
-		}
-		memset(&g->stop_reason, 0, sizeof(libgdbr_stop_reason_t));
-		g->stop_reason.signum = -1;
-		g->stop_reason.reason = RZ_DEBUG_REASON_NONE;
-		return 0;
 	case 'W':
 		return stop_reason_exit(g);
 	case 'X':

@@ -46,9 +46,10 @@ open :: proc "c" (io: ^Io, uri: cstring, perm, mode: c.int) -> ^Descriptor {
 	if !has_scheme(uri, SCHEME) {
 		return nil
 	}
-	host: [128]u8
-	copy_text(host[:], after_scheme(uri, SCHEME))
-	port := split_text(raw_data(&host), ':')
+	text: [128]u8
+	copy_text(text[:], after_scheme(uri, SCHEME))
+	host := raw_data(&text)
+	port := socket.rz_socket_split_address(&host)
 	if port == nil {
 		libc.fprintf(libc.stderr, "Port not specified. Please use qnx://[host]:[port]\n")
 		return nil
@@ -63,7 +64,7 @@ open :: proc "c" (io: ^Io, uri: cstring, perm, mode: c.int) -> ^Descriptor {
 		util.free(qnx)
 		return nil
 	}
-	if qnxr_connect(qnx, cstring(raw_data(&host)), libc.atoi(cstring(port))) == 0 {
+	if qnxr_connect(qnx, cstring(host), libc.atoi(cstring(port))) == 0 {
 		if descriptor := rz_io_desc_new(io, &rz_io_plugin_qnx, uri, perm, qnx); descriptor != nil {
 			return descriptor
 		}

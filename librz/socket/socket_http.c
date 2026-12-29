@@ -48,10 +48,7 @@ static bool parse_uri(char *uri, bool ssl, HttpUri *result) {
 	if (path) {
 		*path++ = 0;
 	}
-	char *port = strchr(host, ':');
-	if (port) {
-		*port++ = 0;
-	}
+	char *port = rz_socket_split_address(&host);
 	result->host = host;
 	result->port = port ? port : (ssl ? "443" : "80");
 	result->path = path ? path : "";
@@ -322,19 +319,21 @@ static char *socket_http_get_recursive(const char *url, int *code, int *rlen, ut
 		free(uri);
 		return NULL;
 	}
+	char *address = rz_socket_join_address(parts.host, parts.port);
 	if (rz_socket_connect_tcp(s, parts.host, parts.port, 0)) {
 		rz_socket_printf(s,
 			"GET /%s HTTP/1.1\r\n"
 			"User-Agent: rizin " RZ_VERSION "\r\n"
 			"Accept: */*\r\n"
-			"Host: %s:%s\r\n"
+			"Host: %s\r\n"
 			"\r\n",
-			parts.path, parts.host, parts.port);
+			parts.path, rz_str_get(address));
 		response = socket_http_answer(s, code, rlen, redirections);
 	} else {
-		eprintf("Cannot connect to %s:%s\n", parts.host, parts.port);
+		eprintf("Cannot connect to %s\n", rz_str_get(address));
 		response = NULL;
 	}
+	free(address);
 	free(uri);
 	rz_socket_free(s);
 	return response;
@@ -372,12 +371,15 @@ RZ_API char *rz_socket_http_post(const char *url, const char *data, int *code, i
 		return NULL;
 	}
 	if (!rz_socket_connect_tcp(s, parts.host, parts.port, 0)) {
-		eprintf("Cannot connect to %s:%s\n", parts.host, parts.port);
+		char *address = rz_socket_join_address(parts.host, parts.port);
+		eprintf("Cannot connect to %s\n", rz_str_get(address));
+		free(address);
 		free(uri);
 		rz_socket_free(s);
 		return NULL;
 	}
 	/* Send */
+	char *host = rz_socket_join_address(parts.host, NULL);
 	rz_socket_printf(s,
 		"POST /%s HTTP/1.0\r\n"
 		"User-Agent: rizin " RZ_VERSION "\r\n"
@@ -386,7 +388,8 @@ RZ_API char *rz_socket_http_post(const char *url, const char *data, int *code, i
 		"Content-Length: %i\r\n"
 		"Content-Type: application/x-www-form-urlencoded\r\n"
 		"\r\n",
-		parts.path, parts.host, (int)strlen(data));
+		parts.path, rz_str_get(host), (int)strlen(data));
+	free(host);
 	free(uri);
 	rz_socket_write(s, (void *)data, strlen(data));
 	char *response = socket_http_answer(s, code, rlen, 0);

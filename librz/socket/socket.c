@@ -18,6 +18,38 @@
 
 RZ_LIB_VERSION(rz_socket);
 
+/**
+ * \brief Split `host:port`, where the host can be in brackets like `[::1]:port`, as in a URI
+ * \param address Text to split, which is modified. It is set to the host without the brackets.
+ * \return The text behind the colon, or NULL if there is no port
+ *
+ * An IPv6 address needs the brackets, because the text is split at its first colon otherwise.
+ */
+RZ_API RZ_BORROW RZ_NULLABLE char *rz_socket_split_address(RZ_NONNULL RZ_INOUT char **address) {
+	rz_return_val_if_fail(address && *address, NULL);
+	char *end = **address == '[' ? strchr(*address, ']') : NULL;
+	if (end && (!end[1] || end[1] == ':')) {
+		(*address)++;
+		*end++ = '\0';
+	} else {
+		end = strchr(*address, ':');
+	}
+	if (!end || !*end) {
+		return NULL;
+	}
+	*end = '\0';
+	return end + 1;
+}
+
+/**
+ * \brief Get `host:port`, or only the host if there is no port, with an IPv6 address in brackets
+ */
+RZ_API RZ_OWN char *rz_socket_join_address(RZ_NONNULL const char *host, RZ_NULLABLE const char *port) {
+	rz_return_val_if_fail(host, NULL);
+	const bool brackets = strchr(host, ':');
+	return rz_str_newf("%s%s%s%s%s", brackets ? "[" : "", host, brackets ? "]" : "", port ? ":" : "", rz_str_get(port));
+}
+
 #if NETWORK_DISABLED
 /* no network */
 RZ_API RzSocket *rz_socket_new(bool is_ssl) {

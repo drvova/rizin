@@ -7,9 +7,9 @@
 package rz_core
 
 import "core:c"
-import "core:c/libc"
 import cons "rz:cons/odin"
 import io "rz:io/odin"
+import socket "rz:socket/odin"
 import util "rz:util/odin"
 
 rz_remote_webserver_start_fg_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -> Command_Status {
@@ -114,16 +114,19 @@ rz_remote_tcp_handler :: proc "c" (core: ^Core, argc: c.int, argv: [^]cstring) -
 		rz_core_rtr_cmds(core, argv[1])
 		return .Ok
 	case 3:
-		host, port: cstring
-		if colon := libc.strchr(argv[1], ':'); colon != nil {
-			host = util.rz_str_ndup(([^]u8)(argv[1]), int(uintptr(colon) - uintptr(rawptr(argv[1]))))
-			port = util.rz_str_dup(cstring(colon[1:]))
-		} else {
-			host = util.rz_str_dup("localhost")
-			port = util.rz_str_dup(argv[1])
+		address := ([^]u8)(util.rz_str_dup(argv[1]))
+		if address == nil {
+			return .Error
 		}
-		defer util.free(rawptr(host))
-		defer util.free(rawptr(port))
+		defer util.free(address)
+		peer := address
+		host := cstring("localhost")
+		port := cstring(socket.rz_socket_split_address(&peer))
+		if port != nil {
+			host = cstring(peer)
+		} else {
+			port = argv[1]
+		}
 		if answer := rz_core_rtr_cmds_query(core, host, port, argv[2]); answer != nil {
 			cons.rz_cons_strcat(core.cons, answer)
 			util.free(rawptr(answer))

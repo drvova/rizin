@@ -117,66 +117,55 @@ static int _server_handle_M(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_
 	return send_msg(g, "OK");
 }
 
+/// Resume the program with a command and report why it stops, or how it ended
 static int resume_and_report(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr, const char *cmd) {
-	char message[64];
-	if (cmd_cb(g, core_ptr, cmd, NULL, 0) < 0) {
-		send_msg(g, "E01");
-		return -1;
-	}
+	char message[64] = { 0 };
+	const bool resumed = cmd_cb(g, core_ptr, cmd, NULL, 0) >= 0;
 	if (cmd_cb(g, core_ptr, "?", message, sizeof(message)) < 0) {
-		send_msg(g, "");
-		return -1;
+		return send_msg(g, "E01");
+	}
+	// A program which has ended can not be resumed, but that has its own reply
+	if (!resumed && message[0] != 'W' && message[0] != 'X') {
+		return send_msg(g, "E01");
 	}
 	return send_msg(g, message);
 }
 
-static int _server_handle_s(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
-	if (send_ack(g) < 0) {
-		return -1;
-	}
-	if (g->data_len > 1) {
-		// We don't handle s[addr] packet
-		return send_msg(g, "E01");
-	}
-	return resume_and_report(g, cmd_cb, core_ptr, "ds");
-}
-
-static int _server_handle_c(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
-	if (send_ack(g) < 0) {
-		return -1;
-	}
-	if (g->data_len > 1) {
-		// We don't handle s[addr] packet
-		return send_msg(g, "E01");
-	}
-	return resume_and_report(g, cmd_cb, core_ptr, "dc");
-}
-
-/// C<signal> and S<signal>: continue or step with a signal
-static int _server_handle_signal(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
+/// Handle c, s, C<signal> and S<signal>, which are packets and actions of vCont
+static int resume_with_action(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr, const char *action) {
 	char cmd[32];
-	unsigned protocol;
+	unsigned protocol = 0;
 	int end = 0;
-	if (send_ack(g) < 0) {
-		return -1;
-	}
-	g->data[g->data_len] = '\0';
-	if (sscanf(g->data + 1, "%2x%n", &protocol, &end) != 1 || g->data[1 + end]) {
-		// We don't handle C<signal>;<addr>
+	switch (action[0]) {
+	case 'c':
+	case 's':
+		break;
+	case 'C':
+	case 'S':
+		if (sscanf(action + 1, "%2x%n", &protocol, &end) != 1) {
+			return send_msg(g, "E01");
+		}
+		break;
+	default:
 		return send_msg(g, "E01");
 	}
 	const int signal = gdbr_signal_to_host(protocol);
-	if (protocol && !signal) {
+	// We don't handle an address to resume at
+	if (action[1 + end] || (protocol && !signal)) {
 		return send_msg(g, "E01");
 	}
-	if (g->data[0] == 'S') {
-		if (signal) {
-			RZ_LOG_WARN("gdbserver: a step does not pass the signal %d to the program\n", signal);
-		}
-		return resume_and_report(g, cmd_cb, core_ptr, "ds");
+	if (!signal) {
+		return resume_and_report(g, cmd_cb, core_ptr, tolower((ut8)action[0]) == 's' ? "ds" : "dc");
 	}
-	snprintf(cmd, sizeof(cmd), "dck %d", signal);
+	snprintf(cmd, sizeof(cmd), "%s %d", action[0] == 'S' ? "dsk" : "dck", signal);
 	return resume_and_report(g, cmd_cb, core_ptr, cmd);
+}
+
+static int _server_handle_resume(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
+	if (send_ack(g) < 0) {
+		return -1;
+	}
+	return resume_with_action(g, cmd_cb, core_ptr, g->data);
 }
 
 static int _server_handle_ques(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
@@ -250,48 +239,27 @@ static int _server_handle_z(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_
 		return send_msg(g, "E01");
 	}
 	if (cmd_cb(g, core_ptr, cmd, NULL, 0) < 0) {
-		send_msg(g, "E01");
-		return -1;
+		return send_msg(g, "E01");
 	}
 	return send_msg(g, "OK");
 }
 
 static int _server_handle_vCont(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
-	char *action = NULL;
 	if (send_ack(g) < 0) {
 		return -1;
 	}
-	g->data[g->data_len] = '\0';
-	if (g->data[5] == '?') {
+	char *action = g->data + strlen("vCont");
+	if (*action == '?') {
 		// Query about everything we support
-		return send_msg(g, "vCont;c;s");
+		return send_msg(g, "vCont;c;C;s;S");
 	}
-	if (!strtok(g->data, ";")) {
+	if (*action != ';') {
 		return send_msg(g, "E01");
 	}
-	while ((action = strtok(NULL, ";"))) {
-		eprintf("action: %s\n", action);
-		switch (action[0]) {
-		case 's':
-			// TODO handle thread selections
-			if (cmd_cb(g, core_ptr, "ds", NULL, 0) < 0) {
-				send_msg(g, "E01");
-				return -1;
-			}
-			return send_msg(g, "OK");
-		case 'c':
-			// TODO handle thread selections
-			if (cmd_cb(g, core_ptr, "dc", NULL, 0) < 0) {
-				send_msg(g, "E01");
-				return -1;
-			}
-			return send_msg(g, "OK");
-		default:
-			// TODO support others
-			return send_msg(g, "E01");
-		}
-	}
-	return -1;
+	action++;
+	// TODO handle thread selections
+	action[strcspn(action, ":;")] = '\0';
+	return resume_with_action(g, cmd_cb, core_ptr, action);
 }
 
 static int _server_handle_qAttached(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
@@ -325,8 +293,7 @@ static int _server_handle_Hg(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core
 	snprintf(cmd, sizeof(cmd) - 1, "dpt=%d", tid);
 	// Set thread for future operations
 	if (cmd_cb(g, core_ptr, cmd, NULL, 0) < 0) {
-		send_msg(g, "E01");
-		return -1;
+		return send_msg(g, "E01");
 	}
 	return send_msg(g, "OK");
 }
@@ -350,8 +317,7 @@ static int _server_handle_Hc(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core
 	snprintf(cmd, sizeof(cmd) - 1, "dpt=%d", tid);
 	// Set thread for future operations
 	if (cmd_cb(g, core_ptr, cmd, NULL, 0) < 0) {
-		send_msg(g, "E01");
-		return -1;
+		return send_msg(g, "E01");
 	}
 	return send_msg(g, "OK");
 }
@@ -436,67 +402,56 @@ static int _server_handle_m(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_
 	return send_msg(g, g->data);
 }
 
+/// Get the register whose number is at the start of \p text, or NULL if the profile does not have it
+static const gdb_reg_t *find_register(libgdbr_t *g, const char *text, char **end) {
+	if (!g->registers || !isxdigit((ut8)*text)) {
+		return NULL;
+	}
+	ut64 number = strtoull(text, end, 16);
+	for (const gdb_reg_t *r = g->registers; *r->name; r++) {
+		if (!number--) {
+			return r;
+		}
+	}
+	return NULL;
+}
+
 // Read register number
 static int _server_handle_p(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
 	char message[128] = { 0 }, cmd[128] = { 0 };
-	int regnum, i;
+	char *end;
 	if (send_ack(g) < 0) {
 		return -1;
 	}
-	if (!isxdigit(g->data[1])) {
+	const gdb_reg_t *reg = find_register(g, g->data + 1, &end);
+	if (!reg) {
 		return send_msg(g, "E01");
 	}
-	regnum = strtol(g->data + 1, NULL, 16);
-	// We need to do this because length of register set is not known
-	for (i = 0; i < regnum; i++) {
-		if (!*g->registers[i].name) {
-			return send_msg(g, "E01");
-		}
-	}
-	if (snprintf(cmd, sizeof(cmd) - 1, "dr %s", g->registers[regnum].name) < 0) {
-		send_msg(g, "E01");
-		return -1;
-	}
+	snprintf(cmd, sizeof(cmd), "dr %s", reg->name);
 	if (cmd_cb(g, core_ptr, cmd, message, sizeof(message)) < 0) {
-		send_msg(g, "E01");
-		return -1;
+		return send_msg(g, "E01");
 	}
 	return send_msg(g, message);
 }
 
 // Write register number
 static int _server_handle_P(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
-	char *ptr, *cmd;
-	int regnum, len, i;
+	char *end;
 	if (send_ack(g) < 0) {
 		return -1;
 	}
-	if (!isxdigit(g->data[1]) || !(ptr = strchr(g->data, '='))) {
+	const gdb_reg_t *reg = find_register(g, g->data + 1, &end);
+	if (!reg || *end != '=' || !isxdigit((ut8)end[1])) {
 		return send_msg(g, "E01");
 	}
-	ptr++;
-	if (!isxdigit(*ptr)) {
+	// The digits are the bytes in the order of the target
+	char *cmd = rz_str_newf("dr %s=%s", reg->name, end + 1);
+	if (!cmd) {
 		return send_msg(g, "E01");
 	}
-	regnum = strtol(g->data + 1, NULL, 16);
-	// We need to do this because length of register set is not known
-	for (i = 0; i < regnum; i++) {
-		if (!*g->registers[i].name) {
-			return send_msg(g, "E01");
-		}
-	}
-	len = strlen(g->registers[regnum].name) + strlen(ptr) + 10;
-	if (!(cmd = calloc(len, sizeof(char)))) {
-		return send_msg(g, "E01");
-	}
-	snprintf(cmd, len - 1, "dr %s=0x%s", g->registers[regnum].name, ptr);
-	if (cmd_cb(g, core_ptr, cmd, NULL, 0) < 0) {
-		free(cmd);
-		send_msg(g, "E01");
-		return -1;
-	}
+	const bool written = cmd_cb(g, core_ptr, cmd, NULL, 0) >= 0;
 	free(cmd);
-	return send_msg(g, "OK");
+	return send_msg(g, written ? "OK" : "E01");
 }
 
 static int _server_handle_vMustReplyEmpty(libgdbr_t *g) {
@@ -625,20 +580,8 @@ int gdbr_server_serve(libgdbr_t *g, gdbr_server_cmd_cb cmd_cb, void *core_ptr) {
 			}
 			continue;
 		}
-		if (g->data[0] == 's') {
-			if ((ret = _server_handle_s(g, cmd_cb, core_ptr)) < 0) {
-				return ret;
-			}
-			continue;
-		}
-		if (g->data[0] == 'c') {
-			if ((ret = _server_handle_c(g, cmd_cb, core_ptr)) < 0) {
-				return ret;
-			}
-			continue;
-		}
-		if (g->data[0] == 'C' || g->data[0] == 'S') {
-			if ((ret = _server_handle_signal(g, cmd_cb, core_ptr)) < 0) {
+		if (g->data[0] == 's' || g->data[0] == 'S' || g->data[0] == 'c' || g->data[0] == 'C') {
+			if ((ret = _server_handle_resume(g, cmd_cb, core_ptr)) < 0) {
 				return ret;
 			}
 			continue;

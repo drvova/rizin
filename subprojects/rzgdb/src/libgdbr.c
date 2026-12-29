@@ -126,6 +126,18 @@ char *gdbr_get_reg_profile(int arch, int bits) {
 	return NULL;
 }
 
+/// Remove the registers which only extend the arena of the profile. The protocol numbers the registers
+/// by their order, so they would shift the numbers of all registers after them.
+static void remove_fake_registers(gdb_reg_t *registers) {
+	gdb_reg_t *end = registers;
+	for (gdb_reg_t *r = registers; *r->name; r++) {
+		if (strcmp(r->name, "fake")) {
+			*end++ = *r;
+		}
+	}
+	memset(end, 0, sizeof(*end));
+}
+
 int gdbr_set_reg_profile(libgdbr_t *g, const char *str) {
 	if (!g || !str) {
 		return -1;
@@ -135,6 +147,7 @@ int gdbr_set_reg_profile(libgdbr_t *g, const char *str) {
 		eprintf("cannot parse reg profile\n");
 		return -1;
 	}
+	remove_fake_registers(registers);
 	free(g->target.regprofile);
 	g->target.regprofile = strdup(str);
 	free(g->registers);

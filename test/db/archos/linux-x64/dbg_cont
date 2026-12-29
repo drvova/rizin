@@ -45,3 +45,13 @@ status=0xa
 EOF
 REGEXP_FILTER_ERR=status=0x[0-9a-f]+
 RUN
+
+NAME=debugged programs do not inherit blocked signals
+FILE==
+CMDS=<<EOF
+!rizin -N -q -c dc -d /bin/cat /proc/self/status~SigBlk
+EOF
+EXPECT=<<EOF
+SigBlk:	0000000000000000
+EOF
+RUN

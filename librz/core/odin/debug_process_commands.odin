@@ -303,20 +303,6 @@ remove_debug_profile :: proc "contextless" (core: ^Core) {
 	core.temporary_profile = nil
 }
 
-// Writes the text to the file of the profile, a new one if there is none.
-@(private = "file")
-write_profile :: proc "contextless" (core: ^Core, text: cstring) -> bool {
-	path := config.rz_config_get(core.config, "dbg.profile")
-	if util.str_is_empty(path) {
-		return new_debug_profile(core, text)
-	}
-	line_end := u8('\n')
-	return(
-		bool(util.rz_file_dump(path, ([^]u8)(text), c.int(util.strlen(text)), false)) &&
-		bool(util.rz_file_dump(path, &line_end, 1, true)) \
-	)
-}
-
 @(private = "file")
 Directive_Validity :: enum {
 	Valid,
@@ -356,7 +342,7 @@ rz_cmd_debug_process_profile_handler :: proc "c" (core: ^Core, argc: c.int, argv
 	}
 	text := util.rz_list_to_str(directives, '\n', true)
 	defer util.free(rawptr(text))
-	return status_of(write_profile(core, text))
+	return status_of(new_debug_profile(core, text))
 }
 
 // doe

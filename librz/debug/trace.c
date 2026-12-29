@@ -187,8 +187,10 @@ RZ_API bool rz_debug_trace_ins_after(RZ_NONNULL RzDebug *dbg) {
 	return true;
 }
 
-/*
- * something happened at the given pc that we need to trace
+/**
+ * \brief Add a tracepoint for the instruction at \p pc, which is about to be executed
+ *
+ * \see rz_debug_trace_op()
  */
 RZ_API int rz_debug_trace_pc(RzDebug *dbg, ut64 pc) {
 	ut8 buf[32] = { 0 };
@@ -207,8 +209,10 @@ RZ_API int rz_debug_trace_pc(RzDebug *dbg, ut64 pc) {
 	return true;
 }
 
+/**
+ * \brief Add a tracepoint for \p op, and run its ESIL if the trace is enabled
+ */
 RZ_API void rz_debug_trace_op(RzDebug *dbg, RzAnalysisOp *op) {
-	static ut64 oldpc = UT64_MAX; // Must trace the previously traced instruction
 	if (dbg->trace->enabled) {
 		RzAnalysisEsil *esil = rz_analysis_get_esil(dbg->analysis);
 		if (esil) {
@@ -220,10 +224,7 @@ RZ_API void rz_debug_trace_op(RzDebug *dbg, RzAnalysisOp *op) {
 			}
 		}
 	}
-	if (oldpc != UT64_MAX) {
-		rz_debug_trace_add(dbg, oldpc, op->size); // XXX review what this line really do
-	}
-	oldpc = op->addr;
+	rz_debug_trace_add(dbg, op->addr, op->size);
 }
 
 RZ_API RzDebugTracepoint *rz_debug_trace_get(RzDebug *dbg, ut64 addr) {

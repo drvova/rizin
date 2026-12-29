@@ -42,11 +42,11 @@ parse_uri :: proc "contextless" (uri: cstring, ssl: bool) -> (result: Uri, ok: b
 		path[0] = 0
 		result.path = cstring(path[1:])
 	}
-	port := libc.strchr(result.host, ':')
-	if port != nil {
-		port[0] = 0
-		result.port = cstring(port[1:])
+	host := ([^]u8)(result.host)
+	if port := rz_socket_split_address(&host); port != nil {
+		result.port = cstring(port)
 	}
+	result.host = cstring(host)
 	return result, true
 }
 
@@ -253,8 +253,10 @@ get :: proc "contextless" (url: cstring, code: ^c.int, redirects: u32) -> (respo
 		return nil, 0
 	}
 	defer rz_socket_free(s)
+	address := rz_socket_join_address(uri.host, uri.port)
+	defer util.free(rawptr(address))
 	if !rz_socket_connect(s, uri.host, uri.port, c.int(posix.Protocol.TCP), 0) {
-		libc.fprintf(libc.stderr, "Cannot connect to %s:%s\n", uri.host, uri.port)
+		libc.fprintf(libc.stderr, "Cannot connect to %s\n", address)
 		return nil, 0
 	}
 	rz_socket_printf(
@@ -264,11 +266,10 @@ get :: proc "contextless" (url: cstring, code: ^c.int, redirects: u32) -> (respo
 		util.RZ_VERSION +
 		"\r\n" +
 		"Accept: */*\r\n" +
-		"Host: %s:%s\r\n" +
+		"Host: %s\r\n" +
 		"\r\n",
 		uri.path,
-		uri.host,
-		uri.port,
+		address,
 	)
 	return read_response(s, code, redirects)
 }
@@ -311,11 +312,15 @@ rz_socket_http_post :: proc "c" (url, data: cstring, code, length: ^c.int) -> [^
 		return nil
 	}
 	defer rz_socket_free(s)
+	address := rz_socket_join_address(uri.host, uri.port)
+	defer util.free(rawptr(address))
 	if !rz_socket_connect(s, uri.host, uri.port, c.int(posix.Protocol.TCP), 0) {
-		libc.fprintf(libc.stderr, "Cannot connect to %s:%s\n", uri.host, uri.port)
+		libc.fprintf(libc.stderr, "Cannot connect to %s\n", address)
 		return nil
 	}
 	size := c.int(len(data))
+	host := rz_socket_join_address(uri.host, nil)
+	defer util.free(rawptr(host))
 	rz_socket_printf(
 		s,
 		"POST /%s HTTP/1.0\r\n" +
@@ -328,7 +333,7 @@ rz_socket_http_post :: proc "c" (url, data: cstring, code, length: ^c.int) -> [^
 		"Content-Type: application/x-www-form-urlencoded\r\n" +
 		"\r\n",
 		uri.path,
-		uri.host,
+		host,
 		size,
 	)
 	rz_socket_write(s, ([^]u8)(data), size)

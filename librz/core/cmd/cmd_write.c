@@ -256,13 +256,13 @@ RZ_IPI RzCmdStatus rz_write_from_socket_handler(RzCore *core, int argc, const ch
 	char *address = rz_str_dup(argv[1]);
 	ut64 sz = argc > 2 ? rz_num_math(core->num, argv[2]) : core->blocksize;
 
-	size_t n_split = rz_str_split(address, ':');
-	if (n_split != 2) {
+	// The host has no meaning
+	char *host = address;
+	const char *port = rz_socket_split_address(&host);
+	if (!port || strchr(port, ':')) {
 		RZ_LOG_ERROR("core: Wrong format for <host:port>\n");
 		goto err;
 	}
-	char *host = address;
-	char *port = host + strlen(host) + 1;
 
 	RzSocket *c = NULL;
 	ut8 *buf = RZ_NEWS0(ut8, sz);

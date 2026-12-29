@@ -791,10 +791,6 @@ new_rizin_core :: proc "contextless" () -> ^core.Core {
 rz_main_rizin :: proc "c" (argc: c.int, argv: [^]cstring) -> c.int {
 	argc, argv := argc, argv
 	libc.setlocale(.CTYPE, "")
-	blocked: posix.sigset_t
-	posix.sigemptyset(&blocked)
-	posix.sigaddset(&blocked, posix.Signal(posix.SIGWINCH))
-	util.rz_signal_sigmask(posix.SIG_BLOCK, &blocked, nil)
 
 	// Permits '#!/usr/bin/rizin - -i' as first line of scripts.
 	if argc > 2 && argv[1] == "-" && argv[2] == "-i" {

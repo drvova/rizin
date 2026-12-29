@@ -45,6 +45,15 @@ static ut64 initializeEsil(RzCore *core) {
 	return addr;
 }
 
+/**
+ * \brief Emulate one instruction, or as many as needed until \p until_addr or until \p until_expr is true
+ *
+ * \param until_addr Address to stop at, or UT64_MAX
+ * \param until_expr ESIL expression, or NULL. Not used if there is an address.
+ * \param prev_addr If not NULL, gets the address of the last emulated instruction
+ * \param stepOver Whether to skip calls and jumps
+ * \return 1 if the emulation can go on, 0 if it has stopped, -1 if the expression has no value
+ */
 RZ_API int rz_core_esil_step(RzCore *core, ut64 until_addr, const char *until_expr, ut64 *prev_addr, bool stepOver) {
 #define return_tail(x) \
 	{ \
@@ -238,7 +247,12 @@ repeat:
 		return_tail(0);
 	}
 	if (until_expr) {
-		if (rz_analysis_esil_condition(esil, until_expr)) {
+		const int condition = rz_analysis_esil_condition(esil, until_expr);
+		if (condition < 0) {
+			RZ_LOG_ERROR("core: The ESIL expression '%s' has no value\n", until_expr);
+			return_tail(-1);
+		}
+		if (condition) {
 			if (esil->config->verbose) {
 				RZ_LOG_WARN("core: ESIL BREAK!\n");
 			}
@@ -603,9 +617,11 @@ RZ_IPI void rz_core_analysis_esil_step_over_until(RzCore *core, ut64 addr) {
 	rz_core_reg_update_flags(core);
 }
 
-RZ_IPI void rz_core_analysis_esil_step_over_untilexpr(RzCore *core, const char *expr) {
-	rz_core_esil_step(core, UT64_MAX, expr, NULL, true);
+// Returns false if the expression has no value.
+RZ_IPI bool rz_core_analysis_esil_step_over_untilexpr(RzCore *core, const char *expr) {
+	const int result = rz_core_esil_step(core, UT64_MAX, expr, NULL, true);
 	rz_core_reg_update_flags(core);
+	return result >= 0;
 }
 
 RZ_IPI void rz_core_analysis_esil_references_all_functions(RzCore *core) {

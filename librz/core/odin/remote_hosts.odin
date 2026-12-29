@@ -84,7 +84,9 @@ query_http_peer :: proc "contextless" (host: cstring, port: c.int, command: cstr
 http_command_uri :: proc "contextless" (host: cstring, port: c.int, command: cstring) -> cstring {
 	encoded := util.rz_str_uri_encode(command)
 	defer util.free(encoded)
-	return util.rz_str_newf("http://%s:%d/cmd/%s", host, port, text_or_empty(cstring(encoded)))
+	address := socket.rz_socket_join_address(host, nil)
+	defer util.free(rawptr(address))
+	return util.rz_str_newf("http://%s:%d/cmd/%s", address, port, text_or_empty(cstring(encoded)))
 }
 
 @(export)
@@ -103,13 +105,17 @@ rz_core_rtr_list :: proc "c" (core: ^Core) {
 		if host.socket == nil {
 			continue
 		}
+		text := remote_text(host.host[:])
+		// a colon in the path of a socket has no meaning
+		name := util.rz_str_dup(text) if host.protocol == .Unix else socket.rz_socket_join_address(text, nil)
+		defer util.free(rawptr(name))
 		cons.rz_cons_printf(
 			core.cons,
 			"%d fd:%i %s://%s:%i/%s\n",
 			c.int(index),
 			host.socket.fd,
 			remote_protocol_name(host.protocol),
-			remote_text(host.host[:]),
+			name,
 			host.port,
 			remote_text(host.file[:]),
 		)
@@ -153,23 +159,20 @@ parse_peer_address :: proc "contextless" (input: [^]u8) -> Peer_Address {
 	if protocol == .Unix {
 		return {protocol, host, "", ""}
 	}
-	port: cstring = "80"
-	rest := host
-	if colon := libc.strchr(host, ':'); colon != nil {
-		colon[0] = 0
-		util.rz_str_trim(colon[1:])
-		port = cstring(colon[1:])
-		rest = port
-	}
-	if slash := libc.strchr(rest, '/'); slash != nil {
+	peer := Peer_Address{protocol, host, "80", "cmd/"}
+	if slash := libc.strchr(host, '/'); slash != nil {
 		slash[0] = 0
-		return {protocol, host, port, util.rz_str_trim_head_ro(cstring(slash[1:]))}
+		peer.file = util.rz_str_trim_head_ro(cstring(slash[1:]))
+	} else {
+		util.rz_log(#procedure, #file, #line, .Error, nil, "core: Missing '/'\n")
 	}
-	if ([^]u8)(host)[0] == ':' || libc.strstr(host, "://:") != nil {
-		return {protocol, host, port, ""}
+	address := ([^]u8)(host)
+	if port := socket.rz_socket_split_address(&address); port != nil {
+		util.rz_str_trim(port)
+		peer.port = cstring(port)
 	}
-	util.rz_log(#procedure, #file, #line, .Error, nil, "core: Missing '/'\n")
-	return {protocol, host, port, "cmd/"}
+	peer.host = cstring(address)
+	return peer
 }
 
 @(private = "file")
@@ -177,7 +180,9 @@ connect_to_peer :: proc "contextless" (core: ^Core, s: ^socket.Socket, peer: Pee
 	#partial switch peer.protocol {
 	case .Http:
 		// each command has its own connection, this one only checks that there is a server
-		uri := util.rz_str_newf("http://%s:%s/%s", peer.host, peer.port, peer.file)
+		address := socket.rz_socket_join_address(peer.host, peer.port)
+		defer util.free(rawptr(address))
+		uri := util.rz_str_newf("http://%s/%s", address, peer.file)
 		defer util.free(rawptr(uri))
 		length: c.int
 		answer := socket.rz_socket_http_get(uri, nil, &length)

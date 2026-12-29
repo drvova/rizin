@@ -161,3 +161,24 @@ EXPECT=<<EOF
 0
 EOF
 RUN
+
+NAME=IPv6 addresses in brackets
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py addresses
+EOF
+EXPECT=<<EOF
+R+ tcp://[::1]:x/ -> Cannot connect to '::1' (x)
+R+ http://[::1]:x/ -> Cannot connect to [::1]:x
+wfs [::1]:1:2 -> Wrong format
+wfs [::1] -> Wrong format
+oodf gdb://[::1]:0/1 -> address '::1' or failed to connect, Cannot connect to host.
+on tcp://[::1] -> Missing port
+on tcp://[::1]:0 -> address '::1' or failed to connect
+Rt [::1]:0 s -> address '::1' or failed to connect
+on qnx://[::1] -> Port not specified
+on qnx://[::1]:0/ -> address '::1' or failed to connect, Cannot connect to host.
+rz-run -> address '::1' or failed to connect
+EOF
+RUN

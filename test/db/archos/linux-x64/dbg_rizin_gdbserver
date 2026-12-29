@@ -18,3 +18,84 @@ l
 [+] signal 7 aka SIGBUS received 0
 EOF
 RUN
+
+NAME=Rg: end of the program and signals with steps
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py gdb-end
+EOF
+EXPECT=<<EOF
+['W00', 'W00', 'W00', 'W00']
+['W01', 'W01']
+['T05', 'X0f', 'X0f', 'X0f']
+['vCont;c;C;s;S', 'T05', 'X1f', 'X1f']
+['X0f', 'X0f']
+['X0a', 'X0a']
+['T05', 'E01', 'E01', 'E01', 'E01', 'T05']
+EOF
+RUN
+
+NAME=Rg: failed requests
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py gdb-errors
+EOF
+EXPECT=<<EOF
+p1000 E01
+pffffffff E01
+p80000000 E01
+pfffffffffffffffff E01
+p E01
+px E01
+P1000=00 E01
+Pffffffff=00 E01
+P0 E01
+P0= E01
+P0=xy E01
+P22=00000000 E01
+Hg7fffffff E01
+OK 0100000000000000
+EOF
+RUN
+
+NAME=Rg: write registers with rizin as client
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py gdb-client
+EOF
+EXPECT=<<EOF
+rbp = 0x1122334455667788
+eflags = 0x00000246
+xmm3 = 0x00000000000000001122334455667788
+st0 = 0x00001122334455667788
+ERROR: No such register or register type: "nosuch"
+ERROR: Failed to write registers.
+rbp = 0x1122334455667788
+eflags = 0x00000246
+xmm3 = 0x00000000000000001122334455667788
+st0 = 0x00001122334455667788
+ERROR: No such register or register type: "nosuch"
+ERROR: Failed to write registers.
+EOF
+RUN
+
+NAME=gdb client: output of the program
+FILE==
+TIMEOUT=60
+CMDS=<<EOF
+!python3 scripts/remote_commands.py gdb-output
+EOF
+EXPECT=<<EOF
+True
+rax = 0x1122334455667788
+rip = 0x0000000000000011
+rip = 0x0000000000000011
+rax = 0x1122334455667788
+eax = 0x55667788
+[+] signal 11 aka SIGSEGV received 0
+signal=SIGSEGV
+EOF
+RUN

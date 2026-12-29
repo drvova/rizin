@@ -5,6 +5,7 @@
 
 #include "rz_cmd.h"
 #include "rz_core.h"
+#include <rz_socket.h>
 #include <rz_util/rz_num.h>
 
 // "Rh"
@@ -123,22 +124,18 @@ RZ_IPI RzCmdStatus rz_remote_tcp_handler(RzCore *core, int argc, const char **ar
 		rz_core_rtr_cmds(core, argv[1]);
 		return RZ_CMD_STATUS_OK;
 	} else if (argc == 3) {
-		const char *col = strchr(argv[1], ':');
-		char *host = NULL, *port = NULL;
-		if (col) {
-			host = rz_str_ndup(argv[1], col - argv[1]);
-			port = rz_str_dup(col + 1);
-		} else {
-			host = rz_str_dup("localhost");
-			port = rz_str_dup(argv[1]);
+		char *address = rz_str_dup(argv[1]);
+		if (!address) {
+			return RZ_CMD_STATUS_ERROR;
 		}
-		char *rbuf = rz_core_rtr_cmds_query(core, host, port, argv[2]);
+		char *host = address;
+		const char *port = rz_socket_split_address(&host);
+		char *rbuf = rz_core_rtr_cmds_query(core, port ? host : "localhost", port ? port : argv[1], argv[2]);
 		if (rbuf) {
 			rz_cons_print(core->cons, rbuf);
 			free(rbuf);
 		}
-		free(host);
-		free(port);
+		free(address);
 		return RZ_CMD_STATUS_OK;
 	}
 	return RZ_CMD_STATUS_ERROR;

@@ -489,6 +489,44 @@ rz_socket_block_time :: proc "c" (s: ^Socket, block: c.bool, seconds, microsecon
 	return true
 }
 
+// Splits `host:port`, where the host can be in brackets like `[::1]:port`, as in a URI.
+// The text is modified, and address is set to the host without the brackets. Returns
+// the text behind the colon, or nil if there is no port.
+//
+// An IPv6 address needs the brackets, because the text is split at its first colon
+// otherwise.
+@(export)
+rz_socket_split_address :: proc "c" (address: ^[^]u8) -> [^]u8 {
+	if !util.precondition(address != nil && address^ != nil) {
+		return nil
+	}
+	text := address^
+	end := libc.strchr(cstring(text), ']') if text[0] == '[' else nil
+	if end != nil && (end[1] == 0 || end[1] == ':') {
+		address^ = text[1:]
+		end[0] = 0
+		end = end[1:]
+	} else {
+		end = libc.strchr(cstring(text), ':')
+	}
+	if end == nil || end[0] == 0 {
+		return nil
+	}
+	end[0] = 0
+	return end[1:]
+}
+
+// Returns `host:port`, or only the host if port is nil, with an IPv6 address in
+// brackets. The caller owns it.
+@(export)
+rz_socket_join_address :: proc "c" (host, port: cstring) -> cstring {
+	if !util.precondition(host != nil) {
+		return nil
+	}
+	format: cstring = "[%s]%s%s" if libc.strchr(host, ':') != nil else "%s%s%s"
+	return util.rz_str_newf(format, host, cstring(":" if port != nil else ""), port if port != nil else "")
+}
+
 // Returns "address:port" of the peer in a new string, or nil if there is none.
 // Only IPv4 is supported.
 @(export)

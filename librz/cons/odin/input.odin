@@ -469,22 +469,36 @@ end_sleep :: proc "contextless" (interrupt: ^util.Interrupt, bed: rawptr) {
 	}
 }
 
-// Wait until there is input. SIGWINCH is blocked except in pselect(), so a
-// resize of the terminal cannot be missed between the check and the call.
+// Wait until there is input, and handle changes of the size of the terminal meanwhile.
+// Returns false if the input is closed.
+//
+// SIGWINCH is blocked except in pselect(), so that it cannot arrive unnoticed between
+// the check of its flag and the call. It is blocked only here, because programs that
+// are started inherit the blocked signals.
 @(private = "file")
 wait_for_input :: proc "contextless" (cons: ^Cons) -> bool {
-	readable: posix.fd_set
-	posix.FD_SET(posix.STDIN_FILENO, &readable)
-	mask: posix.sigset_t
-	util.rz_signal_sigmask(0, nil, &mask)
-	posix.sigdelset(&mask, posix.Signal(posix.SIGWINCH))
-	for posix.pselect(posix.STDIN_FILENO + 1, &readable, nil, nil, nil, &mask) == -1 {
-		if posix.errno() == .EBADF {
-			return false
+	resized: posix.sigset_t
+	posix.sigemptyset(&resized)
+	posix.sigaddset(&resized, posix.Signal(posix.SIGWINCH))
+	for {
+		previous: posix.sigset_t
+		util.rz_signal_sigmask(posix.SIG_BLOCK, &resized, &previous)
+		ready: c.int = -1
+		closed := false
+		if !is_resized() {
+			waiting := previous
+			posix.sigdelset(&waiting, posix.Signal(posix.SIGWINCH))
+			readable: posix.fd_set
+			posix.FD_SET(posix.STDIN_FILENO, &readable)
+			ready = posix.pselect(posix.STDIN_FILENO + 1, &readable, nil, nil, nil, &waiting)
+			closed = ready == -1 && posix.errno() == .EBADF
+		}
+		util.rz_signal_sigmask(posix.SIG_SETMASK, &previous, nil)
+		if ready != -1 || closed {
+			return !closed
 		}
 		report_resize(cons)
 	}
-	return true
 }
 
 // Read a byte from the terminal, or from rz_cons_readpush(). Returns -1 on

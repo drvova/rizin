@@ -96,7 +96,10 @@ RZ_API bool rz_core_debug_step_one(RzCore *core, int times) {
 		// sync registers for BSD PT_STEP/PT_CONT
 		rz_debug_reg_sync(core->dbg, RZ_REG_TYPE_GPR, false);
 		ut64 pc = rz_debug_reg_get(core->dbg, "PC");
-		rz_debug_trace_pc(core->dbg, pc);
+		if (!core->dbg->trace->enabled) {
+			// Otherwise rz_debug_step() traces each step
+			rz_debug_trace_pc(core->dbg, pc);
+		}
 		if (!rz_debug_step(core->dbg, times)) {
 			RZ_LOG_ERROR("core: failed to step\n");
 			rz_core_reg_update_flags(core);

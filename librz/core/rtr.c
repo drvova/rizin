@@ -67,9 +67,17 @@ static void http_logf(RzCore *core, const char *fmt, ...) {
 	va_end(ap);
 }
 
+/// \p encoded_cmd is encoded as a part of an URI
+static RZ_OWN char *http_command_uri(RZ_NONNULL const char *host, int port, RZ_NULLABLE const char *encoded_cmd) {
+	char *address = rz_socket_join_address(host, NULL);
+	char *uri = rz_str_newf("http://%s:%d/cmd/%s", rz_str_get(address), port, rz_str_get(encoded_cmd));
+	free(address);
+	return uri;
+}
+
 static RZ_OWN char *rtrcmd(TextLog T, const char *str) {
 	char *cmd = rz_str_uri_encode(str);
-	char *uri = rz_str_newf("http://%s:%d/cmd/%s", T.host, T.port, rz_str_get(cmd));
+	char *uri = http_command_uri(T.host, T.port, cmd);
 	free(cmd);
 	char *res = rz_socket_http_get(uri, NULL, NULL);
 	free(uri);
@@ -194,23 +202,6 @@ static int client_register_size(libgdbr_t *g, const char *name) {
 }
 
 /**
- * Remove the registers which a client does not know. They have a place far behind the other registers,
- * and would shift the numbers of all registers after them.
- */
-static void remove_fake_registers(libgdbr_t *g) {
-	if (!g->registers) {
-		return;
-	}
-	gdb_reg_t *end = g->registers;
-	for (gdb_reg_t *r = g->registers; *r->name; r++) {
-		if (strcmp(r->name, "fake")) {
-			*end++ = *r;
-		}
-	}
-	memset(end, 0, sizeof(*end));
-}
-
-/**
  * Write all registers at their places in the profile of the client
  *
  * \return The count of the digits, -1 if \p buf is too small
@@ -237,6 +228,45 @@ static int write_all_registers(libgdbr_t *g, RzReg *reg, bool big_endian, char *
 	return end;
 }
 
+/**
+ * Select a thread of the program, so that a client is told if it does not exist
+ *
+ * Any thread is accepted if the debugger can not list them.
+ */
+static bool select_thread(RzDebug *dbg, int tid) {
+	RzList *threads = dbg->cur && dbg->cur->threads ? dbg->cur->threads(dbg, dbg->pid) : NULL;
+	if (!threads) {
+		return rz_debug_select(dbg, dbg->pid, tid);
+	}
+	bool found = false;
+	RzListIter *iter;
+	RzDebugPid *thread;
+	rz_list_foreach (threads, iter, thread) {
+		found |= thread->pid == tid;
+	}
+	rz_list_free(threads);
+	return found && rz_debug_select(dbg, dbg->pid, tid);
+}
+
+/**
+ * Run dc, dck, ds or `dsk <signal>`, which is a step that passes the signal
+ */
+static int resume_program(RzCore *core, const char *cmd) {
+	RzDebug *dbg = core->dbg;
+	int ret;
+	if (rz_str_startswith(cmd, "dsk")) {
+		rz_reg_arena_swap(dbg->reg, true);
+		ret = rz_debug_step_kill(dbg, atoi(cmd + 3)) ? 0 : -1;
+	} else {
+		ret = rz_core_cmd(core, cmd, 0);
+	}
+	if (dbg->reason.type == RZ_DEBUG_REASON_EXIT_PID && !rz_debug_is_dead(dbg)) {
+		// The protocol has no stop for a program that is about to exit, only for its end
+		rz_debug_continue(dbg);
+	}
+	return ret;
+}
+
 static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 	char *out_buf, size_t max_len) {
 	int ret;
@@ -254,6 +284,10 @@ static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 	case '?': // Stop reason
 		if (!out_buf) {
 			return -1;
+		}
+		if (rz_debug_is_dead(core->dbg)) {
+			ret = core->dbg->reason.exit_status;
+			return snprintf(out_buf, max_len - 1, "%c%02x", ret < 0 ? 'X' : 'W', ret < 0 ? gdbr_signal_from_host(-ret) : ret);
 		}
 		// Breakpoints, steps and debuggers without signals are reported as SIGTRAP
 		ret = core->dbg->reason.signum > 0 ? gdbr_signal_from_host(core->dbg->reason.signum) : GDBR_SIGNAL_TRAP;
@@ -301,7 +335,7 @@ static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 				case 'r': // dptr -> return current tid as int
 					return core->dbg->tid;
 				case '=': // dpt=<tid>
-					return rz_debug_select(core->dbg, core->dbg->pid, atoi(cmd + 4)) ? 0 : -1;
+					return select_thread(core->dbg, atoi(cmd + 4)) ? 0 : -1;
 				default:
 					return rz_core_cmd(core, cmd, 0);
 				}
@@ -332,14 +366,16 @@ static int rz_core_rtr_gdb_cb(libgdbr_t *g, void *core_ptr, const char *cmd,
 				if (!r || !read_register(core->dbg->reg, r, be, digits)) {
 					return -1;
 				}
-				rz_debug_reg_sync(core->dbg, RZ_REG_TYPE_ANY, true);
-				return 0;
+				return rz_debug_reg_sync(core->dbg, r->arena, true) ? 0 : -1;
 			}
 			// dr - Print all registers
 			if (!g->registers) {
 				return -1;
 			}
 			return write_all_registers(g, core->dbg->reg, be, out_buf, max_len);
+		case 'c': // dc and dck
+		case 's': // ds and dsk
+			return resume_program(core, cmd);
 		default:
 			return rz_core_cmd(core, cmd, 0);
 		}
@@ -427,7 +463,6 @@ static bool rz_core_rtr_gdb_run(RzCore *core, ut32 port, const char *file_path, 
 	int arch = rz_sys_arch_id(rz_config_get(core->config, "asm.arch"));
 	int bits = rz_config_get_i(core->config, "asm.bits");
 	gdbr_set_architecture(g, arch, bits);
-	remove_fake_registers(g);
 	core->gdbserver_up = 1;
 	// created by gdbr_init(), but not needed by a server
 	rz_socket_free(g->sock);
@@ -522,14 +557,18 @@ RZ_API void rz_core_rtr_list(RzCore *core) {
 		if (!rtr_host[i].fd) {
 			continue;
 		}
+		// a colon in the path of a socket has no meaning
+		const bool is_path = rtr_host[i].proto == RTR_PROTOCOL_UNIX;
+		char *host = is_path ? rz_str_dup(rtr_host[i].host) : rz_socket_join_address(rtr_host[i].host, NULL);
 		rz_cons_printf(core->cons, "%d fd:%i %s://%s:%i/%s\n",
-			i, (int)rtr_host[i].fd->fd, rtr_protocol_name(rtr_host[i].proto), rtr_host[i].host,
+			i, (int)rtr_host[i].fd->fd, rtr_protocol_name(rtr_host[i].proto), rz_str_get(host),
 			rtr_host[i].port, rtr_host[i].file);
+		free(host);
 	}
 }
 
 RZ_API void rz_core_rtr_add(RzCore *core, const char *_input) {
-	char *port, input[1024], *file = NULL, *ptr = NULL;
+	char *port, input[1024], *file = NULL;
 	int i, timeout, ret;
 	RzSocket *fd;
 
@@ -564,36 +603,23 @@ RZ_API void rz_core_rtr_add(RzCore *core, const char *_input) {
 	}
 	if (proto == RTR_PROTOCOL_UNIX) {
 		// the rest is the path of the socket
-		ptr = "";
 		port = "";
-	} else if (host) {
-		if (!(ptr = strchr(host, ':'))) {
-			ptr = host;
-			port = "80";
-		} else {
-			*ptr++ = '\0';
-			port = ptr;
-			rz_str_trim(port);
-		}
+		file = "";
 	} else {
-		port = NULL;
-	}
-	file = proto == RTR_PROTOCOL_UNIX ? NULL : strchr(ptr, '/');
-	if (file) {
-		*file = 0;
-		file = (char *)rz_str_trim_head_ro(file + 1);
-	} else if (proto != RTR_PROTOCOL_UNIX) {
-		if (*host == ':' || strstr(host, "://:")) { // listen
-			// it's fine to listen without serving a file
+		file = strchr(host, '/');
+		if (file) {
+			*file = 0;
+			file = (char *)rz_str_trim_head_ro(file + 1);
 		} else {
 			file = "cmd/";
 			RZ_LOG_ERROR("core: Missing '/'\n");
-			// c:wreturn;
 		}
-	}
-
-	if (!file) {
-		file = "";
+		port = rz_socket_split_address(&host);
+		if (port) {
+			rz_str_trim(port);
+		} else {
+			port = "80";
+		}
 	}
 
 	for (i = 0; i < RTR_MAX_HOSTS && rtr_host[i].fd; i++) {
@@ -611,7 +637,9 @@ RZ_API void rz_core_rtr_add(RzCore *core, const char *_input) {
 	switch (proto) {
 	case RTR_PROTOCOL_HTTP: {
 		int len;
-		char *uri = rz_str_newf("http://%s:%s/%s", host, port, file);
+		char *address = rz_socket_join_address(host, port);
+		char *uri = rz_str_newf("http://%s/%s", rz_str_get(address), file);
+		free(address);
 		char *str = rz_socket_http_get(uri, NULL, &len);
 		free(uri);
 		if (!str) {
@@ -746,7 +774,7 @@ RZ_API void rz_core_rtr_cmd(RzCore *core, const char *input) {
 		}
 		int len;
 		char *encoded = rz_str_uri_encode(cmd);
-		char *uri = rz_str_newf("http://%s:%d/cmd/%s", rh->host, rh->port, rz_str_get(encoded));
+		char *uri = http_command_uri(rh->host, rh->port, encoded);
 		free(encoded);
 		char *str = rz_socket_http_get(uri, NULL, &len);
 		if (!str) {

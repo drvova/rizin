@@ -146,14 +146,17 @@ Debug_Frame :: struct {
 
 // Mirrors RzDebugReason.
 Debug_Reason :: struct {
-	type:       Reason_Type,
-	tid:        c.int,
-	signum:     c.int,
-	bp_addr:    u64,
-	timestamp:  u64,
-	addr:       u64,
-	ptr:        u64,
-	sig_source: Signal_Source,
+	type:        Reason_Type,
+	tid:         c.int,
+	signum:      c.int,
+	// Status of a program that has exited, or the negative number of the signal
+	// that terminated it. 0 if the plugin does not tell it.
+	exit_status: c.int,
+	bp_addr:     u64,
+	timestamp:   u64,
+	addr:        u64,
+	ptr:         u64,
+	sig_source:  Signal_Source,
 }
 
 // Mirrors RzDebugMap. It owns both strings.
@@ -310,6 +313,9 @@ Debug :: struct {
 	steps:                   c.int,
 	reason:                  Debug_Reason,
 	recoil_mode:             Recoil_Mode,
+	// Signal for the program with the next step, see rz_debug_step_kill(). A
+	// plugin that has passed it sets this to 0.
+	step_signum:             c.int,
 	stopaddr:                u64,
 	trace:                   ^Debug_Trace,
 	tracenodes:              ^util.HtUP,
@@ -872,6 +878,7 @@ when size_of(rawptr) == 8 {
 	#assert(size_of(Event_Process_Finished) == 4)
 	#assert(offset_of(Debug_Frame, bp) == 24)
 	#assert(size_of(Debug_Frame) == 32)
+	#assert(offset_of(Debug_Reason, exit_status) == 12)
 	#assert(offset_of(Debug_Reason, addr) == 32)
 	#assert(offset_of(Debug_Reason, sig_source) == 48)
 	#assert(size_of(Debug_Reason) == 56)
@@ -909,6 +916,7 @@ when size_of(rawptr) == 8 {
 	#assert(offset_of(Debug, btdepth) == 64)
 	#assert(offset_of(Debug, trace_aftersyscall) == 88)
 	#assert(offset_of(Debug, consbreak) == 120)
+	#assert(offset_of(Debug, step_signum) == 188)
 	#assert(offset_of(Debug, trace) == 200)
 	#assert(offset_of(Debug, snap_path) == 248)
 	#assert(offset_of(Debug, plugins) == 576 - WITHOUT_PTRACE)

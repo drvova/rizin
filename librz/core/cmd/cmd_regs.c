@@ -131,7 +131,7 @@ static bool assign_reg_sync(RzCore *core, RzReg *reg, RzCmdRegSync sync_cb, RzRe
 }
 
 /**
- * Register assignment like reg=0x42
+ * Register assignment like reg=0x42. Errors are reported to the user.
  *
  * \param core The RzCore instance
  * \param reg The RzReg instance
@@ -144,6 +144,7 @@ RZ_API bool rz_core_reg_assign_sync(RZ_NONNULL RzCore *core, RZ_NONNULL RzReg *r
 	rz_return_val_if_fail(core && reg && name, false);
 	RzRegItem *ri = rz_reg_get(reg, name, RZ_REG_TYPE_ANY);
 	if (!ri) {
+		print_reg_not_found(name);
 		return false;
 	}
 	bool failed;
@@ -153,7 +154,7 @@ RZ_API bool rz_core_reg_assign_sync(RZ_NONNULL RzCore *core, RZ_NONNULL RzReg *r
 	}
 	rz_reg_set_value(reg, ri, val);
 	SYNC_WRITE(ri->type, failed);
-	return true;
+	return !failed;
 }
 
 /**
