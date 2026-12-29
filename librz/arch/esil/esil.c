@@ -51,9 +51,27 @@ static bool isnum(RzAnalysisEsil *esil, const char *str, ut64 *num) {
 	return false;
 }
 
+/**
+ * \brief Check if \p str is a packed register of 128 bits, e.g. xmm0
+ *
+ * Its halves are registers too, with an `l` and an `h` behind the name. They carry its value, because the
+ * callbacks and the trace only know values of 64 bits.
+ */
 static bool ispackedreg(RzAnalysisEsil *esil, const char *str) {
 	RzRegItem *ri = rz_reg_get(EANALYSIS(esil)->reg, str, -1);
-	return ri ? ri->packed_size > 0 : false;
+	return ri && ri->packed_size > 0 && ri->size == 128;
+}
+
+static bool read_packed_reg(RzAnalysisEsil *esil, const char *name, ut64 *low, ut64 *high) {
+	char half[32];
+	return rz_analysis_esil_reg_read(esil, rz_strf(half, "%sl", name), low, NULL) &&
+		rz_analysis_esil_reg_read(esil, rz_strf(half, "%sh", name), high, NULL);
+}
+
+static bool write_packed_reg(RzAnalysisEsil *esil, const char *name, ut64 low, ut64 high) {
+	char half[32];
+	return rz_analysis_esil_reg_write(esil, rz_strf(half, "%sl", name), low) &&
+		rz_analysis_esil_reg_write(esil, rz_strf(half, "%sh", name), high);
 }
 
 static bool isregornum(RzAnalysisEsil *esil, const char *str, ut64 *num) {
@@ -764,6 +782,30 @@ static bool esil_weak_eq(RzAnalysisEsil *esil) {
 	return false;
 }
 
+/**
+ * \brief Get the 128 bit value whose last element \p src was popped from the stack
+ *
+ * The value is either a register, or a pair of numbers with the upper half on the top, as `[16]` pushes it.
+ * A register which is not packed and a number without another element below are zero extended.
+ */
+static bool get_packed_value(RzAnalysisEsil *esil, const char *src, ut64 *low, ut64 *high) {
+	if (ispackedreg(esil, src)) {
+		return read_packed_reg(esil, src, low, high);
+	}
+	*high = 0;
+	if (!rz_analysis_esil_get_parm(esil, src, low)) {
+		return false;
+	}
+	if (rz_analysis_esil_get_parm_type(esil, src) == RZ_ANALYSIS_ESIL_PARM_REG || esil->stackptr < 1) {
+		return true;
+	}
+	*high = *low;
+	char *below = rz_analysis_esil_pop(esil);
+	bool ret = rz_analysis_esil_get_parm(esil, below, low);
+	free(below);
+	return ret;
+}
+
 static bool esil_eq(RzAnalysisEsil *esil) {
 	bool ret = false;
 	ut64 num, num2;
@@ -776,13 +818,8 @@ static bool esil_eq(RzAnalysisEsil *esil) {
 		return false;
 	}
 	if (ispackedreg(esil, dst)) {
-		char *src2 = rz_analysis_esil_pop(esil);
-		char *newreg = rz_str_newf("%sl", dst);
-		if (rz_analysis_esil_get_parm(esil, src2, &num2)) {
-			ret = rz_analysis_esil_reg_write(esil, newreg, num2);
-		}
-		free(newreg);
-		free(src2);
+		ut64 low, high;
+		ret = get_packed_value(esil, src, &low, &high) && write_packed_reg(esil, dst, low, high);
 		goto beach;
 	}
 
@@ -1696,9 +1733,22 @@ static ut64 read_number(const ut8 *buf, bool big_endian, int bytes) {
 }
 
 /* POKE */
+static bool poke_packed(RzAnalysisEsil *esil, const char *src, const char *dst) {
+	ut64 low, high, addr;
+	if (!rz_analysis_esil_get_parm(esil, dst, &addr) || !get_packed_value(esil, src, &low, &high)) {
+		return false;
+	}
+	const bool big_endian = EANALYSIS(esil)->big_endian;
+	ut8 b[2 * sizeof(ut64)];
+	rz_write_ble64(b, big_endian ? high : low, big_endian);
+	rz_write_ble64(b + sizeof(ut64), big_endian ? low : high, big_endian);
+	rz_analysis_esil_mem_write(esil, addr, b, sizeof(b));
+	return true;
+}
+
 static bool esil_poke_n(RzAnalysisEsil *esil, int bits) {
 	ut64 bitmask = genmask(bits - 1);
-	ut64 num, num2, addr;
+	ut64 num, addr;
 	ut8 b[8] = { 0 };
 	ut64 n;
 	char *dst = rz_analysis_esil_pop(esil);
@@ -1710,22 +1760,10 @@ static bool esil_poke_n(RzAnalysisEsil *esil, int bits) {
 		return false;
 	}
 	bool ret = false;
-	char *src2 = NULL;
-	if (src && rz_analysis_esil_get_parm(esil, src, &num)) {
+	if (bits == 128) {
+		ret = src && dst && poke_packed(esil, src, dst);
+	} else if (src && rz_analysis_esil_get_parm(esil, src, &num)) {
 		if (dst && rz_analysis_esil_get_parm(esil, dst, &addr)) {
-			if (bits == 128) {
-				src2 = rz_analysis_esil_pop(esil);
-				if (src2 && rz_analysis_esil_get_parm(esil, src2, &num2)) {
-					rz_write_ble(b, num, EANALYSIS(esil)->big_endian, 64);
-					rz_analysis_esil_mem_write(esil, addr, b, bytes);
-					rz_write_ble(b, num2, EANALYSIS(esil)->big_endian, 64);
-					rz_analysis_esil_mem_write(esil, addr + 8, b, bytes);
-					ret = true;
-					goto out;
-				}
-				ret = false;
-				goto out;
-			}
 			// this is a internal peek performed before a poke
 			// we disable hooks to avoid run hooks on internal peeks
 			void *oldhook = (void *)esil->cb.hook_mem_read;
@@ -1742,8 +1780,6 @@ static bool esil_poke_n(RzAnalysisEsil *esil, int bits) {
 			ret = true;
 		}
 	}
-out:
-	free(src2);
 	free(src);
 	free(dst);
 	return ret;
@@ -1840,12 +1876,11 @@ static bool esil_peek_n(RzAnalysisEsil *esil, int bits) {
 		if (bits == 128) {
 			ut8 a[sizeof(ut64) * 2] = { 0 };
 			rz_analysis_esil_mem_read(esil, addr, a, bytes);
-			ut64 b = rz_read_ble64(a, EANALYSIS(esil)->big_endian);
-			ut64 c = rz_read_ble64(a + 8, EANALYSIS(esil)->big_endian);
-			rz_strf(res, "0x%" PFMT64x, b);
-			rz_analysis_esil_push(esil, res);
-			rz_strf(res, "0x%" PFMT64x, c);
-			rz_analysis_esil_push(esil, res);
+			const bool big_endian = EANALYSIS(esil)->big_endian;
+			ut64 low = rz_read_ble64(a + (big_endian ? sizeof(ut64) : 0), big_endian);
+			ut64 high = rz_read_ble64(a + (big_endian ? 0 : sizeof(ut64)), big_endian);
+			rz_analysis_esil_pushnum(esil, low);
+			rz_analysis_esil_pushnum(esil, high);
 			free(dst);
 			return true;
 		}

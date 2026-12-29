@@ -332,6 +332,7 @@ disassemble_gadget :: proc "contextless" (
 		}
 		asm_op: arch.Asm_Op
 		defer arch.rz_asm_op_fini(&asm_op)
+		seek_assembler(core, addr)
 		if arch.rz_asm_disassemble(core.rasm, &asm_op, raw_data(data), c.int(len(data))) < 0 {
 			return nil
 		}
@@ -467,6 +468,8 @@ search_at :: proc "contextless" (search: ^Gadget_Search, offset: int, end: Gadge
 	core := search.core
 	old_pc := arch.rz_asm_get_pc(core.rasm)
 	defer arch.rz_asm_set_pc(core.rasm, old_pc)
+	addr := search.from + u64(offset)
+	seek_assembler(core, addr)
 	op: arch.Asm_Op
 	data := search.data[offset:]
 	size := arch.rz_asm_disassemble(core.rasm, &op, raw_data(data), c.int(len(data)))
@@ -474,8 +477,6 @@ search_at :: proc "contextless" (search: ^Gadget_Search, offset: int, end: Gadge
 	if size == 0 {
 		return false
 	}
-	addr := search.from + u64(offset)
-	arch.rz_asm_set_pc(core.rasm, addr)
 	hitlist := find_gadget(search, offset, end)
 	if hitlist == nil {
 		return false

@@ -3515,52 +3515,73 @@ RZ_API bool rz_platform_index_add_flags_comments(RzCore *core) {
 	return true;
 }
 
+/** \brief Get the flag with the \p name, as flags spell it */
+static RzFlagItem *flag_with_name(RzFlag *flags, const char *name) {
+	char *filtered = rz_str_dup(name);
+	if (!filtered) {
+		return NULL;
+	}
+	rz_str_trim(filtered);
+	rz_name_filter(filtered, 0, true);
+	RzFlagItem *flag = rz_flag_get(flags, filtered);
+	free(filtered);
+	return flag;
+}
+
 /**
  * \brief Rename the function which starts at \p addr and its flag
  *
  * The function gets the name `fcn.<addr>` if \p _name is the name of a register.
  *
- * \return false if there is no function at \p addr, or if another function has the name.
- *         The function and the flags are unchanged then.
+ * \return false if there is no function at \p addr, or if another function or a flag at another
+ *         address has the name. The function and the flags are unchanged then.
  */
 /* TODO: move into rz_analysis_function_rename (); */
 RZ_API bool rz_core_analysis_function_rename(RzCore *core, ut64 addr, const char *_name) {
 	rz_return_val_if_fail(core && _name, false);
-	_name = rz_str_trim_head_ro(_name);
-	RzAnalysisCallbacks *acb = rz_analysis_get_callbacks(core->analysis);
-	char *name = getFunctionNamePrefix(core, addr, _name);
-	// RzAnalysisFunction *fcn = rz_analysis_get_fcn_in (core->analysis, addr, RZ_ANALYSIS_FCN_TYPE_ANY);
 	RzAnalysisFunction *fcn = rz_analysis_get_function_at(core->analysis, addr);
-	if (fcn) {
-		RzFlagItem *flag = rz_flag_get(core->flags, fcn->name);
-		if (!rz_analysis_function_rename(fcn, name)) {
-			RZ_LOG_ERROR("core: cannot rename the function at 0x%08" PFMT64x ", another one has the name '%s'\n", addr, name);
-			free(name);
-			return false;
-		}
-		if (flag && flag->space && strcmp(flag->space->name, RZ_FLAGS_FS_FUNCTIONS) == 0) {
-			// Only flags in the functions fs should be renamed, e.g. we don't want to rename symbol flags.
-			if (!rz_flag_rename(core->flags, flag, name)) {
-				// If the rename failed, it may be because there is already a flag with the target name
-				if (rz_flag_get(core->flags, name)) {
-					// If that is the case, just unset the old one to not leak it (e.g. leaving behind fcn.<offset>)
-					rz_flag_unset(core->flags, flag);
-				}
-			}
-		} else {
-			// No flag or not specific to the function, create a new one.
-			rz_flag_space_push(core->flags, RZ_FLAGS_FS_FUNCTIONS);
-			rz_flag_set(core->flags, name, fcn->addr, rz_analysis_function_size_from_entry(fcn));
-			rz_flag_space_pop(core->flags);
-		}
-		if (acb->on_fcn_rename) {
-			acb->on_fcn_rename(core->analysis, core, fcn, name);
-		}
+	if (!fcn) {
+		return false;
+	}
+	char *name = getFunctionNamePrefix(core, addr, rz_str_trim_head_ro(_name));
+	const RzAnalysisFunction *other = rz_analysis_get_function_byname(core->analysis, name);
+	if (other && other != fcn) {
+		RZ_LOG_ERROR("core: cannot rename the function at 0x%08" PFMT64x ", another one has the name '%s'\n", addr, name);
 		free(name);
-		return true;
+		return false;
+	}
+	RzFlagItem *existing = flag_with_name(core->flags, name);
+	if (existing && existing->offset != addr) {
+		RZ_LOG_ERROR("core: cannot rename the function at 0x%08" PFMT64x ", the flag '%s' is at 0x%08" PFMT64x "\n",
+			addr, existing->name, existing->offset);
+		free(name);
+		return false;
+	}
+	RzFlagItem *flag = flag_with_name(core->flags, fcn->name);
+	if (!rz_analysis_function_rename(fcn, name)) {
+		free(name);
+		return false;
+	}
+	if (flag && flag->offset == addr && flag->space && !strcmp(flag->space->name, RZ_FLAGS_FS_FUNCTIONS)) {
+		// Only flags in the functions fs should be renamed, e.g. we don't want to rename symbol flags.
+		if (existing && existing != flag) {
+			// The address has a flag with the new name, do not leave behind fcn.<offset>
+			rz_flag_unset(core->flags, flag);
+		} else {
+			rz_flag_rename(core->flags, flag, name);
+		}
+	} else {
+		// No flag or not specific to the function, create a new one.
+		rz_flag_space_push(core->flags, RZ_FLAGS_FS_FUNCTIONS);
+		rz_flag_set(core->flags, name, fcn->addr, rz_analysis_function_size_from_entry(fcn));
+		rz_flag_space_pop(core->flags);
+	}
+	RzAnalysisCallbacks *acb = rz_analysis_get_callbacks(core->analysis);
+	if (acb->on_fcn_rename) {
+		acb->on_fcn_rename(core->analysis, core, fcn, name);
 	}
 	free(name);
-	return false;
+	return true;
 }
 
 RZ_API bool rz_core_analysis_function_add(RzCore *core, const char *name, ut64 addr, bool analyze_recursively) {
@@ -4337,12 +4358,45 @@ static bool is_part_of_address(const RzAnalysisOp *op) {
 	return strstr(op->mnemonic, "immext(");
 }
 
-/** \brief Check if the number in the instruction \p op can not be an address, because the file is loaded anywhere. */
-static bool is_number_in_pie(RzCore *core, RzBinObject *bo, const RzAnalysisOp *op) {
+/// IMAGE_REL_BASED_ABSOLUTE
+#define PE_RELOC_PADDING 0
+
+/**
+ * \brief Check if the file has a relocation for each address in the code, because it can be loaded anywhere
+ *
+ * The relocations of a PE file are complete if it has any, also without ASLR. In Mach-O files the code of
+ * position independent executables and of 64 bit libraries has no absolute addresses.
+ */
+static bool has_relocs_of_addresses(RzBinObject *bo, const RzBinInfo *info) {
+	if (!info || !info->rclass) {
+		return false;
+	}
+	if (rz_str_startswith(info->rclass, "elf")) {
+		return info->has_pie;
+	}
+	if (!strcmp(info->rclass, "mach0")) {
+		return info->has_pie || (info->bits == 64 && info->type && rz_str_startswith(info->type, "Dynamically bound"));
+	}
+	if (strcmp(info->rclass, "pe") || !bo->relocs) {
+		return false;
+	}
+	for (size_t i = 0; i < bo->relocs->relocs_count; i++) {
+		if (bo->relocs->relocs[i]->type != PE_RELOC_PADDING) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/** \brief Check if the number in the instruction \p op can not be an address, because it is not relocated */
+static bool is_unrelocated_number(RzCore *core, RzBinObject *bo, const RzAnalysisOp *op) {
 	const RzBinInfo *info = bo ? rz_bin_object_get_info(bo) : NULL;
-	// PE files have relocations for such addresses
-	return info && info->has_pie && info->rclass && rz_str_startswith(info->rclass, "elf") &&
-		!rz_core_getreloc(core, op->addr, op->size);
+	if (!has_relocs_of_addresses(bo, info)) {
+		return false;
+	}
+	// The addresses of the relocations in a PE file are relative to its base
+	const ut64 base = strcmp(info->rclass, "pe") ? 0 : rz_bin_get_baddr(core->bin);
+	return !rz_core_getreloc(core, op->addr - base, op->size);
 }
 
 /** \brief Find out how \p xref uses its target. \p bo is NULL for a file without sections. */
@@ -4389,7 +4443,7 @@ static DataRefUse data_ref_use(RzCore *core, RzBinObject *bo, const RzAnalysisXR
 		case RZ_ANALYSIS_OP_TYPE_MOV:
 		case RZ_ANALYSIS_OP_TYPE_PUSH:
 		case RZ_ANALYSIS_OP_TYPE_UPUSH:
-			use = is_number && is_number_in_pie(core, bo, op) ? DATA_REF_NUMBER : DATA_REF_ADDRESS;
+			use = is_number && is_unrelocated_number(core, bo, op) ? DATA_REF_NUMBER : DATA_REF_ADDRESS;
 			break;
 		default:
 			break;

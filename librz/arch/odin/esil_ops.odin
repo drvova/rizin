@@ -555,16 +555,51 @@ assign_weak :: proc "c" (esil: ^Esil) -> c.bool {
 	return true
 }
 
-// Assigns the element below the source to the lower half of a packed register, and
-// ignores the source.
+// A packed register of 128 bits, e.g. xmm0. Its halves are registers too, with an `l`
+// and an `h` behind the name. They carry its value, because the callbacks and the
+// trace only know values of 64 bits.
 @(private = "file")
-assign_lower_half :: proc "contextless" (esil: ^Esil, name: cstring) -> bool {
-	lower := rz_analysis_esil_pop(esil)
-	defer util.free(rawptr(lower))
-	lower_name := util.rz_str_newf("%sl", name)
-	defer util.free(rawptr(lower_name))
-	number := esil_operand(esil, lower) or_return
-	return rz_analysis_esil_reg_write(esil, lower_name, number) != 0
+is_packed_register :: proc "contextless" (esil: ^Esil, name: cstring) -> bool {
+	item := regs.rz_reg_get(esil_analysis(esil).reg, name, -1)
+	return item != nil && item.packed_size > 0 && item.size == 128
+}
+
+@(private = "file")
+half_name :: proc "contextless" (buffer: ^[32]c.char, name: cstring, half: cstring) -> cstring {
+	util.snprintf(raw_data(buffer[:]), len(buffer), "%s%s", name, half)
+	return cstring(raw_data(buffer[:]))
+}
+
+// The 128 bit value whose last element was popped from the stack. It is either a
+// register, or a pair of numbers with the upper half on the top, as `[16]` pushes
+// it. A register which is not packed and a number without another element below are
+// zero extended.
+esil_packed_operand :: proc "contextless" (esil: ^Esil, top: cstring) -> (low, high: u64, ok: bool) {
+	if is_packed_register(esil, top) {
+		buffer: [32]c.char
+		if rz_analysis_esil_reg_read(esil, half_name(&buffer, top, "l"), &low, nil) == 0 {
+			return
+		}
+		ok = rz_analysis_esil_reg_read(esil, half_name(&buffer, top, "h"), &high, nil) != 0
+		return
+	}
+	low = esil_operand(esil, top) or_return
+	if rz_analysis_esil_get_parm_type(esil, top) == ESIL_PARM_REG || esil.stackptr < 1 {
+		return low, 0, true
+	}
+	high = low
+	low = esil_pop_operand(esil) or_return
+	return low, high, true
+}
+
+@(private = "file")
+assign_packed :: proc "contextless" (esil: ^Esil, name, source: cstring) -> bool {
+	low, high := esil_packed_operand(esil, source) or_return
+	buffer: [32]c.char
+	return(
+		rz_analysis_esil_reg_write(esil, half_name(&buffer, name, "l"), low) != 0 &&
+		rz_analysis_esil_reg_write(esil, half_name(&buffer, name, "h"), high) != 0
+	)
 }
 
 @(private = "file")
@@ -585,9 +620,8 @@ assign :: proc "c" (esil: ^Esil) -> c.bool {
 		}
 		return false
 	}
-	item := regs.rz_reg_get(esil_analysis(esil).reg, operands.target, -1)
-	if item != nil && item.packed_size > 0 {
-		return c.bool(assign_lower_half(esil, operands.target))
+	if is_packed_register(esil, operands.target) {
+		return c.bool(assign_packed(esil, operands.target, operands.source))
 	}
 	old: u64
 	if rz_analysis_esil_reg_read_nocallback(esil, operands.target, &old, nil) == 0 {

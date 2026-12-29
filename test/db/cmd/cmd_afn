@@ -139,3 +139,62 @@ EXPECT_ERR=<<EOF
 ERROR: core: cannot rename the function at 0x00000020, another one has the name 'foo'
 EOF
 RUN
+
+NAME=afn with the name of a flag at another address
+FILE=malloc://64
+CMDS=<<EOF
+e asm.arch=x86
+e asm.bits=64
+wx c3 @ 0x10
+wx c3 @ 0x20
+af @ 0x10
+f bar @ 0x28
+f bar_baz @ 0x30
+afn bar @ 0x10
+afn "bar baz" @ 0x10
+afl
+fl
+echo --
+# the flag of the function is not in the space of functions
+f- @ 0x10
+f sym.foo @ 0x10
+afn bar @ 0x10
+afl
+fl
+echo --
+# the flag with the old name is at another address
+af @ 0x20
+f- @ 0x20
+fs functions
+f fcn.00000020 @ 0x38
+fs *
+afn qux @ 0x20
+afl
+fl
+EOF
+EXPECT=<<EOF
+0x00000010    1 1            fcn.00000010
+0x00000010 1 fcn.00000010
+0x00000028 1 bar
+0x00000030 1 bar_baz
+--
+0x00000010    1 1            fcn.00000010
+0x00000010 1 sym.foo
+0x00000028 1 bar
+0x00000030 1 bar_baz
+--
+0x00000010    1 1            fcn.00000010
+0x00000020    1 1            qux
+0x00000010 1 sym.foo
+0x00000010 1 fcn.00000010
+0x00000020 1 qux
+0x00000028 1 bar
+0x00000030 1 bar_baz
+0x00000038 1 fcn.00000020
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: cannot rename the function at 0x00000010, the flag 'bar' is at 0x00000028
+ERROR: core: cannot rename the function at 0x00000010, the flag 'bar_baz' is at 0x00000030
+ERROR: core: cannot rename the function at 0x00000010, the flag 'bar' is at 0x00000028
+EOF
+RUN

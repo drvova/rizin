@@ -26,6 +26,9 @@ CLASS_DATA_WORD :: 4
 CLASS_DATA_MASK_32 :: 0xfffffffc
 @(private = "file")
 CLASS_DATA_MASK_64 :: 0x00007ffffffffff8
+// category_t: name, cls, instanceMethods, classMethods
+@(private = "file", rodata)
+category_method_words := [2]u64{2, 3}
 // class_ro_t: three numbers, one more for the alignment of 64 bit pointers, ivarLayout, name, baseMethods
 @(private = "file")
 CLASS_BASE_METHODS_OFFSET_32 :: 0x14
@@ -67,6 +70,7 @@ Method :: struct {
 @(private = "file")
 Objc_Sections :: struct {
 	selrefs, msgrefs, constants, data, method_types, method_lists: ^binary.Bin_Section,
+	classes, non_lazy_classes, categories, non_lazy_categories:    ^binary.Bin_Section,
 }
 
 @(private = "file")
@@ -77,6 +81,8 @@ Objc_References :: struct {
 	word_size:      u64,
 	// Address => ^util.Vector of u64, the addresses of pointers to it
 	pointers_to:    ^util.HtUP,
+	// Of Method: the methods of all classes and categories
+	methods:        util.Vector,
 }
 
 @(private = "file")
@@ -350,16 +356,49 @@ find_sections :: proc "contextless" (sections: ^util.Pointer_Vector) -> (found: 
 			found.method_types = section
 		case name_has(section, "__objc_methlist"):
 			found.method_lists = section
+		case name_has(section, "__objc_classlist"):
+			found.classes = section
+		case name_has(section, "__objc_nlclslist"):
+			found.non_lazy_classes = section
+		case name_has(section, "__objc_catlist"):
+			found.categories = section
+		case name_has(section, "__objc_nlcatlist"):
+			found.non_lazy_categories = section
 		}
 	}
-	return found, found.constants != nil && found.selrefs != nil && found.data != nil
+	has_methods := found.data != nil || found.classes != nil || found.categories != nil
+	return found, found.constants != nil && found.selrefs != nil && has_methods
 }
 
-// Adds references from the users of the selectors of the methods to their code.
-// Returns false if the class has no readable methods and the search has to end.
+// Collects the methods of a list. The set has the addresses of the classes, categories and methods
+// which were read. Each method counts once, damaged classes can share their lists.
 @(private = "file")
-add_method_references :: proc "contextless" (references: ^Objc_References, class: u64, total: ^c.size_t) -> bool {
-	core := references.core
+collect_method_list :: proc "contextless" (references: ^Objc_References, addr: u64, visited: ^util.Integer_Set) {
+	if !is_valid_pointer(addr) {
+		return
+	}
+	list, list_ok := read_method_list(references, addr)
+	if !list_ok {
+		return
+	}
+	for at := list.first;
+	    at < list.end && !util.rz_interrupt_is_breaked(references.core.intr);
+	    at += list.entry_size {
+		if util.rz_set_u_contains(visited, at) {
+			continue
+		}
+		method, method_ok := read_method(references, at, list.is_relative)
+		if !method_ok {
+			break
+		}
+		util.rz_set_u_add(visited, at)
+		util.rz_vector_push(&references.methods, &method)
+	}
+}
+
+// Collects the methods of a class. Returns false if it cannot be read.
+@(private = "file")
+collect_class :: proc "contextless" (references: ^Objc_References, class: u64, visited: ^util.Integer_Set) -> bool {
 	is_32_bit := references.word_size == 4
 	info := read_pointer(references, class + CLASS_DATA_WORD * references.word_size) or_return
 	if !is_valid_pointer(info) {
@@ -370,33 +409,105 @@ add_method_references :: proc "contextless" (references: ^Objc_References, class
 		references,
 		info + (CLASS_BASE_METHODS_OFFSET_32 if is_32_bit else CLASS_BASE_METHODS_OFFSET_64),
 	) or_return
-	if !is_valid_pointer(methods) {
-		return true
+	collect_method_list(references, methods, visited)
+	return true
+}
+
+// Collects the methods of the classes in a list of pointers and of their metaclasses, or of the
+// categories.
+@(private = "file")
+collect_listed :: proc "contextless" (
+	references: ^Objc_References,
+	list: ^binary.Bin_Section,
+	visited: ^util.Integer_Set,
+	are_categories: bool,
+) {
+	if list == nil {
+		return
 	}
-	list, list_ok := read_method_list(references, methods)
-	if !list_ok {
-		return true
+	word_size := references.word_size
+	for offset: u64;
+	    offset + word_size <= list.vsize && !util.rz_interrupt_is_breaked(references.core.intr);
+	    offset += word_size {
+		element, ok := read_pointer(references, list.vaddr + offset)
+		if !ok {
+			break
+		}
+		if !is_valid_pointer(element) || util.rz_set_u_contains(visited, element) {
+			continue
+		}
+		util.rz_set_u_add(visited, element)
+		if are_categories {
+			for word in category_method_words {
+				if methods, is_read := read_pointer(references, element + word * word_size); is_read {
+					collect_method_list(references, methods, visited)
+				}
+			}
+			continue
+		}
+		collect_class(references, element, visited)
+		if metaclass, is_read := read_pointer(references, element); is_read && is_valid_pointer(metaclass) {
+			collect_class(references, metaclass, visited)
+		}
 	}
-	for addr := list.first; addr < list.end; addr += list.entry_size {
+}
+
+// Collects the methods of all classes and categories. The lists have every class, wherever it is
+// and whatever its size is: Swift classes are longer. Without the list of classes, __objc_data is
+// taken for an array of classes and metaclasses.
+@(private = "file")
+collect_methods :: proc "contextless" (references: ^Objc_References) {
+	visited := util.rz_set_u_new()
+	if visited == nil {
+		return
+	}
+	defer util.rz_set_u_free(visited)
+	if references.classes != nil {
+		collect_listed(references, references.classes, visited, false)
+		collect_listed(references, references.non_lazy_classes, visited, false)
+	} else if references.data != nil {
+		for offset: u64; offset < references.data.vsize; offset += CLASS_WORDS * references.word_size {
+			if util.rz_interrupt_is_breaked(references.core.intr) ||
+			   !collect_class(references, references.data.vaddr + offset, visited) {
+				break
+			}
+		}
+	}
+	collect_listed(references, references.categories, visited, true)
+	collect_listed(references, references.non_lazy_categories, visited, true)
+}
+
+// Adds references from the users of the selectors of the methods to their code. Returns the number
+// of references.
+@(private = "file")
+add_method_references :: proc "contextless" (references: ^Objc_References) -> (total: c.size_t) {
+	counts := util.ht_uu_new()
+	if counts == nil {
+		return 0
+	}
+	defer util.ht_uu_free(counts)
+	methods := vector_elements(&references.methods, Method)
+	for method in methods {
+		util.ht_uu_update(counts, method.name, util.ht_uu_find(counts, method.name, nil) + 1)
+	}
+	core := references.core
+	for method in methods {
 		if util.rz_interrupt_is_breaked(core.intr) {
 			break
 		}
-		method, method_ok := read_method(references, addr, list.is_relative)
-		if !method_ok {
-			break
-		}
 		selector, found := selector_reference(references, method.name)
-		if !found {
+		// The class is unknown at a call if more than one has a method with the name
+		if !found || util.ht_uu_find(counts, method.name, nil) > 1 {
 			continue
 		}
 		users := arch.rz_analysis_xrefs_get_to(core.analysis, selector)
 		for node := first_node(users); node != nil; node = node.next {
 			arch.rz_analysis_xrefs_set(core.analysis, (^arch.Xref)(node.val).from, method.implementation, .Code)
-			total^ += 1
+			total += 1
 		}
 		util.rz_list_free(users)
 	}
-	return true
+	return total
 }
 
 // The size of a pointer, which is not the one of the registers for arm64_32.
@@ -437,23 +548,20 @@ find_objc_references :: proc "contextless" (core: ^Core) -> bool {
 
 	TEXT :: cstring("Parsing metadata in ObjC to find hidden xrefs")
 	rz_core_notify_begin(core, "%s", TEXT)
-	total_references: c.size_t
-	for offset: u64; offset < sections.data.vsize; offset += CLASS_WORDS * references.word_size {
-		if util.rz_interrupt_is_breaked(core.intr) ||
-		   !add_method_references(&references, sections.data.vaddr + offset, &total_references) {
-			break
-		}
-	}
+	util.rz_vector_init(&references.methods, size_of(Method), nil, nil)
+	defer util.rz_vector_fini(&references.methods)
+	collect_methods(&references)
+	total := add_method_references(&references)
 	rz_core_notify_done(core, "%s", TEXT)
 
-	rz_core_notify_begin(core, "Found %zu objc xrefs...", total_references)
+	rz_core_notify_begin(core, "Found %zu objc xrefs...", total)
 	total_words: c.size_t
 	end := sections.selrefs.vaddr + sections.selrefs.vsize
 	for addr := sections.selrefs.vaddr; addr < end; addr += references.word_size {
 		arch.rz_meta_set(core.analysis, .Data, addr, references.word_size, nil)
 		total_words += 1
 	}
-	rz_core_notify_done(core, "Found %zu objc xrefs in %zu dwords.", total_references, total_words)
+	rz_core_notify_done(core, "Found %zu objc xrefs in %zu dwords.", total, total_words)
 	return true
 }
 

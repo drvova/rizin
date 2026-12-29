@@ -151,7 +151,7 @@ static void append_constant(RzStrBuf *sb, const pyc_object *object);
  * \brief Returns the text of the name at \p index, NULL if there is none
  */
 static const char *get_name(const pyc_object *names, ut32 index) {
-	const pyc_object *name = rz_list_get_n(names->data, index);
+	const pyc_object *name = rz_pvector_at(names->data, index);
 	return name ? name->data : NULL;
 }
 
@@ -161,7 +161,7 @@ static const char *get_name(const pyc_object *names, ut32 index) {
  * This is the index of local, cell and free variables since Python 3.11.
  */
 static const char *get_localsplus_name(const pyc_code_object *cobj, ut32 index) {
-	const pyc_object *name = rz_list_get_n(cobj->localsplusnames->data, index);
+	const pyc_object *name = rz_pvector_at(cobj->localsplusnames->data, index);
 	switch (name ? name->type : TYPE_UNKNOWN) {
 	case TYPE_ASCII:
 	case TYPE_INTERNED:
@@ -185,7 +185,7 @@ static const char *get_cell_name(const pyc_code_object *cobj, ut32 index) {
 	if (cobj->localsplusnames) {
 		return get_localsplus_name(cobj, index);
 	}
-	const ut32 cells = rz_list_length(cobj->cellvars->data);
+	const size_t cells = rz_pvector_len(cobj->cellvars->data);
 	return index < cells ? get_name(cobj->cellvars, index) : get_name(cobj->freevars, index - cells);
 }
 
@@ -202,7 +202,7 @@ static const char *parse_arg(const pyc_opcode_object *op, ut32 oparg, const pyc_
 		}
 
 	if (op->type & HASCONST) {
-		t = (pyc_object *)rz_list_get_n(cobj->consts->data, oparg);
+		t = rz_pvector_at(cobj->consts->data, oparg);
 		if (t == NULL) {
 			return NULL;
 		}
@@ -246,17 +246,16 @@ static const char *parse_arg(const pyc_opcode_object *op, ut32 oparg, const pyc_
 	return arg;
 }
 
-static void append_elements(RzStrBuf *sb, const RzList /*<pyc_object *>*/ *elements) {
-	RzListIter *iter;
-	const pyc_object *element;
+static void append_elements(RzStrBuf *sb, const RzPVector /*<pyc_object *>*/ *elements) {
+	const size_t count = rz_pvector_len(elements);
 	rz_strbuf_append(sb, "(");
-	rz_list_foreach (elements, iter, element) {
+	for (size_t i = 0; i < count; i++) {
 		if (rz_strbuf_length(sb) > MAX_CONSTANT_TEXT) {
 			rz_strbuf_append(sb, "...");
 			break;
 		}
-		append_constant(sb, element);
-		if (rz_list_has_next(iter)) {
+		append_constant(sb, rz_pvector_at(elements, i));
+		if (i + 1 < count) {
 			rz_strbuf_append(sb, ",");
 		}
 	}

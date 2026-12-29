@@ -160,7 +160,7 @@ static bool is_string_type(pyc_marshal_type type) {
  */
 static void free_object_data(pyc_marshal_type type, void *data) {
 	if (is_list_type(type)) {
-		rz_list_free(data);
+		rz_pvector_free(data);
 	} else if (type != TYPE_STRINGREF) { // it shares the text of the interned string
 		free(data);
 	}
@@ -392,14 +392,14 @@ static pyc_object *get_short_ascii_object(PycReader *r) {
 }
 
 static pyc_object *get_array_object_generic(PycReader *r, pyc_marshal_type type, ut32 size) {
-	RzList *list = rz_list_new();
+	RzPVector *list = rz_pvector_new(NULL);
 	pyc_object *ret = new_object(r, type, list);
 	if (!ret) {
 		return NULL;
 	}
 	for (ut32 i = 0; i < size; i++) {
 		pyc_object *element;
-		if (!get_object(r, &element) || !element || !rz_list_append(list, element)) {
+		if (!get_object(r, &element) || !element || !rz_pvector_push(list, element)) {
 			return NULL;
 		}
 	}
@@ -420,7 +420,7 @@ static pyc_object *get_array_object(PycReader *r, pyc_marshal_type type, const c
  * \brief Reads keys and values up to a null object.
  */
 static pyc_object *get_dict_object(PycReader *r) {
-	RzList *list = rz_list_new();
+	RzPVector *list = rz_pvector_new(NULL);
 	pyc_object *ret = new_object(r, TYPE_DICT, list);
 	if (!ret) {
 		return NULL;
@@ -433,7 +433,7 @@ static pyc_object *get_dict_object(PycReader *r) {
 		if (!object) {
 			return ret;
 		}
-		if (!rz_list_append(list, object)) {
+		if (!rz_pvector_push(list, object)) {
 			return NULL;
 		}
 	}
@@ -456,8 +456,8 @@ static pyc_object *get_ref_object(PycReader *r) {
  *
  * Many functions can refer to the same list, only such files reach the limit.
  */
-static bool take_list(PycReader *r, const RzList /*<pyc_object *>*/ *list) {
-	const ut32 length = rz_list_length(list);
+static bool take_list(PycReader *r, const RzPVector /*<pyc_object *>*/ *list) {
+	const size_t length = rz_pvector_len(list);
 	if (length > r->lists_budget) {
 		RZ_LOG_ERROR("Lists of the code objects are too long\n");
 		return false;
@@ -476,30 +476,26 @@ static bool extract_variables_from_localsplus(PycReader *r, pyc_code_object *cob
 		!take_list(r, names->data)) {
 		return false;
 	}
-	cobj->varnames = new_object(r, names->type, rz_list_new());
-	cobj->freevars = new_object(r, names->type, rz_list_new());
-	cobj->cellvars = new_object(r, names->type, rz_list_new());
+	cobj->varnames = new_object(r, names->type, rz_pvector_new(NULL));
+	cobj->freevars = new_object(r, names->type, rz_pvector_new(NULL));
+	cobj->cellvars = new_object(r, names->type, rz_pvector_new(NULL));
 	if (!cobj->varnames || !cobj->freevars || !cobj->cellvars) {
 		return false;
 	}
 	const ut8 *kinds_data = kinds->data;
-	const RzList *all_names = names->data;
-	RzListIter *iter;
-	pyc_object *name;
-	ut32 i = 0;
-	rz_list_foreach (all_names, iter, name) {
-		if (i >= kinds->size) {
-			break;
-		}
-		const ut8 kind = kinds_data[i++];
+	const RzPVector *all_names = names->data;
+	const size_t count = RZ_MIN(rz_pvector_len(all_names), kinds->size);
+	for (size_t i = 0; i < count; i++) {
+		pyc_object *name = rz_pvector_at(all_names, i);
+		const ut8 kind = kinds_data[i];
 		if (kind & RZ_PYC_CO_FAST_LOCAL) {
-			rz_list_append(cobj->varnames->data, name);
+			rz_pvector_push(cobj->varnames->data, name);
 		}
 		if (kind & RZ_PYC_CO_FAST_CELL) {
-			rz_list_append(cobj->cellvars->data, name);
+			rz_pvector_push(cobj->cellvars->data, name);
 		}
 		if (kind & RZ_PYC_CO_FAST_FREE) {
-			rz_list_append(cobj->freevars->data, name);
+			rz_pvector_push(cobj->freevars->data, name);
 		}
 	}
 	return true;
@@ -515,13 +511,13 @@ static pyc_object *check_names(PycReader *r, pyc_object *object) {
 	if (!object || !is_list_type(object->type)) {
 		return r->empty_tuple;
 	}
-	const RzList *names = object->data;
+	const RzPVector *names = object->data;
 	if (!take_list(r, names)) {
 		return NULL;
 	}
-	RzListIter *iter;
-	const pyc_object *name;
-	rz_list_foreach (names, iter, name) {
+	void **it;
+	rz_pvector_foreach (names, it) {
+		const pyc_object *name = *it;
 		if (!is_string_type(name->type)) {
 			return r->empty_tuple;
 		}
@@ -811,15 +807,14 @@ static bool extract_sections_symbols(PycReader *r, const pyc_object *obj, RzPVec
 	if (symbol && !rz_pvector_push(symbols, symbol)) {
 		rz_bin_symbol_free(symbol);
 	}
-	const RzList *constants = cobj->consts->data;
+	const RzPVector *constants = cobj->consts->data;
 	if (!take_list(r, constants)) {
 		free(name);
 		return true;
 	}
-	RzListIter *iter;
-	const pyc_object *constant;
-	rz_list_foreach (constants, iter, constant) {
-		extract_sections_symbols(r, constant, sections, symbols, cobjs, name);
+	void **it;
+	rz_pvector_foreach (constants, it) {
+		extract_sections_symbols(r, *it, sections, symbols, cobjs, name);
 	}
 	free(name);
 	return true;
@@ -836,7 +831,7 @@ bool get_sections_symbols_from_code_objects(RzBinPycObj *pyc, RzBuffer *buffer, 
 		return false;
 	}
 	reader.none = new_object(&reader, TYPE_NONE, rz_str_dup("None"));
-	reader.empty_tuple = new_object(&reader, TYPE_TUPLE, rz_list_new());
+	reader.empty_tuple = new_object(&reader, TYPE_TUPLE, rz_pvector_new(NULL));
 	pyc_object *root;
 	return reader.none && reader.empty_tuple &&
 		get_object(&reader, &root) &&

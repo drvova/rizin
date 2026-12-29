@@ -573,6 +573,75 @@ static const char *whole_register(const RzAnalysis *a, const char *reg) {
 }
 
 /**
+ * \brief Move with a xmm register as the source or the destination
+ *
+ * Only moves of 128 bits use the name of the whole register, all others say what happens to its halves.
+ * \param dst Destination, with `=[n]` if it is in the memory
+ */
+static void esil_move_xmm(RzAnalysisOp *op, const X86ZYDISContext *zydx, const char *src, const char *dst) {
+	const bool to_xmm = is_xmm_reg(INSOP(0));
+	const bool from_xmm = is_xmm_reg(INSOP(1));
+	const char *assign = INSOP(0).type == X86_OP_MEM ? "" : ",=";
+	const char *low = from_xmm ? "l" : "";
+	switch (zydx->zydecode->mnemonic) {
+	case X86_INS_MOVSS:
+		if (to_xmm && from_xmm) {
+			esilprintf(op, "0xffffffff,%sl,&,0xffffffff00000000,%sl,&,|,%sl,=", src, dst, dst);
+			break;
+		}
+		// fallthrough
+	case X86_INS_MOVSD:
+		if (to_xmm && from_xmm) {
+			esilprintf(op, "%sl,%sl,=", src, dst);
+			break;
+		}
+		// fallthrough
+	case X86_INS_MOVD:
+	case X86_INS_MOVQ:
+		if (to_xmm) {
+			esilprintf(op, "%s%s,%sl,=,0,%sh,=", src, low, dst, dst);
+		} else {
+			esilprintf(op, "%sl,%s%s", src, dst, assign);
+		}
+		break;
+	case X86_INS_MOVLPS:
+	case X86_INS_MOVLPD:
+		esilprintf(op, "%s%s,%s%s%s", src, low, dst, to_xmm ? "l" : "", assign);
+		break;
+	case X86_INS_MOVHPS:
+	case X86_INS_MOVHPD:
+		esilprintf(op, "%s%s,%s%s%s", src, from_xmm ? "h" : "", dst, to_xmm ? "h" : "", assign);
+		break;
+	default:
+		esilprintf(op, "%s,%s%s", src, dst, assign);
+		break;
+	}
+}
+
+/**
+ * \brief Bitwise operation with a xmm register as the destination, which does not change the flags
+ * \param operation Operator which assigns its result, e.g. `^=`
+ */
+static void esil_bitwise_xmm(RzAnalysisOp *op, const X86ZYDISContext *zydx, const char *src, const char *dst, const char *operation) {
+	if (is_xmm_reg(INSOP(1))) {
+		esilprintf(op, "%sl,%sl,%s,%sh,%sh,%s", src, dst, operation, src, dst, operation);
+	} else {
+		// The upper half is on the top of the stack
+		esilprintf(op, "%s,%sh,%s,%sl,%s", src, dst, operation, dst, operation);
+	}
+}
+
+/** \brief andnps and andnpd: AND of the source and the inverted destination, which does not change the flags */
+static void esil_and_not_xmm(RzAnalysisOp *op, const X86ZYDISContext *zydx, const char *src, const char *dst) {
+	if (is_xmm_reg(INSOP(1))) {
+		esilprintf(op, "%sl,-1,%sl,^,&,%sl,=,%sh,-1,%sh,^,&,%sh,=", src, dst, dst, src, dst, dst);
+	} else {
+		// The upper half is on the top of the stack
+		esilprintf(op, "%s,-1,%sh,^,&,%sh,=,-1,%sl,^,&,%sl,=", src, dst, dst, dst, dst);
+	}
+}
+
+/**
  * \brief Clear the upper half of the 64 bit registers whose lower half was written
  */
 static void esil_zero_extend(RzAnalysis *a, RzAnalysisOp *op, const X86ZYDISContext *zydx) {
@@ -957,10 +1026,8 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 		// Handle "Move Scalar Double-Precision Floating-Point Value"
 		if (is_xmm_reg(INSOP(0)) || is_xmm_reg(INSOP(1))) {
 			src = getarg(a, &gop, 1, 0, NULL, SRC_AR, NULL, zydx->addr);
-			dst = getarg(a, &gop, 0, 1, NULL, DST_AR, NULL, zydx->addr);
-			if (src && dst) {
-				esilprintf(op, "%s,%s", src, dst);
-			}
+			dst = getarg(a, &gop, 0, ISMEM(0), NULL, DST_AR, NULL, zydx->addr);
+			esil_move_xmm(op, zydx, src, dst);
 			break;
 		}
 		// fallthrough
@@ -987,6 +1054,7 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 	case X86_INS_MOVAPD:
 	case X86_INS_MOVZX:
 	case X86_INS_MOVUPS:
+	case X86_INS_MOVUPD:
 	case X86_INS_MOVHPD:
 	case X86_INS_MOVHPS:
 	case X86_INS_MOVLPD:
@@ -996,12 +1064,22 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 	case X86_INS_MOVQ:
 	case X86_INS_MOVDQU:
 	case X86_INS_MOVDQA:
+	case X86_INS_LDDQU:
+	case X86_INS_MOVNTDQA:
+	case X86_INS_MOVNTDQ:
+	case X86_INS_MOVNTPD:
+	case X86_INS_MOVNTPS:
 	case X86_INS_MOVDQ2Q: {
+		const bool is_xmm = is_xmm_reg(INSOP(0)) || is_xmm_reg(INSOP(1));
 		switch (INSOP(0).type) {
 		case X86_OP_MEM:
 			src = getarg(a, &gop, 1, 0, NULL, SRC_AR, NULL, zydx->addr);
 			dst = getarg(a, &gop, 0, 1, NULL, DST_AR, NULL, zydx->addr);
-			esilprintf(op, "%s,%s", src, dst);
+			if (is_xmm) {
+				esil_move_xmm(op, zydx, src, dst);
+			} else {
+				esilprintf(op, "%s,%s", src, dst);
+			}
 			break;
 		case X86_OP_REG:
 		default:
@@ -1021,7 +1099,9 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 				// dst is name of register from instruction.
 				dst = getarg(a, &gop, 0, 0, NULL, DST_AR, NULL, zydx->addr);
 				const char *dst64 = whole_register(a, dst);
-				if (dst64) {
+				if (is_xmm) {
+					esil_move_xmm(op, zydx, src, dst);
+				} else if (dst64) {
 					// Here it is still correct, because 'e** = X'
 					// turns into 'r** = X' (first one will keep higher bytes,
 					// second one will overwrite them with zeros).
@@ -1043,15 +1123,10 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 		}
 	} break;
 	case X86_INS_MOVD:
-		if (is_xmm_reg(INSOP(0)) && !is_xmm_reg(INSOP(1))) {
+		if (is_xmm_reg(INSOP(0)) || is_xmm_reg(INSOP(1))) {
 			src = getarg(a, &gop, 1, 0, NULL, SRC_AR, NULL, zydx->addr);
-			dst = getarg(a, &gop, 0, 0, NULL, DST_AR, NULL, zydx->addr);
-			esilprintf(op, "%s,%sl,=", src, dst);
-		}
-		if (is_xmm_reg(INSOP(1)) && !is_xmm_reg(INSOP(0))) {
-			src = getarg(a, &gop, 1, 0, NULL, SRC_AR, NULL, zydx->addr);
-			dst = getarg(a, &gop, 0, 1, NULL, DST_AR, NULL, zydx->addr);
-			esilprintf(op, "%sl,%s", src, dst);
+			dst = getarg(a, &gop, 0, ISMEM(0), NULL, DST_AR, NULL, zydx->addr);
+			esil_move_xmm(op, zydx, src, dst);
 		}
 		break;
 	case X86_INS_MOVBE:
@@ -1490,6 +1565,10 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 		src = getarg(a, &gop, 1, 0, NULL, SRC_AR, NULL, zydx->addr);
 		dst = getarg(a, &gop, 0, 1, "^", DST_AR, &bitsize, zydx->addr);
 		dst2 = getarg(a, &gop, 0, 0, NULL, DST2_AR, NULL, zydx->addr);
+		if ((zydx->zydecode->mnemonic == X86_INS_XORPS || zydx->zydecode->mnemonic == X86_INS_PXOR) && is_xmm_reg(INSOP(0))) {
+			esil_bitwise_xmm(op, zydx, src, dst2, "^=");
+			break;
+		}
 		const char *dst_reg64 = whole_register(a, dst2); // 64-bit destination if exists
 		if (dst_reg64) {
 			// (64-bit ^ 32-bit) & 0xFFFF FFFF -> 64-bit, it's alright, higher bytes will be eliminated
@@ -1654,6 +1733,14 @@ static void anop_esil(RzAnalysis *a, RzAnalysisOp *op, const ut8 *buf, int len, 
 		src = getarg(a, &gop, 1, 0, NULL, SRC_AR, NULL, zydx->addr);
 		dst = getarg(a, &gop, 0, 1, "&", DST_AR, &bitsize, zydx->addr);
 		dst2 = getarg(a, &gop, 0, 0, NULL, DST2_AR, NULL, zydx->addr);
+		if (zydx->zydecode->mnemonic == X86_INS_ANDPS || zydx->zydecode->mnemonic == X86_INS_ANDPD) {
+			esil_bitwise_xmm(op, zydx, src, dst2, "&=");
+			break;
+		}
+		if (zydx->zydecode->mnemonic == X86_INS_ANDNPS || zydx->zydecode->mnemonic == X86_INS_ANDNPD) {
+			esil_and_not_xmm(op, zydx, src, dst2);
+			break;
+		}
 		const char *dst_reg64 = whole_register(a, dst2); // 64-bit destination if exists
 		if (dst_reg64) {
 			// (64-bit & 32-bit) & 0xFFFF FFFF -> 64-bit, it's alright, higher bytes will be eliminated

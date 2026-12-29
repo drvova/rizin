@@ -475,17 +475,47 @@ is_part_of_address :: proc "contextless" (op: ^arch.Analysis_Op) -> bool {
 	return util.strstr(op.mnemonic, "immext(") != nil
 }
 
-// Whether the number in the instruction can not be an address, because the file is loaded anywhere.
+// IMAGE_REL_BASED_ABSOLUTE
 @(private = "file")
-is_number_in_pie :: proc "contextless" (core: ^Core, object: ^binary.Bin_Object, op: ^arch.Analysis_Op) -> bool {
+PE_RELOCATION_PADDING :: binary.Bin_Reloc_Type(0)
+
+// Whether the file has a relocation for each address in the code, because it can be loaded anywhere.
+// The relocations of a PE file are complete if it has any, also without ASLR. In Mach-O files the
+// code of position independent executables and of 64 bit libraries has no absolute addresses.
+@(private = "file")
+has_relocations_of_addresses :: proc "contextless" (object: ^binary.Bin_Object, info: ^binary.Bin_Info) -> bool {
+	switch {
+	case has_prefix(info.rclass, "elf"):
+		return bool(info.has_pie)
+	case info.rclass != nil && info.rclass == "mach0":
+		return bool(info.has_pie) || info.bits == 64 && has_prefix(info.type, "Dynamically bound")
+	case info.rclass != nil && info.rclass == "pe":
+		if object.relocs == nil {
+			return false
+		}
+		for reloc in object.relocs.relocs[:object.relocs.relocs_count] {
+			if reloc.type != PE_RELOCATION_PADDING {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Whether the number in the instruction can not be an address, because it is not relocated.
+@(private = "file")
+is_unrelocated_number :: proc "contextless" (
+	core: ^Core,
+	object: ^binary.Bin_Object,
+	op: ^arch.Analysis_Op,
+) -> bool {
 	info := binary.rz_bin_object_get_info(object) if object != nil else nil
-	// PE files have relocations for such addresses
-	return(
-		info != nil &&
-		bool(info.has_pie) &&
-		has_prefix(info.rclass, "elf") &&
-		rz_core_getreloc(core, op.addr, op.size) == nil \
-	)
+	if info == nil || !has_relocations_of_addresses(object, info) {
+		return false
+	}
+	// The addresses of the relocations in a PE file are relative to its base
+	base := binary.rz_bin_get_baddr(core.bin) if info.rclass == "pe" else 0
+	return rz_core_getreloc(core, op.addr - base, op.size) == nil
 }
 
 // Finds out how the reference uses its target. The object is nil for a file without sections.
@@ -526,7 +556,7 @@ use_of_data :: proc "contextless" (core: ^Core, object: ^binary.Bin_Object, xref
 	case arch.OP_TYPE_LEA:
 		return .Address
 	case arch.OP_TYPE_MOV, arch.OP_TYPE_PUSH, arch.OP_TYPE_UPUSH:
-		return .Number if is_number && is_number_in_pie(core, object, op) else .Address
+		return .Number if is_number && is_unrelocated_number(core, object, op) else .Address
 	}
 	return .Number if is_number else .Address
 }

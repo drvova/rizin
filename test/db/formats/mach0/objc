@@ -457,3 +457,33 @@ EXPECT=<<EOF
                                 main+332 0x100007860 ->      CODE -> 0x100007a30 method.Employee.p3
 EOF
 RUN
+
+NAME=aalor with Swift classes
+FILE=bins/mach0/ios-DYLD_CHAINED_PTR_64
+CMDS=<<EOF
+aalor
+axl~CODE~method.Chained_iOS.ViewController
+EOF
+EXPECT=<<EOF
+sym.Chained_iOS.ViewController.Chained_iOS.ViewController.viewDidLoad+64 0x100007f04 ->      CODE -> 0x100007f40 method.Chained_iOS.ViewController.viewDidLoad
+sym.Chained_iOS.ViewController.Chained_iOS.ViewController.__allocating_init_nibName:_Swift.Optional_Swift.String___bundle:_Swift.Optional___C.NSBundle______Chained_iOS.ViewController+144 0x10000800c ->      CODE -> 0x100008160 method.Chained_iOS.ViewController.initWithNibName:bundle:
+sym.Chained_iOS.ViewController.Chained_iOS.ViewController.init_nibName:_Swift.Optional_Swift.String___bundle:_Swift.Optional___C.NSBundle______Chained_iOS.ViewController+212 0x100008110 ->      CODE -> 0x100008160 method.Chained_iOS.ViewController.initWithNibName:bundle:
+sym.Chained_iOS.ViewController.Chained_iOS.ViewController.__allocating_init_coder:___C.NSCoder_____Swift.Optional_Chained_iOS.ViewController+32 0x100008230 ->      CODE -> 0x100008318 method.Chained_iOS.ViewController.initWithCoder:
+sym.Chained_iOS.ViewController.Chained_iOS.ViewController.init_coder:___C.NSCoder_____Swift.Optional_Chained_iOS.ViewController+76 0x1000082a4 ->      CODE -> 0x100008318 method.Chained_iOS.ViewController.initWithCoder:
+EOF
+RUN
+
+NAME=aalor with methods of categories
+FILE=bins/mach0/BatteryLife.arm_64.1
+CMDS=<<EOF
+aalor
+axl~CODE~UniqueNotif
+axl~CODE~UIImage_Custom
+EOF
+EXPECT=<<EOF
+                  sym.func.100006be8+316 0x100006d24 ->      CODE -> 0x100010b54 method.NSNotificationCenter_UniqueNotif_.addUniqueObserver:selector:name:object:
+                  sym.func.10000bd40+116 0x10000bdb4 ->      CODE -> 0x100010b54 method.NSNotificationCenter_UniqueNotif_.addUniqueObserver:selector:name:object:
+                 sym.func.1000052fc+1140 0x100005770 ->      CODE -> 0x100009d08 method.UIImage_Custom_.createImageFromColor:
+                 sym.func.10000a69c+1048 0x10000aab4 ->      CODE -> 0x100009d08 method.UIImage_Custom_.createImageFromColor:
+EOF
+RUN

@@ -56,7 +56,7 @@ typedef enum {
 typedef struct {
 	pyc_marshal_type type;
 	ut32 size; ///< bytes of a string, 0 for other types
-	void *data; ///< RzList of pyc_object, pyc_code_object or text, depending on the type
+	void *data; ///< RzPVector of pyc_object, pyc_code_object or text, depending on the type
 } pyc_object;
 
 typedef struct {

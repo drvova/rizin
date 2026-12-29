@@ -273,3 +273,78 @@ EXPECT=<<EOF
 0x00016760 fcn.00016760
 EOF
 RUN
+
+NAME=aad with numbers and relocated addresses in a PE file
+FILE=bins/pe/cpp-msvc-x86.exe
+CMDS=<<EOF
+e io.cache=true
+ax-*
+wx c3 @ 0x401500
+wx c3 @ 0x401510
+# push 0x401500, with a relocation
+wx 6800154000 @ 0x401003
+axd 0x401500 @ 0x401003
+# push 0x401510, without one
+wx 6810154000 @ 0x401360
+axd 0x401510 @ 0x401360
+aad
+aflq
+EOF
+EXPECT=<<EOF
+0x00401500 fcn.00401500
+EOF
+RUN
+
+NAME=aad with a number in a 64 bit Mach-O library
+FILE=bins/mach0/libr_bp.dylib
+CMDS=<<EOF
+e io.cache=true
+ax-*
+wx c3 @ 0x900
+wx c3 @ 0x910
+# lea rdi, [0x900] and mov esi, 0x910
+wx 488d3df9f8ffff @ 0x1000
+axd 0x900 @ 0x1000
+wx be10090000 @ 0x1007
+axd 0x910 @ 0x1007
+aad
+aflq
+EOF
+EXPECT=<<EOF
+0x00000900 fcn.00000900
+EOF
+RUN
+
+NAME=aad with a number in a position independent Mach-O file
+FILE=bins/mach0/pie32.mach0
+CMDS=<<EOF
+e io.cache=true
+ax-*
+wx c3 @ 0x1f70
+# mov eax, 0x1f70
+wx b8701f0000 @ 0x1f60
+axd 0x1f70 @ 0x1f60
+aad
+aflq
+EOF
+EXPECT=
+RUN
+
+NAME=aad with an address in a Mach-O file with a fixed base
+FILE=bins/mach0/mach0-i386
+CMDS=<<EOF
+e io.cache=true
+ax-*
+s `iS~__text[2]`
+wx c3 @ $$+0x10
+# mov eax, $$+0x10
+wx b8 @ $$
+wv4 $$+0x10 @ $$+1
+axd $$+0x10 @ $$
+aad
+aflq
+EOF
+EXPECT=<<EOF
+0x00001f10 fcn.00001f10
+EOF
+RUN

@@ -221,8 +221,11 @@ add_section_entries :: proc "contextless" (
 			value := intrinsics.unaligned_load((^u32)(content[i:]))
 			address = u64(intrinsics.byte_swap(value) if object.big_endian else value)
 		}
-		if bits == 16 {
-			address &~= 1
+		entry_bits := bits
+		if object.hdr.cputype == .Arm {
+			// The pointer itself tells ARM from Thumb code
+			unmapped: u64
+			entry_bits = 16 if align_thumb(&unmapped, &address) else mach0_header_bits(&object.hdr)
 		}
 		entry := (^Bin_Addr)(util.calloc(1, size_of(Bin_Addr)))
 		if entry == nil {
@@ -231,7 +234,7 @@ add_section_entries :: proc "contextless" (
 		entry.vaddr = address
 		entry.paddr = file_paddr(object, file_offset, address)
 		entry.hpaddr = section.paddr + i
-		entry.bits = bits
+		entry.bits = entry_bits
 		entry.type = c.int(type)
 		append_pointer(entries, entry)
 	}
@@ -303,7 +306,7 @@ add_function_starts :: proc "contextless" (
 	object: ^Mach0_Object($W),
 	file_offset: u64,
 	first_ordinal: u32,
-	is_thumb: bool,
+	is_arm32: bool,
 	addresses: ^util.Integer_Set,
 	symbols: ^util.Pointer_Vector,
 ) -> (
@@ -334,8 +337,10 @@ add_function_starts :: proc "contextless" (
 		symbol.bind = BIN_BIND_LOCAL_STR
 		symbol.ordinal = ordinal
 		ordinal += 1
-		if is_thumb && align_thumb(&symbol.paddr, &symbol.vaddr) {
-			symbol.bits = 16
+		if is_arm32 {
+			// The lowest bit tells ARM from Thumb, the entrypoint can have the other mode
+			is_thumb := align_thumb(&symbol.paddr, &symbol.vaddr)
+			symbol.bits = 16 if is_thumb else mach0_header_bits(&object.hdr)
 		}
 		append_pointer(symbols, symbol)
 		is_stripped = is_stripped || !util.rz_set_u_contains(addresses, symbol.vaddr)

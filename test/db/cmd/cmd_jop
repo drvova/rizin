@@ -2498,3 +2498,18 @@ Gadget 0x400a4c (size 8 bytes)
 
 EOF
 RUN
+
+NAME=/J with ARM and Thumb code
+FILE=bins/elf/float_ex1/float_ex1_arm_stripped
+CMDS=<<EOF
+/J~:..6
+EOF
+EXPECT=<<EOF
+  0x00000428               800b  lsrs r0, r0, 0xe
+  0x0000042a               0100  movs r1, r0
+  0x0000042c           00c68fe2  add ip, pc, 0, 12
+  0x00000430           10ca8ce2  add ip, ip, 16, 20
+  0x00000434           80fbbce5  ldr pc, [ip, 0xb80]!
+Gadget size: 16
+EOF
+RUN

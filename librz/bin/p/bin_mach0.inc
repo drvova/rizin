@@ -180,13 +180,15 @@ static ut64 mach0_vaddr_to_file_paddr(RzBinFile *bf, ut64 vaddr) {
  * \brief Creates the entry of a constructor/destructor
  * \param hpaddr Physical address of the pointer to the function
  * \param vaddr Virtual address of the function (value of the pointer)
+ * \param bits Bits of the entrypoint. The pointer itself tells ARM from Thumb code.
  */
 static RzBinAddr *newEntry(RzBinFile *bf, ut64 hpaddr, ut64 vaddr, int type, int bits) {
 	RzBinAddr *ptr = RZ_NEW0(RzBinAddr);
 	if (ptr) {
-		// realign due to thumb
-		if (bits == 16 && vaddr != UT64_MAX && vaddr & 1) {
-			vaddr--;
+		const struct MACH0_(obj_t) *bin = bf->o->bin_obj;
+		if (bin->hdr.cputype == CPU_TYPE_ARM) {
+			ut64 paddr = 0;
+			bits = mach0_realign_thumb(&paddr, &vaddr) ? 16 : MACH0_(get_bits_from_hdr)(&bin->hdr);
 		}
 		ptr->vaddr = vaddr;
 		ptr->paddr = mach0_vaddr_to_file_paddr(bf, vaddr);
@@ -361,6 +363,8 @@ static RzPVector /*<RzBinSymbol *>*/ *mach0_symbols(RzBinFile *bf) {
 			ptr->bind = RZ_BIN_BIND_LOCAL_STR;
 			ptr->ordinal = i++;
 			if (bin->hdr.cputype == CPU_TYPE_ARM && wordsize < 64) {
+				// the lowest bit tells ARM from Thumb, the entrypoint can have the other mode
+				ptr->bits = MACH0_(get_bits_from_hdr)(&bin->hdr);
 				_handle_arm_thumb(bin, &ptr);
 			}
 			rz_pvector_push(ret, ptr);

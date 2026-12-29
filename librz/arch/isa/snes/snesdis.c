@@ -12,11 +12,42 @@
 
 #define SAVED_BITS 3
 
+/** \brief Get the widths as a number with SNES_WIDTHS_BITS bits */
+RZ_IPI ut64 snes_widths_pack(RZ_NONNULL const SnesWidths *widths) {
+	return (ut64)widths->carry << 18 | (ut64)widths->emulation << 17 | (ut64)widths->saved << 2 |
+		(ut64)widths->X << 1 | widths->M;
+}
+
+/** \brief Get the widths of a number from snes_widths_pack(), other bits are ignored */
+RZ_IPI SnesWidths snes_widths_unpack(ut64 packed) {
+	return (SnesWidths){
+		.M = packed & 1,
+		.X = packed >> 1 & 1,
+		.saved = packed >> 2 & SNES_WIDTHS_SAVED_MASK,
+		.emulation = packed >> 17 & 1,
+		.carry = packed >> 18 & 3,
+	};
+}
+
 /**
  * \brief Apply the complete instruction in \p buf to the widths.
+ *
+ * The mode after xce is only certain if the previous instruction set the carry. In emulation mode both
+ * widths are 8 bits, and they stay so when it is left.
  */
 RZ_IPI void snes_widths_step(RZ_NONNULL RZ_INOUT SnesWidths *widths, RZ_NONNULL const ut8 *buf) {
+	const SnesCarry carry = widths->carry;
+	widths->carry = SNES_CARRY_UNKNOWN;
 	switch (buf[0]) {
+	case 0x18: // clc
+		widths->carry = SNES_CARRY_CLEAR;
+		break;
+	case 0x38: // sec
+		widths->carry = SNES_CARRY_SET;
+		break;
+	case 0xfb: // xce
+		widths->emulation = carry == SNES_CARRY_SET;
+		break;
 	case 0x08: // php
 		widths->saved = (widths->saved << SAVED_BITS | widths->X << 2 | widths->M << 1 | 1) & SNES_WIDTHS_SAVED_MASK;
 		break;
@@ -38,6 +69,10 @@ RZ_IPI void snes_widths_step(RZ_NONNULL RZ_INOUT SnesWidths *widths, RZ_NONNULL 
 		break;
 	default:
 		break;
+	}
+	if (widths->emulation) {
+		widths->M = true;
+		widths->X = true;
 	}
 }
 
