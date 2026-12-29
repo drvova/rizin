@@ -98,11 +98,11 @@ armil64_read :: proc "contextless" (register: Armil64_Register) -> ^il.Pure {
 }
 
 // Sets a register. A write to the 32 bit view clears the upper half. Frees the
-// value and returns nil if the register is not a variable.
+// value and returns nil if the register is not a variable, or nothing to do for a zero register.
 armil64_write :: proc "contextless" (register: Armil64_Register, value: ^il.Pure) -> ^il.Effect {
 	if register.name == nil {
 		il.rz_il_op_pure_free(value)
-		return nil
+		return il_nop() if armil64_is_zero_register(register) else nil
 	}
 	return il_setg(register.name, il_unsigned(64, value) if register.bits == 32 else value)
 }

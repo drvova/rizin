@@ -60,12 +60,24 @@ lift_compare :: proc "contextless" (instruction: ^cs.cs_insn) -> ^il.Effect {
 	return compare(instruction, a, b, bits) if a != nil else nil
 }
 
+// Sets the result which the flags are computed from. It is a local variable if the
+// register is the zero register.
+@(private = "file")
+set_result :: proc "contextless" (register: Armil64_Register, value: ^il.Pure) -> ^il.Effect {
+	return il_setl("r", value) if armil64_is_zero_register(register) else armil64_write(register, value)
+}
+
+@(private = "file")
+read_result :: proc "contextless" (register: Armil64_Register) -> ^il.Pure {
+	return il_varl("r") if armil64_is_zero_register(register) else armil64_read(register)
+}
+
 // NEG, NEGS, NGC and NGCS, whose operand 1 is the zero register
 @(private = "file")
 lift_negation :: proc "contextless" (instruction: ^cs.cs_insn, with_carry: bool) -> ^il.Effect {
 	register := armil64_register(instruction, 0)
 	bits := armil64_register(instruction, 2).bits
-	if register.name == nil || bits == 0 {
+	if register.bits == 0 || bits == 0 {
 		return nil
 	}
 	value := armil64_value(instruction, 2)
@@ -76,17 +88,16 @@ lift_negation :: proc "contextless" (instruction: ^cs.cs_insn, with_carry: bool)
 	if with_carry {
 		value = il_add(value, il_ite(il_varg("cf"), zero(bits), il_un(bits, 1)))
 	}
-	set := armil64_write(register, il_neg(value))
 	if !instruction.detail.aarch64.update_flags {
 		il.rz_il_op_pure_free(saved)
-		return set
+		return armil64_write(register, il_neg(value))
 	}
 	return il_seq(
 		il_setl("b", saved),
-		set,
+		set_result(register, il_neg(value)),
 		il_setg("cf", arm_sub_carry(zero(bits), il_varl("b"), with_carry, bits)),
-		il_setg("vf", arm_sub_overflow(zero(bits), il_varl("b"), armil64_read(register))),
-		armil64_set_zn(armil64_read(register)),
+		il_setg("vf", arm_sub_overflow(zero(bits), il_varl("b"), read_result(register))),
+		armil64_set_zn(read_result(register)),
 	)
 }
 
@@ -140,11 +151,6 @@ armil64_lift_addition :: proc "contextless" (instruction: ^cs.cs_insn) -> ^il.Ef
 	if !update_flags {
 		return armil64_write(register, value)
 	}
-	// Without a register for the result, the flags are still computed from it
-	is_discarded := armil64_is_zero_register(register)
-	result :: proc "contextless" (register: Armil64_Register, is_discarded: bool) -> ^il.Pure {
-		return il_varl("r") if is_discarded else armil64_read(register)
-	}
 	carry, overflow := arm_add_carry, arm_add_overflow
 	if is_subtraction {
 		carry, overflow = arm_sub_carry, arm_sub_overflow
@@ -152,10 +158,10 @@ armil64_lift_addition :: proc "contextless" (instruction: ^cs.cs_insn) -> ^il.Ef
 	return il_seq(
 		set_a,
 		set_b,
-		il_setl("r", value) if is_discarded else armil64_write(register, value),
+		set_result(register, value),
 		il_setg("cf", carry(il_varl("a"), il_varl("b"), with_carry, bits)),
-		il_setg("vf", overflow(il_varl("a"), il_varl("b"), result(register, is_discarded))),
-		armil64_set_zn(result(register, is_discarded)),
+		il_setg("vf", overflow(il_varl("a"), il_varl("b"), read_result(register))),
+		armil64_set_zn(read_result(register)),
 	)
 }
 

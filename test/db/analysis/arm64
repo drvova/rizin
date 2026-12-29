@@ -513,6 +513,8 @@ aoi 2
 echo done
 EOF
 EXPECT=<<EOF
+0x0 (seq (set v (var x1)) (set i (bv 64 0x40)) (repeat (! (is_zero (var v))) (seq (set v (>> (var v) (bv 6 0x1) false)) (set i (- (var i) (bv 64 0x1))))) nop)
+0x4 (seq (set v (cast 32 false (var x1))) (set i (bv 32 0xffffffff)) (set msb (msb (var v))) (repeat (! (^^ (msb (var v)) (var msb))) (seq (set v (<< (var v) (bv 6 0x1) (! (var msb)))) (set i (+ (var i) (bv 32 0x1))))) nop)
 done
 EOF
 RUN

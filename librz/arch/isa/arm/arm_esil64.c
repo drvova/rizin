@@ -509,6 +509,7 @@ static ut32 access_size(const cs_insn *insn, int reg) {
 		return 2;
 	case ARM64_INS_LDRSW:
 	case ARM64_INS_LDURSW:
+	case ARM64_INS_LDPSW:
 #if CS_API_MAJOR > 4
 	case ARM64_INS_LDAPURSW:
 #endif
@@ -602,7 +603,7 @@ static void store(RzStrBuf *sb, csh handle, const cs_insn *insn) {
 /**
  * \brief LDP, STP and similar instructions, whose operands are two registers and the memory
  */
-static void access_pair(RzStrBuf *sb, csh handle, const cs_insn *insn, bool is_load) {
+static void access_pair(RzStrBuf *sb, csh handle, const cs_insn *insn, bool is_load, bool is_signed) {
 	const char *base = MEMBASE64(2);
 	const ut32 size = access_size(insn, 0);
 	if (!size) {
@@ -624,7 +625,12 @@ static void access_pair(RzStrBuf *sb, csh handle, const cs_insn *insn, bool is_l
 	}
 	if (is_load) {
 		// Both values are loaded before the first register changes, which can be the base.
-		rz_strbuf_appendf(sb, "%u,%s,+,[%u],%s,[%u],%s,=,%s,=", size, address, size, address, size,
+		char extension[8] = "";
+		if (is_signed) {
+			rz_strf(extension, "%u,", size * 8);
+		}
+		const char *extend = is_signed ? ",~" : "";
+		rz_strbuf_appendf(sb, "%s%u,%s,+,[%u]%s,%s%s,[%u]%s,%s,=,%s,=", extension, size, address, size, extend, extension, address, size, extend,
 			reg_name(handle, written_reg(REGID64(0))), reg_name(handle, written_reg(REGID64(1))));
 	} else {
 		rz_strbuf_appendf(sb, "%s,%s,=[%u],%s,%s,%u,+,=[%u]", REG64(0), address, size, REG64(1), address, size, size);
@@ -632,6 +638,18 @@ static void access_pair(RzStrBuf *sb, csh handle, const cs_insn *insn, bool is_l
 	if (post) {
 		rz_strbuf_appendf(sb, ",%" PFMT64u ",%s,%c=", offset, base, sign);
 	}
+}
+
+/**
+ * \brief STXP and STLXP, which always succeed
+ *
+ * The operands are the register of the result, the two stored registers and the memory without an offset.
+ */
+static void store_exclusive_pair(RzStrBuf *sb, csh handle, const cs_insn *insn) {
+	const char *base = MEMBASE64(3);
+	const ut32 size = access_size(insn, 1);
+	rz_strbuf_appendf(sb, "%s,%s,=[%u],%s,%u,%s,+,=[%u],0", REG64(1), base, size, REG64(2), size, base, size);
+	set_reg0(sb, handle, insn, false);
 }
 
 /**
@@ -891,19 +909,28 @@ static void insn_esil(RzStrBuf *sb, csh handle, const cs_insn *insn) {
 		set_reg0(sb, handle, insn, false);
 		break;
 	}
+	case ARM64_INS_STXP:
+	case ARM64_INS_STLXP:
+		store_exclusive_pair(sb, handle, insn);
+		break;
+	case ARM64_INS_LDPSW:
+		access_pair(sb, handle, insn, true, true);
+		break;
 	case ARM64_INS_LDP:
 	case ARM64_INS_LDNP:
+	case ARM64_INS_LDXP:
+	case ARM64_INS_LDAXP:
 #if CS_NEXT_VERSION >= 6
 	case ARM64_INS_LDIAPP:
 #endif
-		access_pair(sb, handle, insn, true);
+		access_pair(sb, handle, insn, true, false);
 		break;
 	case ARM64_INS_STNP:
 	case ARM64_INS_STP:
 #if CS_NEXT_VERSION >= 6
 	case ARM64_INS_STILP:
 #endif
-		access_pair(sb, handle, insn, false);
+		access_pair(sb, handle, insn, false, false);
 		break;
 #if CS_NEXT_VERSION < 6
 	case ARM64_INS_TST:

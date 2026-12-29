@@ -357,10 +357,14 @@ static RzILOpBitVector *apply_shift(arm64_shifter sft, ut32 dist, RZ_OWN RzILOpB
 #define MEMBASE(x)   read_reg(MEMBASEID(x))
 
 /**
- * IL to write a value to the given capstone reg
+ * IL to write a value to the given capstone reg, which is discarded for the zero registers
  */
 static RzILOpEffect *write_reg(arm64_reg reg, RZ_OWN RZ_NONNULL RzILOpBitVector *v) {
 	rz_return_val_if_fail(v, NULL);
+	if (reg == ARM64_REG_XZR || reg == ARM64_REG_WZR) {
+		rz_il_op_pure_free(v);
+		return NOP();
+	}
 	const char *var = reg_var_name(reg);
 	if (!var) {
 		rz_il_op_pure_free(v);
@@ -769,6 +773,7 @@ static RzILOpEffect *bic(cs_insn *insn) {
 	}
 	if (!eff) {
 		rz_il_op_pure_free(res);
+		return NOP();
 	}
 	return eff;
 }
@@ -2153,7 +2158,9 @@ static RzILOpEffect *mvn(cs_insn *insn) {
 		return NULL;
 	}
 #endif
-	RzILOpEffect *set = write_reg(REGID(0), res);
+	// Without a register for the result, the flags are still computed from it.
+	bool discard = insn->detail->arm64.update_flags && (REGID(0) == ARM64_REG_XZR || REGID(0) == ARM64_REG_WZR);
+	RzILOpEffect *set = discard ? SETL("r", res) : write_reg(REGID(0), res);
 	if (!set) {
 		return NULL;
 	}
@@ -2167,8 +2174,8 @@ static RzILOpEffect *mvn(cs_insn *insn) {
 			SETL("b", DUP(val)),
 			set,
 			SETG("cf", sub_carry(UN(bits, 0), VARL("b"), with_carry, bits)),
-			SETG("vf", sub_overflow(UN(bits, 0), VARL("b"), REG(0))),
-			update_flags_zn(REG(0)));
+			SETG("vf", sub_overflow(UN(bits, 0), VARL("b"), discard ? VARL("r") : REG(0))),
+			update_flags_zn(discard ? VARL("r") : REG(0)));
 	}
 	return set;
 }
